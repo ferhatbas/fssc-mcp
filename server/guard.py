@@ -208,6 +208,28 @@ def _http_status(url: str, timeout: float = 3.0) -> Optional[int]:
         return int(code) if isinstance(code, int) else None
 
 
+def _docker_out(args: List[str]) -> str:
+    try:
+        r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=60, **hidden())
+        return (r.stdout or "").strip() if r.returncode == 0 else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _image_id(ref: str) -> str:
+    return _docker_out(["image", "inspect", "--format", "{{.Id}}", ref])
+
+
+def _prune_verify_images(keep_tag: str, old_id: str = "") -> None:
+    """Doğrulama imajlarından yalnızca en sonuncusu (keep_tag) kalır: aynı etiketin önceki imajı ve diğer `fssc-verify:*` etiketleri silinir."""
+    new_id = _image_id(keep_tag)
+    if old_id and new_id and old_id != new_id:
+        _docker_out(["rmi", old_id])
+    for ref in _docker_out(["images", "fssc-verify", "--format", "{{.Repository}}:{{.Tag}}"]).split():
+        if ref != keep_tag:
+            _docker_out(["rmi", ref])
+
+
 def container_verify(project_dir: str, health_url: str = "", timeout_s: float = 600.0, health_timeout_s: float = 60.0) -> Dict[str, Any]:
     """Sprint kapanışı (§7.7): DevOps dosyaları değiştiyse imaj build edilir; `health_url` verilmişse konteyner GERÇEKTEN başlatılır
     (adresteki port eşlenir) ve sağlık adresi 2xx/3xx ya da 401/403 dönmeli (G4). Docker yoksa SKIPPED döner (kapanışı engellemez)."""
@@ -218,12 +240,14 @@ def container_verify(project_dir: str, health_url: str = "", timeout_s: float = 
         return {"status": "SKIPPED", "reason": tx("Dockerfile yok")}
     digest = _project_digest(project_dir)
     tag = "fssc-verify:" + digest
+    old_id = _image_id(tag)
     try:
         b = subprocess.run(["docker", "build", "-q", "-t", tag, "-f", dockerfile, "."], cwd=project_dir, capture_output=True, text=True, timeout=timeout_s, **hidden())
     except Exception as e:  # noqa: BLE001
         return {"status": "FAILED", "reason": tx("docker build çalışmadı: {err}", err=e)}
     if b.returncode != 0:
         return {"status": "FAILED", "reason": tx("docker build başarısız"), "output": (b.stderr or b.stdout)[-1500:]}
+    _prune_verify_images(tag, old_id)
     if not health_url:
         return {"status": "PASSED", "reason": tx("imaj build edildi (sağlık adresi verilmedi; konteyner başlatılmadı)"), "image": tag}
     from urllib.parse import urlsplit
