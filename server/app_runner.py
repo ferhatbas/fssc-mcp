@@ -9,7 +9,9 @@ başlatılmaz ve çağıran taraf mevcut `e2e_target_url` ayarına düşer.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -98,12 +100,36 @@ async def wait_until_up(url: str, timeout_s: float) -> Optional[int]:
     return (await wait_until_up_detail(url, timeout_s))["status"]
 
 
+_NPM_RUN = re.compile(r"^(?P<cd>cd\s+(?P<dir>[^&]+?)\s*&&\s*)?npm\s+run\s+(?P<script>[\w:.-]+)\s*$")
+
+
+def resolve_run_cmd(project_dir: str, run_cmd: str) -> str:
+    """`npm run <betik>` komutundaki betik package.json'da yoksa (ör. `start:prod` önerilmiş ama yalnızca `start` var) var olan `start`/`dev` betiğine düşer;
+    aksi halde uygulama hiç başlamaz (APP_START_FAILED) ve iş boşuna düzeltme turlarına girer."""
+    m = _NPM_RUN.match((run_cmd or "").strip())
+    if not m:
+        return run_cmd
+    folder = os.path.join(project_dir, (m.group("dir") or "").strip().strip("\"'"))
+    try:
+        with open(os.path.join(folder, "package.json"), encoding="utf-8") as fh:
+            scripts = (json.load(fh) or {}).get("scripts") or {}
+    except (OSError, ValueError):
+        return run_cmd
+    if m.group("script") in scripts:
+        return run_cmd
+    for alt in ("start", "dev"):
+        if alt in scripts:
+            return f"{m.group('cd') or ''}npm run {alt}"
+    return run_cmd
+
+
 async def start_app(project_dir: str, run_cmd: str, health_url: str, log_dir: Optional[str] = None,
                     timeout_s: float = APP_START_TIMEOUT_S) -> Dict[str, Any]:
     """
     Uygulamayı başlatır ve sağlık adresini bekler.
     Dönüş: {'ok': bool, 'app': RunningApp|None, 'status': int|None, 'error': str|None, 'log': str}
     """
+    run_cmd = resolve_run_cmd(project_dir, run_cmd)
     log_dir = log_dir or os.path.join(project_dir, ".fs-workspace")
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, "app_run.log")
