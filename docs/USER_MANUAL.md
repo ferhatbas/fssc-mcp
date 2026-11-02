@@ -35,7 +35,7 @@ This manual explains every screen of the FS-SC dashboard, what each control does
 
 FS-SC simulates a small software company. Twelve role-playing agents — **PM, PO, Architect, Backend, Frontend, QA, E2E Tester, DevOps, Reporter, Documentor, SCM and Scrum Master** — plan, build, verify and ship an application. Four optional specialists (Mobile UI/UX Designer, Security Engineer, SEO Optimizer, Code Reviewer) can be enabled, and you can define your own agents.
 
-**There is no API key.** The server never calls a model. Your AI client (Claude Desktop, Claude Code or Google Antigravity) *is* the engine: it asks the server for the next step, produces it with its own model and your own subscription, and hands the result back. The server is the coordinator, the referee and the book-keeper; the dashboard is the window onto everything.
+**By default there is no API key.** The server does not call a model; an optional metered *API* engine (Meta Model API) exists and is described in the [README](../README.md#meta-model-api-mode-optional). In the default mode your AI client (Claude Desktop, Claude Code, Meta Muse Code or Google Antigravity) *is* the engine: it asks the server for the next step, produces it with its own model and your own subscription, and hands the result back. The server is the coordinator, the referee and the book-keeper; the dashboard is the window onto everything.
 
 ```
  AI client (Claude / Antigravity)           FS-SC server                           Dashboard
@@ -91,6 +91,108 @@ The full installation instructions are in the [README](../README.md); the short 
    Answer the **technology decisions** when the dashboard asks, then watch the board fill.
 
 No client at hand? Choose the **Template** engine in the *Model* dialog ([§12.7](#127-model--engine)) and the server simulates all roles itself — a free, instant rehearsal of the complete loop.
+
+### 2.1 Your first project: from customer notes to a running backlog
+
+Everything the team builds starts from what you write down at the beginning. This walkthrough takes a new, empty project from nothing to a filled board.
+
+**Before you start** — have these ready:
+
+- an empty folder for the product (FS-SC creates it if it does not exist);
+- the server running and the dashboard open;
+- one way to produce the steps: an AI client connected as in step 2 above, or the **API** engine selected in the *Model* dialog ([§12.7](#127-model--engine)). The two differ in setup, in how the run is driven and in cost; see [§2.2](#22-choosing-how-the-steps-are-produced-ai-client-or-api). The API engine is metered; read the cost warning in the [README](../README.md#meta-model-api-mode-optional) first.
+
+**Step 1 — Connect the project.** Project switcher → **Add New** → pick the folder, choose the *project language* (the language of every document the agents write) and the folder layout. Press **Connect**. The project is now active and the board is empty.
+
+**Step 2 — Write the customer or project notes.** Open the **Client Vault** (Settings menu → *Client Vault*, [§12.2](#122-client-vault)) and create a new entry:
+
+- **Customer / organisation** — who the product is for.
+- **Meeting title** — for example "Kick-off meeting".
+- **Meeting notes** — plain Markdown. You do not need a special format, but notes that answer the questions below give the PM and Architect far better material.
+
+| Question the notes should answer | Example |
+|---|---|
+| What is the product and who uses it? | "A web app for a small bakery to manage daily orders." |
+| What problem does it solve today? | "Orders arrive by phone and are written on paper; mistakes happen." |
+| What must it do first (must-haves)? | "Create an order, mark it as ready, list today's orders." |
+| What can wait (nice-to-haves)? | "Customer notifications, reports." |
+| Constraints | "Must run on a cheap laptop; Turkish and English UI; no external services." |
+| What does success look like? | "The owner can enter and track a day's orders without paper." |
+
+A short starter you can adapt:
+
+```markdown
+# Kick-off meeting — Riverside Bakery
+
+## Goal
+A simple web app to take, track and complete daily customer orders.
+
+## Users
+- Owner (full access)
+- Counter staff (create and update orders)
+
+## Must have
+1. Create an order with customer name, items, pickup time.
+2. Mark an order as ready and as picked up.
+3. List today's orders, sorted by pickup time.
+
+## Nice to have
+- Search past orders
+- Daily summary
+
+## Constraints
+- Runs locally on one machine, no cloud services
+- Turkish and English interface
+
+## Success
+The owner runs a full day without paper.
+```
+
+You can also attach existing material: requirement documents, a PRD, API descriptions, mockups. Word, TXT, MD and JSON files are read; PNG and JPG files are stored for reference but not read.
+
+**Step 3 — Save and analyse.** Tick *Automatically analyse uploaded documents and generate Jira tasks* and press **Save, Analyse & Generate Jira Tasks**. The entry is stored in the project and a run is queued.
+
+**Step 4 — Start the run.** With a client: open the project folder in the client and type `Run the pipeline for the <project> project` (the *Claude Bridge* dialog shows the exact prompt). With the API engine: start the run from the board; the server drives it itself.
+
+**Step 5 — Answer the technology decisions.** Before the architect designs anything, the **Decisions** dialog opens ([§12.3](#123-decisions)). Choose language and framework, database, client, authentication, hosting and test tools — or accept the recommendations. The PM may also add questions of its own that need your answer.
+
+**Step 6 — Watch the board fill.** The PM writes the requirements document, the Architect designs the system and creates the backlog, and the board fills with epics, stories and tasks with acceptance criteria. Open any task to see its steps, files, verification result and commit ([§6.10](#610-the-issue-drawer)).
+
+**Step 7 — Steer.** Add a *manager note* if the team goes in the wrong direction, answer anything that appears in *Questions* ([§9.2](#92-questions)), and use the approval mode that suits your trust level ([§4.3](#43-connection-tokens-and-approval-mode)).
+
+**Good to know**
+
+- Add more notes at any time: new vault entries, or an updated entry followed by **Extract Jira Tasks**, shape the backlog from the next analysis.
+- Small, concrete notes beat long vague ones. If a requirement is missing, the agents ask a question instead of guessing.
+- Nothing is lost if the client or the server restarts: running the same prompt again resumes the run where it stopped.
+
+### 2.2 Choosing how the steps are produced: AI client or API
+
+Every step of a run (requirements, architecture, code, tests, review) has to be written by a model. FS-SC offers three ways to get it written. The choice is stored per project (`execution_driver` in the project settings) and set in the *Model* dialog ([§12.7](#127-model--engine)) or when the project is created.
+
+| | **AI client** (Claude Desktop, Claude Code CLI, Meta Muse Code, Antigravity) | **API** (Meta Model API) | **Template** (offline) |
+|---|---|---|---|
+| Who writes each step | The client's own model, in the client session | The server calls the model API itself | Ready-made placeholder outputs |
+| Setup | Connect the client to the MCP server | Set `MODEL_API_KEY` in the environment of the server process, restart the server, choose *API* | Choose *Template* |
+| Client needed during the run | Yes, it must stay open and connected | No | No |
+| How the run starts | Type `Run the pipeline for the <project> project` in the client | Start the run from the board | Start the run from the board |
+| Who pays | The client's own plan (subscription) | The API account, **per token** | Nothing |
+| Cost behaviour | No per-token bill from FS-SC; heavy runs can reach the plan's usage or rate limits | Metered: an autonomous run makes hundreds of calls and can use millions of tokens, hidden reasoning tokens included | Free |
+| Cost control | Plan limits; approval mode | Token budget per run (default 600,000), reasoning-effort setting, per-sprint and per-task limits; the run pauses at the limit | – |
+| Best for | Everyday development, long runs, learning the tool | Unattended or server-side runs; trying Meta models | Rehearsal and demos |
+
+**How the pipeline works with an AI client (pull model).** The client calls `get_next_step`, receives the role prompt and context, produces one JSON envelope and sends it back with `submit_step_result`. The server validates it, writes the files, verifies, commits and decides the next step. Claude Desktop and the Claude Code CLI work the same way; the only difference is where you type the prompt. If the client is itself signed in with an API key rather than a subscription, the client's billing follows that key.
+
+**How the pipeline works with the API engine.** The server runs the same loop internally: it builds the same prompts, calls the model API, validates the same envelope and applies the same verification, commit and sprint rules. Nothing else changes for you: the board, the agent mesh, the questions and the approval modes behave identically. The *API usage* strip on the dashboard shows tokens (including reasoning tokens) while the run progresses.
+
+**Before an API run**
+
+1. Set a spending limit or notification on the API provider's billing page.
+2. Set `MODEL_API_KEY` in the shell that starts the server, then start the server from that shell. The key is read only from the environment; it is never stored by FS-SC or shown on the dashboard.
+3. Open *Model*, choose *API*, check that the dashboard reports the key as found, and keep the reasoning effort at `low` for a first trial.
+4. Start with a short brief and one sprint; watch token usage before scaling up.
+
+Full cost guidance and limits are in the [README](../README.md#meta-model-api-mode-optional).
 
 ---
 
@@ -542,6 +644,7 @@ Below the form, **Registered company agents** lists every agent with its status,
 
 ![Model and engine](images/manual/77-model-switcher.png)
 
+- **Execution driver** — **Client (MCP)** (an AI client pulls and produces every step with its own subscription) or **API** (the server produces steps itself through the Meta Model API; needs `MODEL_API_KEY`, is metered, and offers a reasoning-effort setting and a token budget per run that pauses the run when reached). See [§2.2](#22-choosing-how-the-steps-are-produced-ai-client-or-api) for the comparison.
 - **0. Execution engine** — **MCP Client** (Claude / Antigravity produce every step through the server) or **Template (Offline)** (the server simulates all roles with ready-made outputs: a free, deterministic rehearsal).
 - **0B. Flow speed** — *Natural* (human-paced pauses; template engine only) or *Instant*.
 - **0C. Automatic development loop** — three switches: **Backlog → task steps** (the architect's tasks are added to the run), **Server verification** (syntax, install, lint, build, test after every delivery; a failure opens a fix round) and **SCM commit** (a verified delivery is committed). Plus **Fix rounds / task**, **Max tasks**, **UAT improvement rounds** and the **verification / run commands** (install, test, build, lint, run-for-E2E, health URL). Empty fields are inferred from `requirements.txt`, `package.json`, `composer.json` or `go.mod`. Commands run on *your* machine; suggestions from agents pass a deny-list first.
