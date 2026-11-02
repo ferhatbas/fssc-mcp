@@ -645,6 +645,11 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     }
     setRevealTarget(issueId);
   };
+  // Sprint adımları (SPRINT-n: plan, toplantı, kapanış, inceleme) Jira maddesi değildir: ağaçta karşılığı yoktur, sprint görünümüne gidilir
+  const revealStep = (stepIssueId: string, issue?: JiraIssue) => {
+    if (issue) { revealIssue(issue.id); return; }
+    if (/^SPRINT-\d+$/.test(stepIssueId)) setViewMode('SPRINT');
+  };
   React.useEffect(() => {
     if (!revealTarget) return;
     const open: string[] = [];
@@ -1222,7 +1227,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       {queueInfo && (queueInfo.cur || queueInfo.upcoming.length > 0) && (
         <div className="shrink-0 px-5 py-2 border-b border-line bg-panel2/50 flex items-center gap-3 text-[11px] min-w-0 whitespace-nowrap">
           {queueInfo.cur && (
-            <button onClick={() => queueInfo.curIssue && revealIssue(queueInfo.curIssue.id)} title={t('board.jira.revealTitle', undefined, 'Ağaçta göster')}
+            <button onClick={() => revealStep(queueInfo.cur!.issue_id, queueInfo.curIssue)} title={t('board.jira.revealTitle', undefined, 'Ağaçta göster')}
               className="shrink-0 max-w-[50%] flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-warn/60 bg-warnd/60 text-ink min-w-0 hover:bg-warnd">
               <span className="w-2 h-2 rounded-full bg-warn animate-pulse shrink-0" />
               <span className="font-bold text-warn shrink-0">{t('board.jira.nowBadge', undefined, 'ŞİMDİ')}</span>
@@ -1234,7 +1239,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
           {queueInfo.upcoming.length > 0 && <span className="shrink-0 font-bold text-ink3">{t('board.jira.nextBadge', undefined, 'SIRADA')}</span>}
           <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
             {queueInfo.upcoming.map((st, i) => (
-              <button key={`${st.order}-${i}`} onClick={() => queueInfo.upIssues[i] && revealIssue(queueInfo.upIssues[i]!.id)} title={st.title || queueInfo.upIssues[i]?.title}
+              <button key={`${st.order}-${i}`} onClick={() => revealStep(st.issue_id, queueInfo.upIssues[i])} title={st.title || queueInfo.upIssues[i]?.title}
                 className="shrink-0 truncate max-w-[230px] px-2 py-1 rounded-lg border border-line bg-panel text-ink2 hover:text-ink hover:border-line2">
                 {i + 1}. <span className="font-mono">#{st.order}</span> {st.title || queueInfo.upIssues[i]?.title || st.issue_id}
               </button>
