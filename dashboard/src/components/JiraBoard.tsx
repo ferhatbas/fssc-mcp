@@ -64,6 +64,7 @@ interface JiraBoardProps {
 const VIEW_META = {
   TREE: { icon: <FolderTree className="w-3.5 h-3.5 text-ac" />, label: 'Ağaç', full: 'Hiyerarşik Ağaç', hint: 'Epic → Story → Task / Bug' },
   LIST: { icon: <ListChecks className="w-3.5 h-3.5 text-ac" />, label: 'Sıra', full: 'Düz Liste', hint: 'Görev sıra numarasına göre, hiyerarşisiz' },
+  COMPLETED: { icon: <Clock className="w-3.5 h-3.5 text-ac" />, label: 'Tamamlanma', full: 'Tamamlanma Sırası', hint: 'ŞİMDİ üstte, altında en son biten adımlar; bitiş saati ve süre' },
   SPRINT: { icon: <Layers className="w-3.5 h-3.5 text-ac" />, label: 'Sprint', full: 'Sprint Hiyerarşisi', hint: 'Sprintlere göre gruplu' },
   KANBAN: { icon: <Kanban className="w-3.5 h-3.5 text-ac" />, label: 'Kanban', full: 'Kanban Panosu', hint: 'Durum sütunları; sürükle-bırak' },
 } as const;
@@ -304,7 +305,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     );
   };
   // Görünüm Seçimi: Ağaç Hiyerarşisi (Tree) vs Kanban Sütunları
-  const [viewMode, setViewMode] = useState<'TREE' | 'LIST' | 'SPRINT' | 'KANBAN'>('TREE');
+  const [viewMode, setViewMode] = useState<'TREE' | 'LIST' | 'COMPLETED' | 'SPRINT' | 'KANBAN'>('TREE');
 
   // Görev seçimleri: 'dışlananlar' tutulur (boş küme = tüm görevler seçili),
   // böylece WS'ten sonradan gelen veya proje değişiminde yenilenen görevler otomatik seçili olur
@@ -862,6 +863,71 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     );
   };
 
+  // Tamamlanma sırası: ŞİMDİ en üstte, altında en son biten adımlar (en yeni üstte); her satırda bitiş saati, süre ve durum
+  const renderCompletionView = () => {
+    const nowMs = Date.now();
+    const issueOf = (id: string) => issues.find(i => i.id === id);
+    const dur = (a?: string | null, b?: string | null) => {
+      const ms = (b ? Date.parse(b) : nowMs) - (a ? Date.parse(a) : NaN);
+      if (!isFinite(ms) || ms < 0) return '—';
+      const s = Math.round(ms / 1000);
+      if (s < 60) return `${s} sn`;
+      const m = Math.floor(s / 60);
+      return m < 60 ? `${m} dk ${s % 60} sn` : `${Math.floor(m / 60)} sa ${m % 60} dk`;
+    };
+    const ago = (iso: string) => {
+      const s = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 1000));
+      if (s < 60) return `${s}s`;
+      if (s < 3600) return `${Math.floor(s / 60)}m`;
+      if (s < 86400) return `${Math.floor(s / 3600)}h`;
+      return `${Math.floor(s / 86400)}d`;
+    };
+    const stamp = (iso: string) => {
+      const d = new Date(iso);
+      const today = new Date().toDateString() === d.toDateString();
+      return today ? d.toLocaleTimeString() : `${d.toLocaleDateString()} ${d.toLocaleTimeString()}`;
+    };
+    const rows = (runs || [])
+      .flatMap(r => r.steps.filter(st => st.finished_at && (st.status === 'DONE' || st.status === 'FAILED')).map(st => ({ st, runId: r.run_id })))
+      .sort((a, b) => Date.parse(b.st.finished_at as string) - Date.parse(a.st.finished_at as string))
+      .slice(0, 300);
+    const cur = queueInfo?.cur || null;
+    const failed = rows.filter(x => x.st.status === 'FAILED').length;
+    return (
+      <div className="flex-1 px-4 py-3 overflow-y-auto space-y-1" data-testid="completion-view">
+        <div className="flex items-center justify-between text-[11px] text-ink3 pb-1">
+          <span>{t('board.jira.comp.heading', undefined, 'Tamamlanma sırası (en yeni üstte)')}</span>
+          <span className="font-mono">{rows.length} · {t('board.jira.comp.failedN', { n: failed }, `${failed} başarısız`)}</span>
+        </div>
+        {cur && (
+          <button onClick={() => revealStep(cur.issue_id, queueInfo?.curIssue)} className="w-full text-left flex items-center gap-3 px-3 py-2 rounded-lg border border-warn/60 bg-warnd/40 text-xs hover:bg-warnd/60">
+            <span className="w-2 h-2 rounded-full bg-warn animate-pulse shrink-0" />
+            <span className="font-bold text-warn shrink-0">{t('board.jira.nowBadge', undefined, 'ŞİMDİ')}</span>
+            <span className="font-mono shrink-0">#{cur.order}</span>
+            <span className="truncate flex-1 text-ink">{cur.title || queueInfo?.curIssue?.title || cur.issue_id}</span>
+            <span className="text-ink3 shrink-0">{cur.role}</span>
+            <span className="font-mono text-ink2 shrink-0" title={t('board.jira.comp.running', undefined, 'Çalışma süresi')}>{cur.started_at ? dur(cur.started_at, null) : '—'}</span>
+          </button>
+        )}
+        {rows.length === 0 && !cur && <div className="p-6 text-center text-xs text-ink3 italic">{t('board.jira.comp.empty', undefined, 'Henüz tamamlanan adım yok.')}</div>}
+        {rows.map(({ st, runId }, i) => {
+          const iss = issueOf(st.issue_id);
+          return (
+            <button key={`${runId}-${st.order}-${st.kind}-${st.fix_round}-${i}`} onClick={() => revealStep(st.issue_id, iss)}
+              className="w-full text-left flex items-center gap-3 px-3 py-1.5 rounded-lg border border-line bg-panel hover:border-line2 text-xs">
+              <span className={`shrink-0 px-1.5 py-0.5 rounded border text-[9px] font-bold ${STEP_CHIP[st.status] || 'bg-sunk text-ink2 border-line'}`}>{st.status}</span>
+              <span className="font-mono shrink-0 text-ink2">#{st.order}</span>
+              <span className="truncate flex-1 text-ink">{iss?.key ? `${iss.key} · ` : ''}{st.title || iss?.title || st.issue_id}{st.kind && st.kind !== 'phase' ? ` (${st.kind}${st.fix_round ? ` ${st.fix_round}` : ''})` : ''}</span>
+              <span className="text-ink3 shrink-0">{st.role}</span>
+              <span className="font-mono text-ink2 shrink-0 w-[92px] text-right" title={t('board.jira.comp.duration', undefined, 'Süre')}>{dur(st.started_at, st.finished_at)}</span>
+              <span className="font-mono text-ink shrink-0 w-[150px] text-right" title={t('board.jira.comp.finished', undefined, 'Tamamlanma zamanı')}>{stamp(st.finished_at as string)} <span className="text-ink3">· {ago(st.finished_at as string)}</span></span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderSprintView = () => {
     const work = filteredIssues.filter(i => i.issue_type === 'TASK' || i.issue_type === 'BUG');
     const sprintNumbers = Array.from(new Set([...sprints.map(x => x.sprint_number), ...work.map(i => i.planned_sprint || 0).filter(Boolean) as number[]])).sort((a, b) => a - b);
@@ -944,12 +1010,12 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       <div className="px-4 py-2.5 bg-panel/90 border-b border-line flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-sm font-bold text-ink whitespace-nowrap">Jira Board</h2>
-          <span className="text-[10px] bg-sunk text-ink2 border border-line px-2 py-0.5 rounded-full font-mono whitespace-nowrap" title={t('board.jira.totalItems', undefined, 'Toplam iş sayısı')}>{t('board.jira.itemsCount', { n: issues.length }, '{n} iş')}</span>
+          <span className="text-[10px] bg-sunk text-ink2 border border-line px-2 py-0.5 rounded-full font-mono whitespace-nowrap" title={t('board.jira.totalItemsDetail', { all: issues.length, tasks: issues.filter(i => i.issue_type === 'TASK' || i.issue_type === 'BUG').length }, '{all} kayıt = epik, hikâye/özellik ve {tasks} görev; ilerleme ve durum sayıları yalnızca görevleri sayar')}>{t('board.jira.itemsCount', { n: issues.length }, '{n} iş')}</span>
           {projectName && <span className="hidden xl:inline text-[10px] font-mono text-ink3 whitespace-nowrap" title={t('board.jira.projectTitle', undefined, 'Proje')}>{projectName}</span>}
         </div>
 
         <div className="flex items-center bg-sunk p-0.5 rounded-lg border border-line" role="tablist" aria-label={t('board.jira.viewLabel', undefined, 'Görünüm')}>
-          {(['TREE', 'LIST', 'SPRINT', 'KANBAN'] as const).map(m => (
+          {(['TREE', 'LIST', 'COMPLETED', 'SPRINT', 'KANBAN'] as const).map(m => (
             <button
               key={m}
               role="tab"
@@ -1260,7 +1326,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
           {filteredIssues.filter(i => i.issue_type === 'TASK' || i.issue_type === 'BUG')
             .sort((a, b) => (prefs.desc ? b.order - a.order : a.order - b.order)).map(renderSprintRow)}
         </div>
-      ) : viewMode === 'SPRINT' ? renderSprintView() : viewMode === 'TREE' ? (
+      ) : viewMode === 'COMPLETED' ? renderCompletionView() : viewMode === 'SPRINT' ? renderSprintView() : viewMode === 'TREE' ? (
         /* =========================================================================
            1. JIRA HİYERARŞİK AĞAÇ GÖRÜNÜMÜ (EPIC -> STORY -> TASK / BUG)
            ========================================================================= */
