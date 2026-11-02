@@ -118,3 +118,36 @@ async def apply_repeat_pause(hub, q: Dict[str, Any]) -> None:
     await hub.update_jira_issue(issue_id, fields)
     run.paused, run.pause_reason = False, ""
     await P.publish_run(hub, run)
+
+
+async def raise_circuit_break(hub, run, detail: str, sprint: int) -> Optional[Dict[str, Any]]:
+    """Devre kesici (aynı sorun art arda sprintlerde sürüyor): zincir sessizce durmaz. Neden ve önerilen çözüm sunulur; cevap gelince sonraki sprint FS-SC tarafından kendiliğinden başlar."""
+    from . import meetings as M
+    opts = [
+        {"key": "A", "label": tx("Sprint {n} otomatik başlasın: kapanışta açılan öncelikli (P0) hata işleri ilk sırada planlanır, aynı sorun çözülmeden yeni özellik alınmaz", n=sprint + 1)},
+        {"key": "B", "label": tx("Duraklı kalsın: elle müdahale edeceğim")},
+    ]
+    text = tx("Zincir durdu: {detail}. Aynı sorun art arda sprintlerde sürdüğü için yeni sprint kendiliğinden başlamadı. Nasıl devam edelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz; not olarak eklenir ve sprint başlar.)", detail=detail[:200])
+    return await M.open_system_question(
+        hub, category=CATEGORY, raised_by="SCRUM_MASTER", sprint=sprint, text=text, options=opts, recommended="A",
+        rationale=tx("Sorunun nedeni sprint kapanışında P0 hata işine dönüştürüldü; bir sonraki sprint önce onu çözer. Aynı sonuç sürerse devre kesici yeniden sorar. Karar yöneticinindir."),
+        action={"type": "resume_chain", "run_id": run.run_id, "sprint": sprint})
+
+
+async def apply_resume_chain(hub, q: Dict[str, Any]) -> None:
+    """A / serbest metin → proje sürdürülür ve sonraki sprint koşusu FS-SC tarafından başlatılır; B → duraklı kalır."""
+    from . import sprint as SP
+    from .engine.api import LocalRunsApi
+    key = str(q.get("answer") or "")
+    if key == "B":
+        return
+    opt = next((o for o in q.get("options", []) if o["key"] == key), {})
+    st = SP.ensure_state(hub)
+    st["project_status"], st["pause_reason"] = "ACTIVE", None
+    hub.mark_dirty()
+    api = getattr(hub, "_runs_api", None) or LocalRunsApi(hub)
+    res = await api.start_sprint_run(project_id=hub.active_project_id, with_intake=False)
+    run = hub.runs.get(str((res.get("run") or {}).get("run_id") or ""))
+    if opt.get("custom") and run is not None:
+        from . import pipeline as P
+        await P.add_manager_note(hub, run, f"[{q.get('id')}] {opt.get('label')}")

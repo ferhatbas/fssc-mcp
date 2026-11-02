@@ -750,4 +750,26 @@ EN = {
         'Fix the breakage in {owner} first (the fix step is moved to the front; the blocked tasks are tried afterwards)',
     'Devam et: engellenen işler de sprint kapanışında taşınsın':
         'Continue: the blocked tasks are carried over at sprint close too',
+    "Zincir durdu: {detail}. Aynı sorun art arda sprintlerde sürdüğü için yeni sprint kendiliğinden başlamadı. Nasıl devam edelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz; not olarak eklenir ve sprint başlar.)":
+        "The chain stopped: {detail}. Because the same problem persisted across consecutive sprints the next sprint did not start by itself. How should we proceed? (You can write your own instruction with 'Other'; it is added as a note and the sprint starts.)",
+    'Sprint {n} otomatik başlasın: kapanışta açılan öncelikli (P0) hata işleri ilk sırada planlanır, aynı sorun çözülmeden yeni özellik alınmaz':
+        'Start sprint {n} automatically: priority (P0) bug items opened at close are planned first, and no new feature is taken until the same problem is solved',
+    'Duraklı kalsın: elle müdahale edeceğim':
+        'Keep it paused: I will intervene manually',
+    'Sorunun nedeni sprint kapanışında P0 hata işine dönüştürüldü; bir sonraki sprint önce onu çözer. Aynı sonuç sürerse devre kesici yeniden sorar. Karar yöneticinindir.':
+        "The cause was turned into a P0 bug item at sprint close; the next sprint solves it first. If the same result persists the circuit breaker asks again. The decision is the manager's.",
+    'Sprint {n} {status}: {done}/{total} iş tamamlandı.':
+        'Sprint {n} {status}: {done}/{total} items completed.',
+    'Koşu bitti, sonraki sprint henüz başlamadı':
+        'The run finished and the next sprint has not started yet',
+    'Proje tamamlandı':
+        'Project completed',
+    'Cevabınızı bekleyen soru var':
+        'A question is waiting for your answer',
+    'Zincir durdu':
+        'Chain stopped',
+    'Arayüz senaryoları kaldı ve web arayüzü için verification.client_run / client_url tanımlı değil: arayüz hiç başlatılmadı.':
+        'UI scenarios failed and no verification.client_run / client_url is defined for the web client: the UI was never started.',
+    'verification.client_run ve client_url tanımlı; web arayüzü başlar ve adresi yanıt verir':
+        'verification.client_run and client_url are defined; the web client starts and its address responds',
 }

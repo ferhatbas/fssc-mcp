@@ -451,6 +451,10 @@ async def _apply_action(hub, q: Dict[str, Any]) -> None:
         from . import stuck
         await stuck.apply(hub, q)
         return
+    if act.get("type") == "resume_chain":
+        from . import conflict
+        await conflict.apply_resume_chain(hub, q)
+        return
     if act.get("type") == "shared_blocker":
         from . import stuck
         await stuck.apply_shared_blocker(hub, q)

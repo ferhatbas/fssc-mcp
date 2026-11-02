@@ -55,3 +55,39 @@ async def test_tekrar_duraklamasi_sessiz_durmaz_soru_acar_ve_A_ile_surer(hub, tm
     assert run.paused                                                     # B: duraklı kalır
     await CF.apply_repeat_pause(hub, {**q, "answer": "A"})
     assert not run.paused                                                 # A: iş atlanır, koşu sürer
+
+
+async def test_devre_kesici_sessiz_durmaz_soru_acar_ve_A_cevabi_sonraki_sprinti_kendisi_baslatir(hub, tmp_project, monkeypatch):
+    from server import sprint as SP
+    from server.engine.api import LocalRunsApi as API
+    run, rec = await _run(hub, API(hub))
+    st = SP.ensure_state(hub)
+    st["project_status"], st["pause_reason"] = "PAUSED", {"code": "REPEATING_SPRINTS", "detail": "E2E 3 sprint art arda kaldı"}
+    q = await CF.raise_circuit_break(hub, run, "E2E 3 sprint art arda kaldı", 3)
+    assert q["category"] == "TASK_STUCK" and q["blocking"] and q["recommended"] == "A" and "E2E 3 sprint" in q["text"]
+    started = []
+
+    async def fake_start(self, **kw):
+        started.append(kw)
+        return {"status": "STARTED", "run": {"run_id": run.run_id}}
+    monkeypatch.setattr(API, "start_sprint_run", fake_start)
+    await CF.apply_resume_chain(hub, {**q, "answer": "B"})
+    assert not started and st["project_status"] == "PAUSED"                 # B: duraklı kalır
+    await CF.apply_resume_chain(hub, {**q, "answer": "A"})
+    assert len(started) == 1 and st["project_status"] == "ACTIVE" and st["pause_reason"] is None      # A: FS-SC sonraki sprinti kendisi başlattı
+
+
+async def test_kosu_yokken_pano_ne_oldugunu_ve_ne_yapilacagini_soyler(hub, tmp_project):
+    from server import jira_plus as JP
+    from server import sprint as SP
+    await hub.update_settings({"sprint": {"enabled": True}})
+    st = SP.ensure_state(hub)
+    sprints = [{"sprint_number": 3, "status": "CLOSED", "completed_issue_ids": ["a"], "committed_issue_ids": ["a", "b", "c"]}]
+    st["project_status"] = "ACTIVE"
+    n = JP.idle_notice(hub, st, sprints)
+    assert n["code"] == "IDLE" and n["action"] == "plan_next" and "1/3" in n["detail"]
+    st["project_status"], st["pause_reason"] = "PAUSED", {"code": "REPEATING_SPRINTS", "detail": "aynı hedef"}
+    n = JP.idle_notice(hub, st, sprints)
+    assert n["code"] == "PAUSED" and "aynı hedef" in n["detail"]
+    st["project_status"] = "DONE"
+    assert JP.idle_notice(hub, st, sprints)["code"] == "DONE"

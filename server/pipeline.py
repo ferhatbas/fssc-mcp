@@ -1243,6 +1243,10 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
             if sc["status"] == "FAILED":
                 e2e_result["status"] = "FAILED"
                 e2e_result["verdict"] = "SCENARIO_FAILED" if e2e_result.get("verdict") in (None, "NO_UI", "VERIFIED_FOR_PRODUCTION") else e2e_result.get("verdict")
+                if client_app is None and not ver.get("client_run") and not ver.get("app_url") and e2e_result["verdict"] == "SCENARIO_FAILED":
+                    # Arayüz senaryoları kaldı ama web arayüzü için çalıştırma ayarı yok: arayüz hiç başlatılmadı (kod hatası değil, yapılandırma eksiği)
+                    e2e_result["verdict"] = "CLIENT_NOT_CONFIGURED"
+                    e2e_result["engine_error"] = tx("Arayüz senaryoları kaldı ve web arayüzü için verification.client_run / client_url tanımlı değil: arayüz hiç başlatılmadı.")
             elif e2e_result.get("status") == "SKIPPED" and e2e_result.get("verdict") == "NO_UI":
                 e2e_result["status"], e2e_result["verdict"] = "PASSED", "SCENARIOS_PASSED"     # UI yok ama QA senaryoları geçti: gerçek kanıt
             if record.sprint:

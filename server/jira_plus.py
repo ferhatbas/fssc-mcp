@@ -853,6 +853,29 @@ def _sprint_summary(hub, sp: Dict[str, Any]) -> Dict[str, Any]:
             "metrics": {k: m.get(k) for k in ("first_pass_rate", "fix_rounds", "uat_rejections", "e2e", "active_min", "tokens") if m}}
 
 
+def idle_notice(hub, st: Dict[str, Any], sprints: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Koşu yokken panoda 'ne oldu, neden, ne yapılacak' bilgisi: kullanıcı boş ekranla bırakılmaz."""
+    if not SP.enabled(hub) or hub.active_run_for(hub.active_project_id) is not None:
+        return None
+    from . import meetings as M
+    last = sprints[-1] if sprints else None
+    summary = ""
+    if last is not None:
+        done = len(last.get("completed_issue_ids") or [])
+        summary = tx("Sprint {n} {status}: {done}/{total} iş tamamlandı.", n=last.get("sprint_number"), status=last.get("status"), done=done, total=len(last.get("committed_issue_ids") or []))
+    status = st.get("project_status")
+    if status == "DONE":
+        return {"code": "DONE", "title": tx("Proje tamamlandı"), "detail": summary, "action": None}
+    blocking = M.open_blocking(hub)
+    if blocking:
+        return {"code": "QUESTION", "title": tx("Cevabınızı bekleyen soru var"), "detail": (summary + " " + str(blocking[0].get("text") or ""))[:300], "action": "questions"}
+    pr = st.get("pause_reason")
+    if status == "PAUSED":
+        why = pr.get("detail") if isinstance(pr, dict) else str(pr or "")
+        return {"code": "PAUSED", "title": tx("Zincir durdu"), "detail": (summary + " " + str(why or "")).strip(), "action": "plan_next"}
+    return {"code": "IDLE", "title": tx("Koşu bitti, sonraki sprint henüz başlamadı"), "detail": summary, "action": "plan_next"}
+
+
 def sprint_board(hub) -> Dict[str, Any]:
     st = SP.ensure_state(hub)
     c = SP.cfg(hub)
@@ -872,6 +895,7 @@ def sprint_board(hub) -> Dict[str, Any]:
         "wip": {"limit": wip_limit, "count": len(wip), "over": bool(wip_limit and len(wip) > wip_limit), "items": [_slim(i) for i in wip]},
         "pending_commit": None, "current": None, "velocity": velocity, "sprints": [_sprint_summary(hub, s) for s in sprints],
         "can_plan_next": bool(SP.enabled(hub) and hub.active_run_for(hub.active_project_id) is None),
+        "idle_notice": idle_notice(hub, st, sprints),
     }
     if pending is not None:
         n = int(str(pending.get("issue_id") or "SPRINT-0").split("-")[-1] or 0)

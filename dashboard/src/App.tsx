@@ -25,6 +25,7 @@ import { LiveThinkingStream } from './components/LiveThinkingStream';
 import { ModelSwitcherModal } from './components/ModelSwitcherModal';
 import { QueuedRunBanner } from './components/QueuedRunBanner';
 import { ProjectPausedBanner } from './components/ProjectPausedBanner';
+import { IdleRunBanner } from './components/IdleRunBanner';
 import { SprintBlockedBanner } from './components/SprintBlockedBanner';
 import { GoalsStrip } from './components/GoalsStrip';
 import { ProjectSettingsModal } from './components/ProjectSettingsModal';
@@ -792,6 +793,8 @@ export function App() {
           liveThinking={liveThinking}
         />
       )}
+
+      <IdleRunBanner visible={!activeRun && !resumableRun} onOpenQuestions={() => setIsQuestionsModalOpen(true)} />
 
       <SprintKpiStrip />
 

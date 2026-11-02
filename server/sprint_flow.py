@@ -532,7 +532,7 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         blocked = [{"issue_id": "DoD", "count": 0}]
         SP.set_sprint_status(hub, sp, "BLOCKED")
     else:
-        SP.set_sprint_status(hub, sp, "CLOSED")
+        SP.set_sprint_status(hub, sp, "CLOSED", blocked=None)      # eski BLOCKED kaydı kapanmış sprintte "engellendi" göstermesin
 
     docs_rel = hub_docs_path(hub, "", project_dir)
     date = now[:10]
@@ -577,6 +577,8 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         st["project_status"] = "PAUSED"
         st["pause_reason"] = {"code": "REPEATING_SPRINTS", "detail": repeat, "since": _iso()}
         await hub.broadcast({"type": "SPRINTS_REPEATING", "detail": repeat})
+        from . import conflict as CF
+        await CF.raise_circuit_break(hub, run, repeat, n)          # çakışma kuralı: sessizce durma; neden + öneriyi sun, cevapla sonraki sprint kendiliğinden başlasın
     elif len(st["sprints"]) >= min(c["max_sprints"], M.autonomy(hub)["budget"]["max_sprints"]):
         st["project_status"] = "PAUSED"
         await hub.broadcast({"type": "BUDGET_EXCEEDED", "limit": "max_sprints"})

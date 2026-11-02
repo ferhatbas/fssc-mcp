@@ -264,13 +264,14 @@ async def close_report(hub, run, sp: Dict[str, Any], project_dir: str, create_ta
     last_e2e = hub.playwright_reports[0] if hub.playwright_reports else None
     scen_fail = [ac for ac, v in ((SP.ensure_state(hub).get("e2e_evidence") or {}).get(str(n), {})).items() if v.get("failed")]
     if last_e2e and (last_e2e.get("status") == "FAILED" or scen_fail):
-        config_issue = last_e2e.get("verdict") in ("APP_NOT_CONFIGURED", "APP_START_FAILED")     # kod hatası değil: çalıştırma komutu/sağlık adresi eksik ya da uygulama kalkmadı
+        config_issue = last_e2e.get("verdict") in ("APP_NOT_CONFIGURED", "APP_START_FAILED", "CLIENT_NOT_CONFIGURED")     # kod hatası değil: çalıştırma komutu/sağlık adresi eksik ya da uygulama kalkmadı
         bugs.append({"task_key": "E2E",
                      "title": (tx("E2E için uygulama çalıştırma ayarı eksik/hatalı (sprint {n}): {verdict}", n=n, verdict=last_e2e.get('verdict')) if config_issue
                                else tx("E2E kaldı (sprint {n}): {verdict}", n=n, verdict=last_e2e.get('verdict') or tx('senaryo hatası')))[:160],
                      "role": "DEVOPS" if config_issue else "BACKEND_DEV", "work_type": "BUG", "priority": "P0",
                      "description": (str(last_e2e.get("engine_error") or tx("E2E uygulaması başlatılamadı; verification.run ve health_url tanımlanmalı.")) if config_issue else tx("E2E sonucu başarısız; ayrıntı raporda.")),
-                     "acceptance_criteria": ([tx("verification.run ve health_url tanımlı; uygulama başlar ve sağlık adresi 200 döner")] if config_issue else [tx("E2E yeşile döner")]),
+                     "acceptance_criteria": (([tx("verification.client_run ve client_url tanımlı; web arayüzü başlar ve adresi yanıt verir")] if last_e2e.get("verdict") == "CLIENT_NOT_CONFIGURED"
+                                                else [tx("verification.run ve health_url tanımlı; uygulama başlar ve sağlık adresi 200 döner")]) if config_issue else [tx("E2E yeşile döner")]),
                      "ac_refs": scen_fail, "depends_on": [], "story_ref": "", "files_hint": []})
         rep["e2e"] = {"status": "FAILED", "bug_opened": True}
     else:
