@@ -307,7 +307,7 @@ async def begin_step(hub, run: PipelineRun, record: StepRecord, handler: StepHan
     label = tx("Adım #{n}", n=record.order) + (tx(" (düzeltme {n})", n=record.fix_round) if record.kind == "fix" else "") + f": {ctx.title}"
     await hub.set_agent_status(handler.agent_id, "BUG_FIX" if record.kind == "fix" else "WORKING", what_doing=label)
 
-    if record.kind not in ("plan", "close", "meeting", "review"):    # sprint akış adımlarının Jira maddesi yoktur (issue_id=SPRINT-n)
+    if record.kind not in ("plan", "close", "meeting", "review", "diagnose"):    # sprint akış adımlarının Jira maddesi yoktur (issue_id=SPRINT-n); teşhis adımı işin durumunu değiştirmez
         await hub.update_jira_issue(record.issue_id, {
             "status": "IN_PROGRESS", "agent_id": handler.agent_id,
             "audit_action": "FIX_STARTED" if record.kind == "fix" else "STEP_STARTED",
@@ -543,6 +543,8 @@ def should_wait(hub, run: PipelineRun, handler: StepHandler, result: StepResult)
     - every_step: her adım
     - note_and_continue: durmadan her adımı 'kaldırılan eller' listesine yaz; başarısız adımda yine bekle
     """
+    if getattr(handler, "no_approval", False):
+        return "SKIP"                    # teşhis adımı: sonuç zaten soru ya da otomatik düzeltmedir, ayrıca onay istemez
     if getattr(handler, "force_approval", False) and result.status != "FAILED" and run.engine != "template":
         return "WAIT"                    # tasarım sistemi + ilk ekranlar: otomatik kipte de yönetici onayı (frontend onaysız başlamaz)
     # AUTO_ALL kararı koşuya özeldir: başka bir koşu (veya sonraki koşu) onay modundan etkilenmez
@@ -872,7 +874,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         issue_status = "IN_PROGRESS"   # sprint kapanışı FIX_LIMIT ile taşır; Jira'da DONE görünmez (A3)
     if record.kind == "rescope":
         issue_status = "BACKLOG"
-    if record.kind not in ("plan", "close", "meeting", "review"):
+    if record.kind not in ("plan", "close", "meeting", "review", "diagnose"):
         await hub.update_jira_issue(record.issue_id, {
             "status": issue_status, "agent_id": handler.agent_id,
             "audit_action": f"STEP_DONE_{result.action}", "audit_notes": result.summary[:280],
@@ -896,6 +898,9 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         inserted += await expand_backlog(hub, run, record, payload)
     if record.kind == "rescope":
         await _apply_rescope(hub, run, record, payload)
+    if record.kind == "diagnose":
+        from . import stuck as _ST
+        await _ST.resolve_diagnosis(hub, run, record, payload)
     if record.kind == "task" and (record.work_type == "DESIGN" or str(ctx.issue.get("work_type") or "") == "DESIGN") and isinstance(payload.get("design"), dict):
         src_url = str(payload["design"].get("source_url") or "").strip()
         if src_url:
@@ -1965,7 +1970,7 @@ async def revise_current_step(hub, run: PipelineRun, record: StepRecord) -> None
     await publish_run(hub, run)
 
 
-_NO_ISSUE_KINDS = ("plan", "close", "meeting", "review")
+_NO_ISSUE_KINDS = ("plan", "close", "meeting", "review", "diagnose")
 
 
 async def _settle_issue_after_approval(hub, run: PipelineRun, record) -> None:

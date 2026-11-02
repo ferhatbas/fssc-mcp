@@ -112,7 +112,7 @@ async def test_sprint_art_arda_basarisizlikla_durunca_soru_kendiliginden_acilir_
     from server import driver as DRV
     from server import sprint as SP
     from server.runs import PipelineRun, StepRecord
-    await hub.update_settings({"autonomy": {"budget": {"stall_steps": 99, "max_consecutive_failed_steps": 2}}})
+    await hub.update_settings({"autonomy": {"budget": {"stall_steps": 99, "max_consecutive_failed_steps": 2}}, "stuck_diagnosis": False})      # bu test kural tabanlı soruyu sınar
     run = PipelineRun(project_id=hub.active_project_id, mode="sprint", engine="mcp_client")
     rec = StepRecord(order=11, issue_id="JIRA-11", role="DESIGNER", kind="task", sprint=1, status="DONE", title="Tasarım",
                      verification={"status": "FAILED", "summary": "screens/cart.html: not responsive"})
@@ -238,9 +238,91 @@ async def test_yeniden_kapsamlama_adimi_takilirsa_bol_secenegi_sunulmaz_onerilen
     assert [o["key"] for o in q["options"]] == ["B", "C"] and q["recommended"] == "B"
 
 
-async def test_bolmek_yalnizca_kesilen_cikti_icin_onerilir_dogrulama_hatasinda_tasima_onerilir(hub, tmp_project):
+async def test_soru_hatanin_teshisine_ozgu_somut_cozum_sunar_bolme_onermez(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
-    q = await ST.raise_question(hub, run, rec, "fix_limit", "design_check: ekran dosyası yok")
-    assert q["recommended"] == "B" and [o["key"] for o in q["options"]] == ["A", "B", "C"]
-    assert "yalnızca iş çok büyükse" in q["options"][0]["label"] or "only helps" in q["options"][0]["label"]
+    q = await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
+    assert q["recommended"] == "A" and [o["key"] for o in q["options"]] == ["A", "B", "C"]
+    assert "lint" in q["options"][0]["label"] and "betiğ" in q["options"][0]["label"] or "script" in q["options"][0]["label"]
+    assert "bölme" not in q["options"][0]["label"].lower()
+    assert q["action"]["remedy"] and "lint" in q["action"]["remedy"]
+
+
+async def test_neden_bilinmiyorsa_genel_cozum_uydurulmaz_durdurma_onerilir(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    q = await ST.raise_question(hub, run, rec, "fix_limit", "garip bir şey oldu")
+    assert q["recommended"] == "C" and q["action"]["remedy"] == ""
+
+
+def test_teshis_bilinen_nedenleri_siniflar():
+    assert ST.diagnose("fix_limit", 'lint: npm error Missing script: "lint"')["code"] == "missing_script"
+    assert ST.diagnose("fix_limit", "design_check: screens/catalog.html: ...")["code"] == "design"
+    assert ST.diagnose("fix_limit", "test: FAIL src/a.test.js")["code"] == "test"
+    assert ST.diagnose("fix_limit", "APP_START_FAILED")["code"] == "app_start"
+    assert ST.diagnose("fix_limit", "???")["code"] == "unknown"
+
+
+async def test_A_cevabi_teshise_ozgu_duzeltme_adimi_acar_mimar_kapsamlamasi_degil(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    q = await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
+    await M.answer_question(hub, q["id"], "A", by="MANAGER")
+    assert any(s.kind == "fix" for s in run.steps) and not any(s.kind == "rescope" for s in run.steps)
+
+
+PAYLOAD = {"cause": "missing_script", "diagnosis": "apps/backend/package.json'da lint betiği yok (npm error Missing script).",
+           "options": [{"key": "A", "kind": "fix", "role": "BACKEND_DEV", "label": "lint betiğini ekle", "instruction": "apps/backend/package.json'a eslint src betiğini 'lint' olarak ekle."},
+                       {"key": "B", "kind": "carry", "label": "taşı"}, {"key": "C", "kind": "stop", "label": "dur"}],
+           "recommended": "A", "rationale": "eksik betik"}
+
+
+def test_model_teshisi_dogrulanir_gecersizse_reddedilir():
+    ok = ST.normalize_diagnosis(PAYLOAD)
+    assert ok["recommended"] == "A" and [o["key"] for o in ok["options"]] == ["A", "B", "C"] and ok["options"][0]["role"] == "BACKEND_DEV"
+    for bad in ({**PAYLOAD, "diagnosis": "kısa"}, {**PAYLOAD, "options": PAYLOAD["options"][:1]},
+                {**PAYLOAD, "options": [{"key": "A", "kind": "fix", "role": "KİMSE", "label": "x", "instruction": "y" * 30}, *PAYLOAD["options"][1:]]},
+                {**PAYLOAD, "options": [{"key": "A", "kind": "uydur", "label": "x"}, *PAYLOAD["options"][1:]]}):
+        try:
+            ST.normalize_diagnosis(bad)
+        except ValueError:
+            continue
+        raise AssertionError("geçersiz teşhis kabul edildi")
+
+
+async def test_takilma_sprint_kipinde_soru_yerine_model_teshisi_ister(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    assert await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"') is None
+    diag = [s for s in run.steps if s.kind == "diagnose"]
+    assert len(diag) == 1 and diag[0].role == "ARCHITECT" and diag[0].issue_id == rec.issue_id
+    assert not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]
+    await ST.raise_question(hub, run, rec, "fix_limit", "aynı")                                   # zaten bekleyen teşhis var: ikincisi eklenmez
+    assert len([s for s in run.steps if s.kind == "diagnose"]) == 1
+
+
+async def test_teshis_gelince_onerilen_duzeltme_ilk_seferde_sorulmadan_uygulanir_tekrarda_sorulur(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
+    diag = next(s for s in run.steps if s.kind == "diagnose")
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)
+    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # ilk deneme: sormadan
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                           # aynı düzeltme tekrar: yönetici 3-4 seçenekle sorulur
+    q = next(x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK")
+    assert [o["key"] for o in q["options"]] == ["A", "B", "C"] and q["recommended"] == "A" and "lint" in q["text"]
+    n = len([s for s in run.steps if s.kind == "fix"])
+    await M.answer_question(hub, q["id"], "A")
+    assert len([s for s in run.steps if s.kind == "fix"]) == n + 1 and not any(s.kind == "rescope" for s in run.steps)
+
+
+async def test_teshis_sinirindan_sonra_kural_tabanli_soruya_dusulur(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    for _ in range(ST.MAX_DIAGNOSE_PER_ISSUE):
+        run.steps.append(ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="ARCHITECT", kind="diagnose", status="DONE"))
+    q = await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
+    assert q is not None and q["recommended"] == "A" and "lint" in q["options"][0]["label"]

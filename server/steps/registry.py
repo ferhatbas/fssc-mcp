@@ -61,6 +61,8 @@ def get_handler(order: int, issue: Optional[dict] = None, record: Optional[objec
         return SprintCloseHandler(int(order))
     if kind == "rescope":
         return RescopeHandler(int(order), issue)
+    if kind == "diagnose":
+        return DiagnoseHandler(int(order), issue)
     if kind == "review":
         return ReviewHandler(int(order), int(getattr(record, "sprint", 1) or 1))
     if kind == "meeting":

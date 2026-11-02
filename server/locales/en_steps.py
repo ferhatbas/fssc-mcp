@@ -626,4 +626,106 @@ EN = {
         'Let the architect split the work or change the approach (only helps when the work is too big; this error may not go away by splitting)',
     "Bu takılma iş büyüklüğünden değil doğrulama ya da ortamdan geliyor gibi: bölmek aynı hatayı tekrarlar. İşi taşımak diğer işlerin ilerlemesini sağlar; bildiğiniz somut bir düzeltme varsa 'Diğer' ile yazın (geliştiriciye düzeltme adımı olur). Karar yöneticinindir.":
         "This looks caused by verification or the environment, not by the size of the work: splitting would repeat the same error. Carrying the work over lets the rest progress; if you know a concrete fix, write it with 'Other' (it becomes a fix step for the developer). The decision is the manager's.",
+    ' (teşhis)':
+        ' (diagnosis)',
+    'Teşhis: {title}':
+        'Diagnosis: {title}',
+    'Takılan işin hata çıktısını okuyup gerçek nedeni arıyorum.':
+        "Reading the stuck work's error output to find the real cause.",
+    'Takılma nedenini teşhis ediyor':
+        'Diagnosing why the work is stuck',
+    'Düzeltme uygulanır ya da yönetici seçeneklerle sorulur':
+        'The fix is applied, or the manager is asked with options',
+    'kısa neden kodu (ör. missing_script, foreign_test, wrong_path)':
+        'short cause code (e.g. missing_script, foreign_test, wrong_path)',
+    'Gerçek neden, kanıtıyla (hangi dosya/çıktı satırı), 1-3 cümle':
+        'The real cause with its evidence (which file/output line), 1-3 sentences',
+    'neden bu seçenek önerildi':
+        'why this option is recommended',
+    '# Takılma teşhisi: {title} ({issue})':
+        '# Stuck diagnosis: {title} ({issue})',
+    'İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; doğrulama/ortam/yol/betik hatasını bölmek çözmez.':
+        'The work still fails after several attempts. Your task: find the REAL cause of the error and present real solutions as options. Splitting the work is a solution only when the work is too big for one response; splitting does not fix a verification/environment/path/script error.',
+    'Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). Başka işin kırdığı testte düşüyorsa `carry` ya da o işe bağlı çözüm sun. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster.':
+        'Rules: give 3-4 options. At least one must be a `fix` that solves the error directly (`role` and a concrete `instruction` for the developer: which file changes how). If it fails on a test another task broke, offer `carry` or a fix tied to that task. `recommended` must be the option that really solves the error, not the easiest one. Do not guess without evidence: show the cause with a line from the output.',
+    'Takılma teşhis edildi: {diag}':
+        'Stuck work diagnosed: {diag}',
+    'Hatanın nedenini inceledim ve seçenekleri hazırladım.':
+        'I examined the cause of the error and prepared the options.',
+    'yöneticiye gösterilecek kısa çözüm cümlesi':
+        'short solution sentence shown to the manager',
+    'geliştiriciye verilecek somut talimat: hangi dosyada ne değişecek':
+        'concrete instruction for the developer: which file changes how',
+    'İşi sonraya taşı (gerekçe)':
+        'Carry the work over (give the reason)',
+    'Dur, ben bakacağım':
+        'Stop, I will look into it',
+    'Daha önce otomatik denenen düzeltme sayısı: {n}. Aynı düzeltmeyi tekrar önerme; farklı bir kök neden ya da yaklaşım bul.':
+        'Automatic fixes tried before: {n}. Do not propose the same fix again; find a different root cause or approach.',
+    '## Başarısızlık (sunucu)':
+        '## Failure (server)',
+    '## Son izler':
+        '## Recent traces',
+    '## Başarısız doğrulama çıktısı':
+        '## Failed verification output',
+    "Adım #{n} takıldı: «{title}». Teşhis: {diag} Nasıl ilerleyelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz.)":
+        "Step #{n} is stuck: «{title}». Diagnosis: {diag} How should we proceed? (You can write your own instruction with 'Other'.)",
+    'neden belirlenemedi':
+        'cause could not be determined',
+    'Kural tabanlı teşhis (model teşhisi alınamadı). Karar yöneticinindir.':
+        "Rule-based diagnosis (the model diagnosis was not available). The decision is the manager's.",
+    'Düzeltme adımı aç: {fix}':
+        'Open a fix step: {fix}',
+    "package.json'da '{name}' betiği yok":
+        "package.json has no '{name}' script",
+    'package.json\'a eksik "{name}" betiğini ekle; mevcut betikleri silme ve testleri zayıflatma.':
+        'Add the missing "{name}" script to package.json; do not delete existing scripts or weaken tests.',
+    'tasarım teslimi denetimden geçmedi':
+        'the design delivery did not pass the check',
+    'Tasarım denetiminin bildirdiği eksikleri gider: {detail}. Yalnızca bu teslimin yazdığı ekranları düzelt.':
+        'Fix the gaps reported by the design check: {detail}. Fix only the screens this delivery wrote.',
+    'uygulama başlamıyor ya da sağlık adresi yanıt vermiyor':
+        'the app does not start or the health URL does not respond',
+    "Çalıştırma komutunu ve sağlık adresini düzelt: package.json'daki var olan başlatma betiğini kullan.":
+        'Fix the run command and the health URL: use the existing start script in package.json.',
+    'lint hatası':
+        'lint error',
+    'Lint hatalarını kök nedeninden düzelt: {detail}. Kuralları kapatma.':
+        'Fix the lint errors at their root cause: {detail}. Do not disable rules.',
+    'test başarısız':
+        'test failed',
+    'Başarısız testi kök nedeninden düzelt: {detail}. Testi silme ya da zayıflatma.':
+        'Fix the failing test at its root cause: {detail}. Do not delete or weaken the test.',
+    'Atla: iş sonraya taşınsın (sprint kapanışında taşınır)':
+        'Skip: carry the work over (carried over at sprint close)',
+    '`diagnosis` gerçek nedeni kanıtıyla anlatmalı (en az bir cümle).':
+        '`diagnosis` must explain the real cause with evidence (at least one sentence).',
+    '`options[]` 3-4 (en az 2, en çok 4) somut seçenek içermeli.':
+        '`options[]` must contain 3-4 (at least 2, at most 4) concrete options.',
+    'En az bir seçenek hatayı doğrudan çözen `fix` ya da `stop` olmalı.':
+        'At least one option must be a `fix` that solves the error directly, or a `stop`.',
+    'Teşhis: {label}.':
+        'Diagnosis: {label}.',
+    'Mimar işi bölsün ya da yaklaşımı değiştirsin':
+        'Let the architect split the work or change the approach',
+    'Seçenek anahtarları A-D arasında ve benzersiz olmalı.':
+        'Option keys must be A-D and unique.',
+    'Seçenek `kind` değeri {kinds} olmalı.':
+        'Option `kind` must be {kinds}.',
+    'Her seçeneğin `label` metni olmalı.':
+        'Every option needs a `label` text.',
+    '`fix` seçeneği için `role` ({roles}) ve somut bir `instruction` (ne düzeltilecek) zorunlu.':
+        'A `fix` option requires a `role` ({roles}) and a concrete `instruction` (what to fix).',
+    'Takılma nedeni modele teşhis ettiriliyor: {detail}':
+        'Having the model diagnose why the work is stuck: {detail}',
+    'otomatik teşhis':
+        'automatic diagnosis',
+    'Teşhis: {diag} → düzeltme adımı otomatik açıldı (soru sorulmadı).':
+        'Diagnosis: {diag} → fix step opened automatically (no question asked).',
+    'Aynı düzeltme daha önce denendi ya da öneri bir karar gerektiriyor; karar yöneticinindir.':
+        "The same fix was tried before or the recommendation needs a decision; the decision is the manager's.",
+    'Neden belirlendi ve önerilen çözüm hatayı doğrudan hedefliyor; bölmek aynı hatayı tekrarlardı. Karar yöneticinindir.':
+        "The cause was identified and the recommended fix targets the error directly; splitting would repeat the same error. The decision is the manager's.",
+    "Hatanın nedenini otomatik belirleyemedim; genel bir çözüm uydurmuyorum (bölmek aynı hatayı tekrarlar). Hata çıktısına bakıp 'Diğer' ile somut bir talimat yazın ya da durdurun. Karar yöneticinindir.":
+        "I could not determine the cause automatically; I am not inventing a generic fix (splitting would repeat the same error). Look at the error output and write a concrete instruction with 'Other', or stop. The decision is the manager's.",
 }

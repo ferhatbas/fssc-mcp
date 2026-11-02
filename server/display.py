@@ -43,7 +43,7 @@ def step_start_md(hub, run, record, agent_id: str) -> str:
     """Adım başında: sprint ve adım sırası, ajan, iş maddesi ve türü; bu ajana gelen mesajlar."""
     pos = tx("adım {a}/{b}", a=run.cursor + 1, b=len(run.steps))
     sprint = tx("Sprint {n} · ", n=record.sprint) if record.sprint else ""
-    kind = {"fix": tx(" (düzeltme {n})", n=record.fix_round), "meeting": tx(" (toplantı)"), "rescope": tx(" (yeniden kapsamlama)"), "structure": tx(" (görev kırılımı)")}.get(record.kind, "")
+    kind = {"fix": tx(" (düzeltme {n})", n=record.fix_round), "meeting": tx(" (toplantı)"), "rescope": tx(" (yeniden kapsamlama)"), "diagnose": tx(" (teşhis)"), "structure": tx(" (görev kırılımı)")}.get(record.kind, "")
     lines = [f"▶ {sprint}{pos} · {agent_id}{kind} · {_label(hub, record)}"]
     lines += _incoming(run, agent_id)
     return "\n".join(lines)

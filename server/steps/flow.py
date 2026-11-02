@@ -147,6 +147,76 @@ class RescopeHandler(StepHandler):
         return result
 
 
+class DiagnoseHandler(StepHandler):
+    """Takılan işin teşhisi: modelin hatanın GERÇEK nedenini bulması ve somut çözüm seçenekleri sunması. Ayrı onay istemez; sonuç soru ya da otomatik düzeltmedir."""
+
+    agent_id = "ARCHITECT"
+    next_agent_id = "SCRUM_MASTER"
+    action = "STUCK_DIAGNOSED"
+    estimated_tokens = 300
+    no_approval = True
+
+    def __init__(self, order: int, issue: Dict[str, Any] | None = None):
+        self.order = int(order)
+        self.issue = issue or {}
+        self.title = tx("Teşhis: {title}", title=self.issue.get("title", ""))[:140]
+        self.thinking = (tx("Takılan işin hata çıktısını okuyup gerçek nedeni arıyorum."), tx("Takılma nedenini teşhis ediyor"), tx("Düzeltme uygulanır ya da yönetici seçeneklerle sorulur"))
+        self.payload_schema = {
+            "cause": tx("kısa neden kodu (ör. missing_script, foreign_test, wrong_path)"),
+            "diagnosis": tx("Gerçek neden, kanıtıyla (hangi dosya/çıktı satırı), 1-3 cümle"),
+            "options": [{"key": "A", "kind": "fix", "role": "BACKEND_DEV", "label": tx("yöneticiye gösterilecek kısa çözüm cümlesi"),
+                         "instruction": tx("geliştiriciye verilecek somut talimat: hangi dosyada ne değişecek")},
+                        {"key": "B", "kind": "carry", "label": tx("İşi sonraya taşı (gerekçe)")},
+                        {"key": "C", "kind": "stop", "label": tx("Dur, ben bakacağım")}],
+            "recommended": "A", "rationale": tx("neden bu seçenek önerildi"),
+        }
+
+    def build_user_prompt(self, ctx: StepContext) -> str:
+        nl = chr(10)
+        i = self.issue
+        sc = i.get("stuck_context") or {}
+        parts = [
+            tx("# Takılma teşhisi: {title} ({issue})", title=i.get("title"), issue=ctx.issue_id),
+            tx("İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; "
+               "doğrulama/ortam/yol/betik hatasını bölmek çözmez."),
+            tx("Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). "
+               "Başka işin kırdığı testte düşüyorsa `carry` ya da o işe bağlı çözüm sun. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
+            nl + tx("## Başarısızlık (sunucu)") + nl + f"reason={sc.get('reason')} · {sc.get('detail')}",
+        ]
+        if sc.get("excerpt"):
+            parts.append(nl + tx("## Başarısız doğrulama çıktısı") + nl + "```" + nl + str(sc["excerpt"]) + nl + "```")
+        parts.append(nl + tx("## Mevcut tanım") + nl + str(i.get("description") or "-"))
+        if i.get("acceptance_criteria"):
+            parts.append(nl + tx("## Kabul kriterleri") + nl + nl.join(f"- {c}" for c in i["acceptance_criteria"]))
+        trail = [a for a in (i.get("audit_trail") or []) if a.get("action") in ("FIX_REQUESTED", "FIX_LIMIT_REACHED", "VERIFICATION_FAILED", "TASK_STUCK", "AUTO_REMEDY", "BLOCKED_BY_OTHER_TASK")][-6:]
+        if trail:
+            parts.append(nl + tx("## Son izler") + nl + nl.join(f"- {a.get('action')}: {str(a.get('notes'))[:300]}" for a in trail))
+        if i.get("auto_remedies"):
+            parts.append(nl + tx("Daha önce otomatik denenen düzeltme sayısı: {n}. Aynı düzeltmeyi tekrar önerme; farklı bir kök neden ya da yaklaşım bul.", n=len(i["auto_remedies"])))
+        snap = ctx.project_snapshot_md(max_entries=120)
+        if snap:
+            parts.append(nl + snap)
+        return ctx.r(nl.join(parts))
+
+    def template_output(self, ctx: StepContext) -> Dict[str, Any]:
+        from .. import stuck as ST
+        sc = self.issue.get("stuck_context") or {}
+        fb = ST.fallback_options(str(sc.get("reason") or ""), str(sc.get("detail") or ""))
+        return self.envelope(ctx, {
+            "summary": tx("Takılma teşhis edildi: {diag}", diag=fb["diagnosis"]), "friendly_dialogue": tx("Hatanın nedenini inceledim ve seçenekleri hazırladım."),
+            "thinking": self.thinking[0], "what_doing": self.thinking[1], "what_next": self.thinking[2], **{k: fb[k] for k in ("cause", "diagnosis", "options", "recommended", "rationale")},
+        })
+
+    def render(self, ctx: StepContext, env: Dict[str, Any]) -> StepResult:
+        from .. import stuck as ST
+        result = super().render(ctx, env)
+        try:
+            ST.normalize_diagnosis(env.get("payload", {}))
+        except ValueError as e:
+            raise StepOutputError(str(e), [str(e)])
+        return result
+
+
 class StructureHandler(ArchitectHandler):
     """Hikâye hikâye yapılandırma: bir ARCHITECT adımına sığmayan hikâyeler için devam adımı (karar 19b)."""
 

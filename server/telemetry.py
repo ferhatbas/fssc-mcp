@@ -85,6 +85,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "design_first": True,            # arayüz işi var, tasarım yoksa: DESIGNER görevi (tasarım sistemi + ilk ekranlar, yönetici onaylı) frontend'den önce açılır
     "skip_satisfied_tasks": True,    # görevin dosyaları commit'li ve doğrulama geçiyorsa (TEST/DEVOPS/DOCS) ajana iş verilmeden sunucuca kapatılır
     "verify_light": True,            # artımlı adımlarda build de atlanır (lint + değişen testler); build her 5. adımdaki tam doğrulamada koşar
+    "stuck_diagnosis": True,           # takılan işte soru yerine önce model teşhisi: nedeni bulur, düzeltmeyi ilk seferde kendisi uygular, tekrarında 3-4 seçenekle sorar
     "design_concepts": 3,              # tasarım adımında yöneticiye sunulacak konsept sayısı (0 = kapalı, en fazla 4); seçim kalıcı karar olur
     "verify_scope": "incremental",   # 'incremental': görev/düzeltme adımlarında yalnızca değişen dosyaların testleri (her 5. adımda ve faz adımlarında tam paket); 'full': hep tam paket
     "max_fix_rounds": 2,       # doğrulama başarısızsa görev başına açılacak en fazla düzeltme turu
@@ -2760,7 +2761,7 @@ class TelemetryHub:
                 v = value.strip()
                 if v == "" or re.match(r"^https://claude\.ai/[A-Za-z0-9_./?=&%#-]{4,300}$", v):
                     merged[key] = v                           # yalnızca claude.ai bağlantısı (ya da boş: kaldır)
-            elif key in ("auto_backlog", "auto_verify", "auto_commit", "llm_fallback", "verify_light", "design_first", "skip_satisfied_tasks"):
+            elif key in ("auto_backlog", "auto_verify", "auto_commit", "llm_fallback", "verify_light", "design_first", "skip_satisfied_tasks", "stuck_diagnosis"):
                 merged[key] = bool(value)
             elif key in ("product_first", "fidelity_gate"):
                 merged[key] = bool(value)
