@@ -726,7 +726,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-infod text-info border-info/40" title={t('board.jira.inSprintTitle', undefined, 'Bu iş sprinte alındı')}>S{sprintOf(task)}</span>
       ) : task.planned_sprint ? (
         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-warnd text-warn border-warn/40" title={t('board.jira.pinnedTitle', undefined, 'Yönetici bu işi bu sprinte sabitledi')}>→ S{task.planned_sprint}</span>
-      ) : (
+      ) : task.status === 'BACKLOG' ? null : (       // status already says Backlog: a second 'backlog' chip would only repeat it
         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border bg-sunk text-ink3 border-line" title={t('board.jira.unassignedTitle', undefined, 'Henüz bir sprinte atanmadı')}>{t('board.jira.backlogChip', undefined, 'backlog')}</span>
       )}
       {task.expedite && (

@@ -1,4 +1,4 @@
-"""API sürücüsü: Meta Model API (OpenAI uyumlu) istemcisi ve MCP istemcisi olmadan koşuyu sunucunun yürütmesi."""
+"""API driver: the Meta Model API (OpenAI compatible) client and the server executing a run without an MCP client."""
 import json
 
 import httpx
@@ -19,7 +19,7 @@ def _transport(handler):
     return httpx.MockTransport(handler)
 
 
-async def test_model_api_istegi_ve_kullanim_bilgisi():
+async def test_model_api_request_and_usage_info():
     seen = {}
 
     def handler(req: httpx.Request):
@@ -33,7 +33,7 @@ async def test_model_api_istegi_ve_kullanim_bilgisi():
     assert seen["body"]["model"] == "muse-spark-1.3" and seen["body"]["max_tokens"] == 100
 
 
-async def test_model_api_hatalari():
+async def test_model_api_errors():
     with pytest.raises(MA.ModelApiError) as e:
         await MA.ModelApiClient(key="").complete([{"role": "user", "content": "x"}])
     assert e.value.fatal
@@ -49,7 +49,7 @@ async def test_model_api_hatalari():
     assert (await c.complete([{"role": "user", "content": "x"}])).text == "ok" and len(calls) == 2
 
 
-def test_base_url_yalnizca_https():
+def test_base_url_is_https_only():
     assert MA.sanitize_base_url("http://evil.example/v1") == MA.DEFAULT_BASE_URL
     assert MA.sanitize_base_url("https://proxy.example/v1/") == "https://proxy.example/v1"
 
@@ -77,7 +77,7 @@ async def _start(hub, api):
     return (await api.start_run(project_id=hub.active_project_id, steps=[1], engine="mcp_client"))["run"]["run_id"]
 
 
-async def test_surucu_koşuyu_mcp_istemcisi_olmadan_bitirir(hub, tmp_project):
+async def test_driver_finishes_run_without_an_mcp_client(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     llm = FakeLlm()
@@ -87,7 +87,7 @@ async def test_surucu_koşuyu_mcp_istemcisi_olmadan_bitirir(hub, tmp_project):
     assert "Çıktı sözleşmesi" in user and system.strip()
 
 
-async def test_gecersiz_cikti_reddedilince_hata_listesiyle_yeniden_denenir(hub, tmp_project):
+async def test_invalid_output_is_retried_with_the_error_list(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     llm = FakeLlm(texts=["bu json değil"])
@@ -95,23 +95,23 @@ async def test_gecersiz_cikti_reddedilince_hata_listesiyle_yeniden_denenir(hub, 
     assert len(llm.calls) == 2 and "reddedildi" in llm.calls[1][-1]["content"]
 
 
-async def test_kalici_api_hatasi_kosuyu_duraklatir(hub, tmp_project):
+async def test_permanent_api_error_pauses_the_run(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     assert await AD.drive(api, rid, FakeLlm(error=MA.ModelApiError("anahtar geçersiz", fatal=True))) == "ERROR"
     assert hub.runs[rid].paused and "API:" in hub.runs[rid].pause_reason and "geçersiz" in AD.last_error[rid]
 
 
-async def test_spawn_yalnizca_ayar_aciksa(hub, tmp_project):
+async def test_spawn_only_when_setting_is_on(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
-    assert AD.spawn(api, hub.runs[rid]) is False                       # varsayılan: istemci çeker
+    assert AD.spawn(api, hub.runs[rid]) is False                       # default: the client pulls
     await hub.update_settings({"execution_driver": "api", "api_base_url": "http://x", "api_model": "muse wonder!"})
     s = hub.get_settings()
     assert s["execution_driver"] == "api" and s["api_base_url"] == MA.DEFAULT_BASE_URL and s["api_model"] == "musewonder"
 
 
-def test_durum_ucu_anahtari_sizdirmaz(client, monkeypatch):
+def test_status_endpoint_does_not_leak_the_key(client, monkeypatch):
     monkeypatch.setenv("MODEL_API_KEY", "gizli-deger-123")
     r = client.get("/api/api-driver/status")
     assert r.status_code == 200 and r.json()["key_present"] is True and "gizli-deger-123" not in r.text
@@ -120,33 +120,33 @@ def test_durum_ucu_anahtari_sizdirmaz(client, monkeypatch):
     assert client.get("/api/api-driver/status").json()["key_present"] is False
 
 
-async def test_ayni_adim_surekli_reddedilirse_kosu_duraklar_ve_kullanim_gorunur(hub, tmp_project, monkeypatch):
+async def test_step_rejected_repeatedly_pauses_the_run_and_shows_usage(hub, tmp_project, monkeypatch):
     from server.engine import mcp_client
-    monkeypatch.setattr(mcp_client, "MAX_STEP_ATTEMPTS", 99)      # sunucu adımı düşürmese bile sürücü kendi sınırında durur (saha: 10 deneme)
+    monkeypatch.setattr(mcp_client, "MAX_STEP_ATTEMPTS", 99)      # even if the server does not fail the step the driver stops at its own limit (field: 10 attempts)
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     llm = FakeLlm(texts=["json değil"] * 10)
     assert await AD.drive(api, rid, llm) == "ERROR"
-    assert len(llm.calls) == 2                                   # sınırsız döngü yok: aynı hata ikinci kez gelince durur
+    assert len(llm.calls) == 2                                   # no unbounded loop: it stops when the same error comes a second time
     assert hub.runs[rid].paused and "art arda" in AD.last_error[rid]
     u = AD.usage[rid]
     assert u["calls"] == 2 and u["rejected"] == 2 and u["tokens_out"] == 9 * 2
     assert u["last_reject"]["errors"] and u["state"].startswith("durdu")
 
 
-async def test_token_butcesi_dolunca_kosu_duraklar(hub, tmp_project, monkeypatch):
+async def test_token_budget_exhausted_pauses_the_run(hub, tmp_project, monkeypatch):
     from server.engine import mcp_client
     monkeypatch.setattr(mcp_client, "MAX_STEP_ATTEMPTS", 99)
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     await hub.update_settings({"api_token_budget": 10})
-    llm = FakeLlm(texts=["json değil"] * 10)                     # her çağrı 14 token
+    llm = FakeLlm(texts=["json değil"] * 10)                     # every call is 14 tokens
     assert await AD.drive(api, rid, llm) == "ERROR"
     assert len(llm.calls) == 1 and "bütçesi" in AD.last_error[rid]
 
 
-async def test_sunucu_teslim_sonrasi_red_dongusunu_da_sinirlar(hub, tmp_project, monkeypatch):
-    """Zorunlu belge eksik (finish_step reddi) sınırsız REJECTED dönmez: MAX_STEP_ATTEMPTS sonunda adım FAILED olur."""
+async def test_server_side_rejection_loop_after_delivery_is_capped_too(hub, tmp_project, monkeypatch):
+    """A missing mandatory document (finish_step rejection) does not return REJECTED forever: after MAX_STEP_ATTEMPTS the step becomes FAILED."""
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     run = hub.runs[rid]
@@ -163,8 +163,8 @@ async def test_sunucu_teslim_sonrasi_red_dongusunu_da_sinirlar(hub, tmp_project,
     assert run.steps[0].status == "FAILED"
 
 
-async def test_rapor_baska_projenin_teslimlerini_gostermez(hub, tmp_project):
-    """Aynı sprint/kimlikler farklı projelerde çakışır: rapor ve madde adımları yalnızca aktif projenin koşularını sayar."""
+async def test_report_does_not_show_another_projects_deliveries(hub, tmp_project):
+    """The same sprint/ids collide across projects: the report and item steps count only the active project's runs."""
     from server import reports as RP
     from server import jira_plus as JP
     api = LocalRunsApi(hub)
@@ -173,36 +173,36 @@ async def test_rapor_baska_projenin_teslimlerini_gostermez(hub, tmp_project):
     st = run.steps[0]
     st.status, st.kind, st.role, st.started_at, st.finished_at = "DONE", "task", "FRONTEND_DEV", "2026-10-17T15:00:00+00:00", "2026-10-17T15:10:00+00:00"
     assert RP.role_activity(hub)["ui_work"], "aktif projenin kendi teslimi görünmeli"
-    run.project_id = "baska-proje"                        # aynı koşu artık başka projeye ait
+    run.project_id = "baska-proje"                        # the same run now belongs to another project
     assert RP.role_activity(hub)["ui_work"] == []
     assert JP._issue_steps(hub, st.issue_id) == []
 
 
-async def test_sunucu_yeniden_baslasa_butce_sifirlanmaz(hub, tmp_project, monkeypatch):
+async def test_budget_survives_a_server_restart(hub, tmp_project, monkeypatch):
     from server.engine import mcp_client
     monkeypatch.setattr(mcp_client, "MAX_STEP_ATTEMPTS", 99)
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
-    hub.runs[rid].steps[0].tokens_in = 700                      # önceki oturumda kabul edilen token
+    hub.runs[rid].steps[0].tokens_in = 700                      # tokens accepted in the previous session
     await hub.update_settings({"api_token_budget": 500})
-    AD.usage.pop(rid, None)                                     # yeni süreç: bellekteki sayaç yok
+    AD.usage.pop(rid, None)                                     # new process: no in-memory counter
     llm = FakeLlm()
     assert await AD.drive(api, rid, llm) == "ERROR" and not llm.calls and "bütçesi" in AD.last_error[rid]
 
 
 
-async def test_kesilen_cikti_gonderilmez_sinir_katlanir(hub, tmp_project):
+async def test_truncated_output_is_not_submitted_and_limit_is_doubled(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     cut = MA.Completion(text="{\"yarım", tokens_in=5, tokens_out=16384, finish_reason="length")
     llm = FakeLlm(texts=[cut])
     assert await AD.drive(api, rid, llm) == "RUN_COMPLETE"
-    assert llm.max_tokens[0] == AD.MIN_OUTPUT_TOKENS and llm.max_tokens[1] == AD.MIN_OUTPUT_TOKENS * 2     # sınır katlandı
-    assert AD.usage[rid]["rejected"] == 1 and hub.runs[rid].steps[0].attempts == 0                          # kesik çıktı sunucuya gönderilmedi
+    assert llm.max_tokens[0] == AD.MIN_OUTPUT_TOKENS and llm.max_tokens[1] == AD.MIN_OUTPUT_TOKENS * 2     # the limit was doubled
+    assert AD.usage[rid]["rejected"] == 1 and hub.runs[rid].steps[0].attempts == 0                          # the truncated output was not sent to the server
     assert all("yarım" not in m["content"] for m in llm.calls[1])                                          # kesik metin geri beslenmedi
 
 
-async def test_surekli_kesilirse_ust_sinirda_duraklar(hub, tmp_project, monkeypatch):
+async def test_constant_truncation_pauses_at_the_upper_limit(hub, tmp_project, monkeypatch):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     cut = MA.Completion(text="x", tokens_in=5, tokens_out=1, finish_reason="length")
@@ -211,21 +211,21 @@ async def test_surekli_kesilirse_ust_sinirda_duraklar(hub, tmp_project, monkeypa
     assert llm.max_tokens == [16384, 32768] and "kesildi" in AD.last_error[rid]
 
 
-async def test_ayni_hata_art_arda_gelirse_ucuncu_cagri_yapilmaz(hub, tmp_project, monkeypatch):
+async def test_same_error_twice_in_a_row_prevents_a_third_call(hub, tmp_project, monkeypatch):
     from server.engine import mcp_client
     monkeypatch.setattr(mcp_client, "MAX_STEP_ATTEMPTS", 99)
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     llm = FakeLlm(texts=["json değil"] * 10)
     assert await AD.drive(api, rid, llm) == "ERROR"
-    assert len(llm.calls) == 2 and "art arda" in AD.last_error[rid]          # 3 değil 2: ikinci aynı red dur demek
-    llm2 = FakeLlm(texts=["json değil"] * 10)                                 # duraklat-sürdür aynı hatayı tekrar denemez: ilk reddte durur
+    assert len(llm.calls) == 2 and "art arda" in AD.last_error[rid]          # 2 not 3: the second identical rejection means stop
+    llm2 = FakeLlm(texts=["json değil"] * 10)                                 # pause-resume does not retry the same error: it stops at the first rejection
     await api.resume_run(rid)
     assert await AD.drive(api, rid, llm2) == "ERROR" and len(llm2.calls) == 1
 
 
 
-async def test_akil_yurutme_duzeyi_gonderilir_ve_token_okunur():
+async def test_reasoning_effort_is_sent_and_tokens_are_read():
     seen = {}
 
     def handler(req: httpx.Request):
@@ -240,7 +240,7 @@ async def test_akil_yurutme_duzeyi_gonderilir_ve_token_okunur():
     assert "reasoning_effort" not in seen["body"]
 
 
-async def test_uc_nokta_akil_yurutmeyi_reddederse_parametresiz_yeniden_dener():
+async def test_endpoint_rejecting_reasoning_is_retried_without_the_parameter():
     bodies = []
 
     def handler(req: httpx.Request):
@@ -254,7 +254,7 @@ async def test_uc_nokta_akil_yurutmeyi_reddederse_parametresiz_yeniden_dener():
     assert out.text == "ok" and len(bodies) == 2 and "reasoning_effort" not in bodies[1]
 
 
-async def test_akil_yurutme_cikisin_yarisindan_fazlaysa_kesilmede_dusuk_duzeye_gecilir(hub, tmp_project):
+async def test_reasoning_over_half_of_output_drops_to_low_effort_on_truncation(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
     cut = MA.Completion(text="x", tokens_in=5, tokens_out=16384, finish_reason="length", reasoning_tokens=12000)
@@ -269,8 +269,8 @@ async def test_akil_yurutme_cikisin_yarisindan_fazlaysa_kesilmede_dusuk_duzeye_g
     assert efforts[0] == "low" and efforts[1] == "minimal" and AD.usage[rid]["reasoning"] == 12000
 
 
-async def test_ayni_siradaki_gorev_duzeltme_ve_kapsamlama_deneme_sayacini_paylasmaz(hub, tmp_project):
-    """Aynı `order`'ı paylaşan adımlar (görev / düzeltme / yeniden kapsamlama) birbirinin deneme hakkını yemez: yeni adım 'bilinmeyen neden' ile 0 denemede takılmaz."""
+async def test_task_fix_and_rescope_with_the_same_order_do_not_share_attempt_counters(hub, tmp_project):
+    """Steps sharing the same `order` (task / fix / rescope) do not eat each other's attempt budget: a new step is not stuck with 'unknown reason' after 0 attempts."""
     a = AD.step_key({"order": 76, "kind": "task", "fix_round": 0, "agent_id": "DEVOPS"})
     b = AD.step_key({"order": 76, "kind": "fix", "fix_round": 1, "agent_id": "DEVOPS"})
     c = AD.step_key({"order": 76, "kind": "rescope", "fix_round": 0, "agent_id": "ARCHITECT"})
