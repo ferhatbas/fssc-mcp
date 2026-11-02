@@ -268,15 +268,18 @@ async def block_sprint(hub, run, sp: Dict[str, Any], reason: str, detail: str) -
     await P.publish_run(hub, run)
 
 
-async def enforce_budgets(hub, run, record, progress: bool, failed: bool) -> Optional[str]:
+async def enforce_budgets(hub, run, record, progress: bool, failed: bool, neutral: bool = False) -> Optional[str]:
     """Her LLM/sunucu adımından sonra: sayaçları günceller, uyarır, sınır aşılırsa sprinti BLOCKED yapar. Dönüş: neden kodu ya da None."""
     if run.mode != "sprint" or not record.sprint:
         return None
     sp = SP.get_sprint(hub, record.sprint)
     if sp is None or sp["status"] == "BLOCKED":
         return None
-    sp["no_progress_steps"] = 0 if progress else int(sp.get("no_progress_steps", 0)) + 1
-    sp["failed_steps_in_row"] = int(sp.get("failed_steps_in_row", 0)) + 1 if failed else 0
+    sp.setdefault("no_progress_steps", 0)
+    sp.setdefault("failed_steps_in_row", 0)
+    if not neutral:          # başka işin kırdığı testte düşen adım bu işin başarısızlığı değildir: art arda başarısızlık / ilerlemesizlik sayaçlarına dokunmaz
+        sp["no_progress_steps"] = 0 if progress else int(sp.get("no_progress_steps", 0)) + 1
+        sp["failed_steps_in_row"] = int(sp.get("failed_steps_in_row", 0)) + 1 if failed else 0
     b = budget(hub)
     u = sprint_usage(hub, run, record.sprint)
     warned: List[str] = sp.setdefault("warned", [])

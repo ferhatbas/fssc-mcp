@@ -86,10 +86,12 @@ async def raise_repeat_pause(hub, run, issue_id: str, why: str) -> Optional[Dict
         {"key": "A", "label": tx("İşi atla ve koşuyu sürdür (bu işin bekleyen adımları silinir, iş sprint kapanışında taşınır)")},
         {"key": "B", "label": tx("Koşu duraklı kalsın: elle müdahale edeceğim")},
     ]
+    from . import stuck as ST
+    history = ST.history_summary(hub, run, issue_id)
     text = tx("{issue} aynı noktada tekrar tekrar takılıyor: {why} Nasıl devam edelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz; not olarak eklenir ve koşu sürer.)", issue=issue_id, why=why[:200])
     return await M.open_system_question(
         hub, category=CATEGORY, raised_by="SCRUM_MASTER", text=text, options=opts, recommended="A",
-        rationale=tx("Aynı işi bir kez daha denemek aynı sonucu verir; işi taşımak diğer işlerin ilerlemesini sağlar. Karar yöneticidir."),
+        rationale=tx("Aynı işi bir kez daha denemek aynı sonucu verir; işi taşımak diğer işlerin ilerlemesini sağlar. Karar yöneticidir.") + chr(10) + tx("Şimdiye kadar denenenler:") + chr(10) + history,
         action={"type": "repeat_pause", "run_id": run.run_id, "issue_id": issue_id})
 
 

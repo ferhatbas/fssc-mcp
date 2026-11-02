@@ -909,19 +909,44 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
             <span className="font-mono text-ink2 shrink-0" title={t('board.jira.comp.running', undefined, 'Çalışma süresi')}>{cur.started_at ? dur(cur.started_at, null) : '—'}</span>
           </button>
         )}
+        {cur && queueInfo?.curIssue && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 pb-1">
+            {renderRunControls(queueInfo.curIssue.order)}
+            {onInspectTask && <button type="button" onClick={() => onInspectTask(queueInfo.curIssue!.order, queueInfo.curIssue!)} className="text-[11px] text-ac flex items-center gap-1 hover:underline"><FileText className="w-3 h-3" /><span>{t('board.jira.inspect', undefined, 'İncele')}</span></button>}
+            {onInspectAudit && <button type="button" onClick={() => onInspectAudit(queueInfo.curIssue!)} className="text-[11px] text-warn flex items-center gap-1 hover:underline"><History className="w-3 h-3" /><span>{t('board.jira.history', { n: queueInfo.curIssue!.audit_trail?.length || 0 }, 'Tarihçe ({n})')}</span></button>}
+          </div>
+        )}
         {rows.length === 0 && !cur && <div className="p-6 text-center text-xs text-ink3 italic">{t('board.jira.comp.empty', undefined, 'Henüz tamamlanan adım yok.')}</div>}
         {rows.map(({ st, runId }, i) => {
           const iss = issueOf(st.issue_id);
           return (
-            <button key={`${runId}-${st.order}-${st.kind}-${st.fix_round}-${i}`} onClick={() => revealStep(st.issue_id, iss)}
-              className="w-full text-left flex items-center gap-3 px-3 py-1.5 rounded-lg border border-line bg-panel hover:border-line2 text-xs">
+            <div key={`${runId}-${st.order}-${st.kind}-${st.fix_round}-${i}`} className="rounded-lg border border-line bg-panel hover:border-line2 text-xs">
+            <div role="button" tabIndex={0} onClick={() => revealStep(st.issue_id, iss)} onKeyDown={(e) => { if (e.key === 'Enter') revealStep(st.issue_id, iss); }}
+              className="w-full text-left flex items-center gap-3 px-3 py-1.5 cursor-pointer">
               <span className={`shrink-0 px-1.5 py-0.5 rounded border text-[9px] font-bold ${STEP_CHIP[st.status] || 'bg-sunk text-ink2 border-line'}`}>{st.status}</span>
               <span className="font-mono shrink-0 text-ink2">#{st.order}</span>
               <span className="truncate flex-1 text-ink">{iss?.key ? `${iss.key} · ` : ''}{st.title || iss?.title || st.issue_id}{st.kind && st.kind !== 'phase' ? ` (${st.kind}${st.fix_round ? ` ${st.fix_round}` : ''})` : ''}</span>
               <span className="text-ink3 shrink-0">{st.role}</span>
               <span className="font-mono text-ink2 shrink-0 w-[92px] text-right" title={t('board.jira.comp.duration', undefined, 'Süre')}>{dur(st.started_at, st.finished_at)}</span>
               <span className="font-mono text-ink shrink-0 w-[150px] text-right" title={t('board.jira.comp.finished', undefined, 'Tamamlanma zamanı')}>{stamp(st.finished_at as string)} <span className="text-ink3">· {ago(st.finished_at as string)}</span></span>
-            </button>
+            </div>
+            {iss && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 pb-1.5 pl-[72px]">
+                {renderRunControls(iss.order)}
+                {onInspectTask && (
+                  <button type="button" onClick={() => onInspectTask(iss.order, iss)} className="text-[11px] text-ac flex items-center gap-1 hover:underline">
+                    <FileText className="w-3 h-3" /><span>{t('board.jira.inspect', undefined, 'İncele')}</span>
+                  </button>
+                )}
+                {onInspectAudit && (
+                  <button type="button" onClick={() => onInspectAudit(iss)} className="text-[11px] text-warn flex items-center gap-1 hover:underline" title={t('board.jira.auditTitle', undefined, 'Denetim Tarihçesi')}>
+                    <History className="w-3 h-3" /><span>{t('board.jira.history', { n: iss.audit_trail?.length || 0 }, 'Tarihçe ({n})')}</span>
+                  </button>
+                )}
+                {renderPlanActions(iss)}
+              </div>
+            )}
+            </div>
           );
         })}
       </div>
@@ -1519,8 +1544,9 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                                       </div>
                                     </div>
 
-                                    {/* Sağ Eylemler: Onay, Sorumlu, İncele, Durum */}
-                                    <div className="flex items-center gap-2 shrink-0">
+                                    {/* Sağ Eylemler iki satırda: üstte onay/plan rozetleri ve eylem bağlantıları, altta sorumlu ve durum */}
+                                    <div className="flex flex-col items-end gap-1 shrink-0 w-[330px]">
+                                      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 w-full">
                                       {pendingStepOrder === task.order && (
                                         <span className="px-2 py-0.5 bg-warnd text-warn border border-warn/50 rounded text-[10px] font-bold animate-pulse flex items-center gap-1">
                                           <Clock className="w-3 h-3" />
@@ -1530,7 +1556,8 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
                                       
                                       {renderPlanBadge(task)}
-                                      <span className="inline-flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                      </div>
+                                      <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5 w-full min-h-[18px] opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                                       {renderRunControls(task.order)}
 
                                       {onInspectTask && (
@@ -1557,9 +1584,10 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
                                       {renderPlanActions(task)}
                                       </span>
-                                      {getAssigneeBadge(task.assignee)}
-
-                                      {renderStatusSelect(task)}
+                                      <div className="flex items-center justify-end gap-2 w-full">
+                                        {getAssigneeBadge(task.assignee)}
+                                        {renderStatusSelect(task)}
+                                      </div>
                                     </div>
                                   </div>
                                 ))

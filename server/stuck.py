@@ -55,28 +55,13 @@ def failure_detail(verification: Any, fallback: str = "", limit: int = 170) -> s
     return str(fallback or "")[:limit]
 
 
-_MISSING_SCRIPT = re.compile(r"Missing script:?\s*[\"']?([\w:.-]+)")
-
-
 def diagnose(reason: str, detail: str) -> Dict[str, str]:
-    """Hatanın nedeni ve ona uygun somut çözüm metni. `fix` boşsa neden bilinmiyor: genel bir çözüm uydurulmaz, yönetici karar verir."""
-    d = str(detail or "")
-    low = d.lower()
-    m = _MISSING_SCRIPT.search(d)
-    if m:
-        return {"code": "missing_script", "label": tx("package.json'da '{name}' betiği yok", name=m.group(1)),
-                "fix": tx("package.json'a eksik \"{name}\" betiğini ekle; mevcut betikleri silme ve testleri zayıflatma.", name=m.group(1))}
-    if low.startswith("design_check"):
-        return {"code": "design", "label": tx("tasarım teslimi denetimden geçmedi"),
-                "fix": tx("Tasarım denetiminin bildirdiği eksikleri gider: {detail}. Yalnızca bu teslimin yazdığı ekranları düzelt.", detail=d[:160])}
-    if "app_start_failed" in low or "did not respond" in low or "sağlıklı yanıt" in low:
-        return {"code": "app_start", "label": tx("uygulama başlamıyor ya da sağlık adresi yanıt vermiyor"),
-                "fix": tx("Çalıştırma komutunu ve sağlık adresini düzelt: package.json'daki var olan başlatma betiğini kullan.")}
-    if low.startswith("lint"):
-        return {"code": "lint", "label": tx("lint hatası"), "fix": tx("Lint hatalarını kök nedeninden düzelt: {detail}. Kuralları kapatma.", detail=d[:160])}
-    if low.startswith("test") or "fail " in low:
-        return {"code": "test", "label": tx("test başarısız"), "fix": tx("Başarısız testi kök nedeninden düzelt: {detail}. Testi silme ya da zayıflatma.", detail=d[:160])}
-    return {"code": "unknown", "label": tx("neden belirlenemedi"), "fix": ""}
+    """Genel yedek teşhis: belirli hata türlerini tanımaz (teşhisi model yapar, bkz. DiagnoseHandler). Hata çıktısı varsa 'çıktıyı oku, kök nedeni düzelt' talimatı, yoksa neden bilinmiyor."""
+    d = str(detail or "").strip()
+    if not d:
+        return {"code": "unknown", "label": tx("neden belirlenemedi"), "fix": ""}
+    return {"code": "generic", "label": tx("model teşhisi alınamadı"),
+            "fix": tx("Hata çıktısını oku, kök nedeni bul ve düzelt: {detail}. Testleri ve denetimleri silme ya da zayıflatma.", detail=d[:200])}
 
 
 _FAILED_TEST_FILE = re.compile(r"^\s*(?:FAIL|✖|FAILED)\s+(\S+?\.(?:test|spec)\.[cm]?[jt]sx?|\S+?\.py)(?:::|\s|$)", re.MULTILINE)
@@ -89,6 +74,40 @@ def _failed_test_files(verification: Any) -> set:
             for m in _FAILED_TEST_FILE.finditer(str(r.get("output") or "")):
                 names.add(m.group(1).replace("\\", "/").rsplit("/", 1)[-1])
     return names
+
+
+MAX_BLOCKED_BEFORE_ASK = 3        # bir işin kırığı bu kadar farklı işi engelleyince yöneticiye sorulur
+
+
+async def note_shared_blocker(hub, run: PipelineRun, owner: StepRecord, blocked: StepRecord, files: set) -> None:
+    """Başka işin kırdığı bir test birden çok işi düşürüyorsa tek tek denemek yerine kırığı çözmeyi önerir (önce o iş, diğerleri bekler)."""
+    from . import meetings as M
+    oi = hub.jira_issues.get(owner.issue_id) or {}
+    blocks = list(dict.fromkeys([*(oi.get("blocks") or []), blocked.issue_id]))
+    await hub.update_jira_issue(owner.issue_id, {"blocks": blocks})
+    if len(blocks) < MAX_BLOCKED_BEFORE_ASK or oi.get("blocker_asked") or run.is_terminal:
+        return
+    await hub.update_jira_issue(owner.issue_id, {"blocker_asked": True})
+    names = ", ".join(sorted(files))[:160] or owner.issue_id
+    instruction = tx("Şu test(ler) başarısız ve {n} başka işi engelliyor: {files}. Testi kök nedeninden yeşile çevir (silme/zayıflatma yok); başka işlerin kodunu bozma.", n=len(blocks), files=names)
+    text = tx("{n} iş aynı testte düşüyor ({files}); bu test {owner} işinin teslimi. Tek tek denemek aynı hatayı tekrarlar. Nasıl ilerleyelim?", n=len(blocks), files=names, owner=owner.issue_id)
+    await M.open_system_question(
+        hub, category=CATEGORY, raised_by="SCRUM_MASTER", sprint=blocked.sprint, text=text,
+        options=[{"key": "A", "label": tx("Önce {owner} işindeki kırığı düzelt (düzeltme adımı öne alınır, engellenen işler sonra denenir)", owner=owner.issue_id)},
+                 {"key": "B", "label": tx("Devam et: engellenen işler de sprint kapanışında taşınsın")},
+                 {"key": "C", "label": tx("Dur: elle müdahale edeceğim (koşu duraklı kalır)")}],
+        recommended="A", rationale=tx("Engellenen işler: {ids}. Ortak kırık çözülmeden bu işler doğrulanamaz ve her deneme token harcar.", ids=", ".join(blocks)),
+        action={"type": "shared_blocker", "run_id": run.run_id, "owner": owner.issue_id, "order": owner.order, "instruction": instruction})
+
+
+async def apply_shared_blocker(hub, q: Dict[str, Any]) -> None:
+    act = q.get("action") or {}
+    run = hub.runs.get(str(act.get("run_id")))
+    if run is None or run.is_terminal or str(q.get("answer")) != "A":
+        return
+    rec = _step_of(run, int(act.get("order") or 0), str(act.get("owner")))
+    if rec is not None:
+        await _manager_fix(hub, run, rec, str(act["owner"]), str(act.get("instruction") or ""), q)
 
 
 def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any) -> Optional[StepRecord]:
@@ -123,7 +142,7 @@ def fallback_options(reason: str, detail: str) -> Dict[str, Any]:
     d = diagnose(reason, detail)
     opts: List[Dict[str, str]] = []
     if d["fix"]:
-        opts.append({"key": "A", "kind": "fix", "role": "DESIGNER" if d["code"] == "design" else ("DEVOPS" if d["code"] == "app_start" else "BACKEND_DEV"),
+        opts.append({"key": "A", "kind": "fix", "role": "BACKEND_DEV",
                      "label": tx("Düzeltme adımı aç: {fix}", fix=d["fix"][:170]), "instruction": d["fix"]})
     else:
         opts.append({"key": "A", "kind": "split", "role": "", "label": tx("Mimar işi bölsün ya da yaklaşımı değiştirsin"), "instruction": ""})
@@ -171,7 +190,27 @@ def diagnosis_enabled(hub, run: PipelineRun) -> bool:
     return run.mode == "sprint" and run.engine != "template" and bool(hub.get_settings().get("stuck_diagnosis", True))
 
 
-async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str) -> bool:
+def history_summary(hub, run: PipelineRun, issue_id: str) -> str:
+    """Bu işte şimdiye kadar ne denendi ve son hata ne: sorularda ve teşhis istemlerinde 'tekrar takıldı' gibi içeriksiz mesajlar yerine gösterilir."""
+    from . import meetings as M
+    nl = chr(10)
+    lines: List[str] = []
+    last = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure") and isinstance(s.verification, dict)
+                 and s.verification.get("status") == "FAILED"), None)
+    if last is not None:
+        lines.append(tx("Son hata: {detail}", detail=failure_detail(last.verification, last.summary or "", limit=300)))
+    for x in M.all_questions(hub):
+        a = x.get("action") or {}
+        if x.get("category") == CATEGORY and x.get("status") == "ANSWERED" and a.get("issue_id") == issue_id:
+            opt = next((o for o in x.get("options", []) if o.get("key") == x.get("answer")), {})
+            lines.append(f"- {x['id']}: {str(opt.get('label') or x.get('answer'))[:140]}")
+    fixes = sum(1 for s in run.steps if s.issue_id == issue_id and s.kind == "fix")
+    rescopes = sum(1 for s in run.steps if s.issue_id == issue_id and s.kind == "rescope")
+    lines.append(tx("Denenen düzeltme adımı: {f}, yeniden kapsamlama: {r}", f=fixes, r=rescopes))
+    return nl.join(lines)
+
+
+async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str, final: bool = False) -> bool:
     """Takılan iş için model teşhis adımı ekler (soru yerine): hatanın gerçek nedenini bulur, düzeltmeyi kendisi önerir. True = adım eklendi/zaten var."""
     from . import pipeline as P
     issue = hub.jira_issues.get(record.issue_id)
@@ -180,14 +219,20 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
     mine = [s for s in run.steps if s.kind == "diagnose" and s.issue_id == record.issue_id]
     if any(s.status in ("PENDING", "ACTIVE") for s in mine):
         return True
-    if len(mine) >= MAX_DIAGNOSE_PER_ISSUE:
+    if final:
+        if issue.get("final_diagnosis"):
+            return False                         # bu iş için son teşhis zaten istendi: kural tabanlı soruya düşülür
+    elif len(mine) >= MAX_DIAGNOSE_PER_ISSUE:
         return False
     try:
         excerpt = P.failure_excerpt(record.verification or {}, 3000)
     except Exception:  # noqa: BLE001
         excerpt = ""
     await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "order": record.order,
-                                                                   "kind": record.kind, "role": record.role, "run_id": run.run_id}})
+                                                                   "kind": record.kind, "role": record.role, "run_id": run.run_id,
+                                                                   "final": bool(final), "history": history_summary(hub, run, record.issue_id) if final else ""}})
+    if final:
+        await hub.update_jira_issue(record.issue_id, {"final_diagnosis": True})
     rec = StepRecord(order=record.order, issue_id=record.issue_id, role="ARCHITECT", kind="diagnose",
                      title=tx("Teşhis: {title}", title=(record.title or issue.get("title") or record.issue_id))[:140], work_type=issue.get("work_type") or "",
                      sprint=record.sprint)
@@ -213,7 +258,8 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     sig = hashlib.sha1(f"{rec_opt['kind']}|{rec_opt['role']}|{rec_opt['instruction']}".encode("utf-8")).hexdigest()[:12]
     tried = list(issue.get("auto_remedies") or [])
     stuck_rec = next((s for s in reversed(run.steps) if s.order == int(ctx.get("order") or diag_record.order) and s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
-    if rec_opt["kind"] == "fix" and sig not in tried and not run.is_terminal:
+    final = bool(ctx.get("final"))
+    if rec_opt["kind"] == "fix" and sig not in tried and not run.is_terminal and not final:
         await _manager_fix(hub, run, stuck_rec, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
         await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig], "audit_action": "AUTO_REMEDY",
                                                "audit_notes": tx("Teşhis: {diag} → düzeltme adımı otomatik açıldı (soru sorulmadı).", diag=diag["diagnosis"][:200])})
@@ -224,7 +270,8 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     q = await M.open_system_question(
         hub, category=CATEGORY, raised_by="ARCHITECT", sprint=diag_record.sprint, text=text,
         options=[{"key": o["key"], "label": o["label"]} for o in diag["options"]], recommended=diag["recommended"],
-        rationale=diag["rationale"] or tx("Aynı düzeltme daha önce denendi ya da öneri bir karar gerektiriyor; karar yöneticinindir."),
+        rationale=((diag["rationale"] or tx("Aynı düzeltme daha önce denendi ya da öneri bir karar gerektiriyor; karar yöneticinindir.")) +
+                   ((chr(10) + tx("Şimdiye kadar denenenler:") + chr(10) + str(ctx.get("history") or "")) if final else "")),
         action={"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
                 "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "llm_options": llm})
     if q is not None:
@@ -279,6 +326,8 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
     answered = sum(1 for x in M.all_questions(hub) if x.get("category") == CATEGORY and x.get("status") == "ANSWERED"
                    and (x.get("action") or {}).get("issue_id") == record.issue_id)
     if answered >= MAX_STUCK_ANSWERS:
+        if diagnosis_enabled(hub, run) and record.kind in ("task", "fix", "phase", "structure") and await schedule_diagnosis(hub, run, record, reason, detail, final=True):
+            return None                          # soru hakkı bitti: önce model son teşhisi yapar; nedenleri ve önerileriyle yöneticiye sorulur
         await pause_repeat(hub, run, record.issue_id, tx("Bu iş için {n} takılma sorusu cevaplandı ve iş hâlâ takılıyor; yeni soru açılmadı, koşu durduruldu.", n=answered))
         return None
     if diagnosis_enabled(hub, run) and await schedule_diagnosis(hub, run, record, reason, detail):
@@ -301,7 +350,7 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
     recommended = "A" if (splittable or diag["fix"]) else "C"
     text0 = tx("Adım #{n} takıldı: «{title}». {why} Nasıl ilerleyelim? (Kendi yönergenizi 'Diğer' ile yazabilirsiniz; mimara iletilir.)", n=record.order, title=title, why=why)
     text = text0
-    if diag["code"] not in ("truncated", "unknown"):
+    if diag["code"] not in ("truncated", "unknown", "generic"):
         text += " " + tx("Teşhis: {label}.", label=diag["label"])
     if record.kind == "rescope":
         # Yeniden kapsamlama adımı da sonuç vermedi: "yeniden böl" seçeneği sunulmaz (böl-yeniden-böl döngüsü); önerilen güvenli seçenek taşımaktır

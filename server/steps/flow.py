@@ -183,6 +183,9 @@ class DiagnoseHandler(StepHandler):
                "Başka işin kırdığı testte düşüyorsa `carry` ya da o işe bağlı çözüm sun. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
             nl + tx("## Başarısızlık (sunucu)") + nl + f"reason={sc.get('reason')} · {sc.get('detail')}",
         ]
+        if sc.get("final"):
+            parts.append(nl + tx("## SON TEŞHİS: bu işte önceki denemeler başarısız oldu. Önce neden başarısız olduklarını açıkla (hangi düzeltme neden işe yaramadı), sonra daha önce denenenden FARKLI çözümler sun.")
+                         + nl + str(sc.get("history") or ""))
         if sc.get("excerpt"):
             parts.append(nl + tx("## Başarısız doğrulama çıktısı") + nl + "```" + nl + str(sc["excerpt"]) + nl + "```")
         parts.append(nl + tx("## Mevcut tanım") + nl + str(i.get("description") or "-"))

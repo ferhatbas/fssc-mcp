@@ -728,4 +728,26 @@ EN = {
         "The cause was identified and the recommended fix targets the error directly; splitting would repeat the same error. The decision is the manager's.",
     "Hatanın nedenini otomatik belirleyemedim; genel bir çözüm uydurmuyorum (bölmek aynı hatayı tekrarlar). Hata çıktısına bakıp 'Diğer' ile somut bir talimat yazın ya da durdurun. Karar yöneticinindir.":
         "I could not determine the cause automatically; I am not inventing a generic fix (splitting would repeat the same error). Look at the error output and write a concrete instruction with 'Other', or stop. The decision is the manager's.",
+    'Şimdiye kadar denenenler:':
+        'Tried so far:',
+    '## SON TEŞHİS: bu işte önceki denemeler başarısız oldu. Önce neden başarısız olduklarını açıkla (hangi düzeltme neden işe yaramadı), sonra daha önce denenenden FARKLI çözümler sun.':
+        '## FINAL DIAGNOSIS: earlier attempts on this work failed. First explain why they failed (which fix did not work and why), then offer solutions DIFFERENT from what was already tried.',
+    'model teşhisi alınamadı':
+        'model diagnosis was not available',
+    'Hata çıktısını oku, kök nedeni bul ve düzelt: {detail}. Testleri ve denetimleri silme ya da zayıflatma.':
+        'Read the error output, find the root cause and fix it: {detail}. Do not delete or weaken tests and checks.',
+    'Denenen düzeltme adımı: {f}, yeniden kapsamlama: {r}':
+        'Fix steps tried: {f}, rescopes: {r}',
+    'Son hata: {detail}':
+        'Last error: {detail}',
+    'Şu test(ler) başarısız ve {n} başka işi engelliyor: {files}. Testi kök nedeninden yeşile çevir (silme/zayıflatma yok); başka işlerin kodunu bozma.':
+        "These test(s) fail and block {n} other tasks: {files}. Turn the test green at its root cause (no deleting or weakening); do not break other tasks' code.",
+    '{n} iş aynı testte düşüyor ({files}); bu test {owner} işinin teslimi. Tek tek denemek aynı hatayı tekrarlar. Nasıl ilerleyelim?':
+        '{n} tasks fail on the same test ({files}); this test is delivered by {owner}. Trying them one by one repeats the same error. How should we proceed?',
+    'Engellenen işler: {ids}. Ortak kırık çözülmeden bu işler doğrulanamaz ve her deneme token harcar.':
+        'Blocked tasks: {ids}. These tasks cannot be verified until the shared breakage is fixed, and every attempt spends tokens.',
+    'Önce {owner} işindeki kırığı düzelt (düzeltme adımı öne alınır, engellenen işler sonra denenir)':
+        'Fix the breakage in {owner} first (the fix step is moved to the front; the blocked tasks are tried afterwards)',
+    'Devam et: engellenen işler de sprint kapanışında taşınsın':
+        'Continue: the blocked tasks are carried over at sprint close too',
 }
