@@ -20,6 +20,7 @@ from .proc import hidden
 
 CONFIG_FILE = "devops/preview.json"
 BUILD_TIMEOUT_S = 600.0
+STALE_STARTING_S = 90.0
 START_TIMEOUT_S = 120.0
 MAX_SERVICES = 6
 MODES = ("auto", "process", "docker")
@@ -66,7 +67,9 @@ def sanitize(raw: Any) -> Dict[str, Any]:
     tu = raw.get("test_user") if isinstance(raw.get("test_user"), dict) else {}
     test_user = {k: str(tu.get(k) or "")[:80] for k in ("username", "password", "role", "note") if tu.get(k)}
     mode = str(raw.get("mode") or "auto").lower()
-    return {"services": services, "test_user": test_user, "mode": mode if mode in MODES else "auto",
+    dp = raw.get("decided_ports") if isinstance(raw.get("decided_ports"), dict) else {}
+    decided = {str(k)[:30]: int(v) for k, v in dp.items() if str(v).isdigit() and 0 < int(v) < 65536}
+    return {"services": services, "test_user": test_user, "mode": mode if mode in MODES else "auto", "decided_ports": decided,
             "auto_refresh": bool(raw.get("auto_refresh", True)), "notes": str(raw.get("notes") or "")[:400]}
 
 
@@ -143,19 +146,50 @@ def _health_url(svc: Dict[str, Any]) -> str:
     return f"http://127.0.0.1:{svc['port']}{svc.get('health_path') or '/'}"
 
 
-async def _run_cmd(cmd: str, cwd: str, timeout: float) -> Dict[str, Any]:
+def _console_path(pd: str, name: str) -> str:
+    return os.path.join(_log_dir(pd, name), "console.log")
+
+
+def _append(path: Optional[str], line: str) -> None:
+    """Appends a timestamped line to a service console log (the dashboard shows it like a terminal)."""
+    if not path:
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(f"{time.strftime('%H:%M:%S')} {line}\n")
+    except OSError:
+        pass
+
+
+async def _run_cmd(cmd: str, cwd: str, timeout: float, log_path: Optional[str] = None) -> Dict[str, Any]:
+    """Runs a command, streaming each output line to `log_path` as it happens (live console) and keeping the tail for the result."""
     from .verify import subprocess_env
     t0 = time.time()
+    tail: List[str] = []
+    _append(log_path, f"$ {cmd}")
     try:
         proc = await asyncio.create_subprocess_shell(cmd, cwd=cwd, env=subprocess_env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                                                      stdin=asyncio.subprocess.DEVNULL, **hidden())
+
+        async def pump() -> None:
+            assert proc.stdout is not None
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", errors="replace").rstrip()
+                tail.append(line)
+                del tail[:-60]
+                _append(log_path, line)
         try:
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            await asyncio.wait_for(asyncio.gather(pump(), proc.wait()), timeout=timeout)
         except asyncio.TimeoutError:
             proc.kill()
-            return {"ok": False, "exit_code": None, "output": tx("Zaman aşımı ({secs} sn)", secs=int(timeout)), "seconds": round(time.time() - t0, 1)}
-        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "output": (out or b"").decode("utf-8", errors="replace")[-2500:], "seconds": round(time.time() - t0, 1)}
+            msg = tx("Zaman aşımı ({secs} sn)", secs=int(timeout))
+            _append(log_path, f"[!] {msg}")
+            return {"ok": False, "exit_code": None, "output": msg, "seconds": round(time.time() - t0, 1)}
+        _append(log_path, f"[exit {proc.returncode}] {round(time.time() - t0, 1)} s")
+        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "output": "\n".join(tail)[-2500:], "seconds": round(time.time() - t0, 1)}
     except Exception as e:  # noqa: BLE001
+        _append(log_path, f"[!] {e}")
         return {"ok": False, "exit_code": None, "output": str(e)[:500], "seconds": round(time.time() - t0, 1)}
 
 
@@ -167,6 +201,22 @@ def _vet(hub, svc: Dict[str, Any]) -> Optional[str]:
             if not ok:
                 return tx("Komut izin listesinde değil: {cmd}", cmd="; ".join(bad)[:160])
     return None
+
+
+def _probe_root(url: str) -> Optional[Dict[str, Any]]:
+    """What really answers at the service root: status, content type, HTML title. Tells a web UI from an API-only or empty answer."""
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            body = r.read(20000).decode("utf-8", errors="replace")
+            ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            m = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
+            return {"status": r.status, "content_type": ctype, "html": "html" in ctype, "title": (m.group(1).strip()[:120] if m else ""), "bytes": len(body)}
+    except urllib.error.HTTPError as e:
+        return {"status": e.code, "content_type": "", "html": False, "title": "", "bytes": 0}
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _compose_file(pd: str) -> str:
@@ -191,13 +241,14 @@ async def _launch(hub, svc: Dict[str, Any], rebuild: bool) -> None:
             for step in ("install", "build"):
                 if svc.get(step):
                     st.update(state="building", step=step, error="")
-                    res = await _run_cmd(svc[step], cwd, BUILD_TIMEOUT_S)
+                    res = await _run_cmd(svc[step], cwd, BUILD_TIMEOUT_S, _console_path(pd, svc["name"]))
                     st["last_build"] = {"step": step, "cmd": svc[step], **res}
                     if not res["ok"]:
                         st.update(state="failed", error=tx("{step} başarısız: {out}", step=step, out=res["output"][-300:]))
                         return
             st["built"] = True
-        st.update(state="starting", step="run", error="")
+        st.update(state="starting", step="run", error="", since=time.time())
+        _append(_console_path(pd, svc["name"]), f"== run: {svc['run']} (PORT={svc['port']}, waiting for {_health_url(svc)})")
         extra = {"PORT": str(svc["port"])}
         res = await AR.start_app(cwd, svc["run"], _health_url(svc), log_dir=_log_dir(pd, svc["name"]), timeout_s=START_TIMEOUT_S, extra_env=extra)
         if res["ok"]:
@@ -205,6 +256,7 @@ async def _launch(hub, svc: Dict[str, Any], rebuild: bool) -> None:
             st.update(state="running", started_at=time.time(), error="")
         else:
             st.update(state="failed", error=str(res.get("error") or "")[:300], log_tail=str(res.get("log") or "")[-1500:])
+            _append(_console_path(pd, svc["name"]), f"[!] {res.get('error')}")
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -229,8 +281,11 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
             mgr.states[svc["name"]] = {"state": "building", "step": "docker", "error": ""}
 
         async def _compose() -> None:
-            res = await _run_cmd(cmd, pd, BUILD_TIMEOUT_S)
+            res = await _run_cmd(cmd, pd, BUILD_TIMEOUT_S, _console_path(pd, "compose"))
             mgr.docker_up = res["ok"]
+            now = time.time()
+            for svc in cfg["services"]:
+                mgr.states[svc["name"]]["since"] = now
             for svc in cfg["services"]:
                 mgr.states[svc["name"]].update(state="starting" if res["ok"] else "failed", error="" if res["ok"] else tx("docker compose başarısız: {out}", out=res["output"][-300:]),
                                                last_build={"step": "docker", "cmd": cmd, **res})
@@ -281,28 +336,140 @@ async def status(hub) -> Dict[str, Any]:
         st = dict(mgr.states.get(svc["name"]) or {"state": "stopped"})
         app = mgr.apps.get(svc["name"])
         health = None
+        ui = None
         if (app is not None and app.alive) or (mgr.docker_up and st.get("state") in ("starting", "running", "unhealthy")):
             health = await loop.run_in_executor(None, AR._probe, _health_url(svc))
             st["state"] = "running" if AR._healthy(health) else ("starting" if st.get("state") == "starting" else "unhealthy")
+            if st["state"] == "starting" and st.get("since") and time.time() - float(st["since"]) > STALE_STARTING_S:
+                st["state"] = "unhealthy"
+                st["error"] = tx("{secs} sn sonra {url} yanıt vermiyor: günlüğe bakın ya da servisin gerçekten tanımlı olup olmadığını (ör. devops/docker-compose.yml) kontrol edin.", secs=int(STALE_STARTING_S), url=_url(svc))
+            if st["state"] == "running":
+                ui = await loop.run_in_executor(None, _probe_root, _url(svc))
         elif app is not None and not app.alive and st.get("state") == "running":
             st["state"] = "failed"
             st["error"] = tx("Süreç beklenmedik biçimde kapandı.")
         services.append({"name": svc["name"], "label": svc["label"], "port": svc["port"], "url": _url(svc), "health": health, "state": st.get("state", "stopped"),
                          "step": st.get("step"), "error": st.get("error") or "", "started_at": st.get("started_at"),
-                         "last_build": st.get("last_build"), "pid": app.proc.pid if app is not None and app.alive else None})
-    return {"configured": bool(cfg["services"]), "source": source, "config": cfg, "services": services, "last_action": mgr.last_action,
+                         "last_build": st.get("last_build"), "pid": app.proc.pid if app is not None and app.alive else None, "ui": ui})
+    return {"configured": bool(cfg["services"]), "source": source, "config": cfg, "services": services, "last_action": mgr.last_action, "gaps": coverage_gaps(pd, cfg),
             "docker": bool(_compose_file(pd)), "suggestion": detect(pd) if not cfg["services"] else None}
 
 
-def logs(hub, name: str, limit: int = 4000) -> str:
-    app = _mgr(hub).apps.get(name)
-    if app is not None:
-        return app.tail(limit)
+def ports_context(hub) -> str:
+    """Binding agent context once the manager has chosen ports: the choice affects the whole project (run commands, health URLs, compose, tests)."""
+    cfg, _ = config(hub)
+    if not cfg.get("decided_ports"):
+        return ""
+    lines = [tx("## Çalışma portları (yönetici kararı, bağlayıcı)")]
+    lines += [f"- {name}: **{port}**" for name, port in cfg["decided_ports"].items()]
+    lines.append(tx("Port numaralarını koda ya da yapılandırmaya sabit yazma: servis PORT ortam değişkenini okusun; docker-compose, sağlık adresleri, istemci API adresi ve testler bu portları kullansın."))
+    return NL_ + NL_.join(lines)
+
+
+NL_ = chr(10)
+
+
+def _port_free(port: int) -> bool:
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.4)
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def _swap_port(text: str, old: int, new: int) -> str:
+    """Replaces the old port in URLs (host:old), `--port old` and `PORT=old` of a command or URL."""
+    out = re.sub(rf"(127\.0\.0\.1|localhost|0\.0\.0\.0):{old}\b", rf"\1:{new}", text or "")
+    out = re.sub(rf"(--port[ =]){old}\b", rf"\g<1>{new}", out)
+    return re.sub(rf"(PORT=){old}\b", rf"\g<1>{new}", out)
+
+
+async def set_ports(hub, ports: Dict[str, Any]) -> Dict[str, Any]:
+    """The manager changes service ports. Because the choice affects the whole project FS-SC updates its own records (preview definition, run/health/client
+    settings used by E2E and verification), records the decision as binding agent context, restarts running services and opens a DevOps task for the repo files
+    it does not own (docker-compose, configuration)."""
+    cfg, _ = config(hub)
+    if not cfg["services"]:
+        return {"status": "INVALID", "error": tx("Önce önizleme tanımı gerekli.")}
+    by_name = {s["name"]: s for s in cfg["services"]}
+    wanted: Dict[str, int] = {}
+    for name, value in (ports or {}).items():
+        try:
+            port = int(value)
+        except (TypeError, ValueError):
+            return {"status": "INVALID", "error": tx("Geçersiz port: {name}", name=name)}
+        if name not in by_name or not 1024 <= port <= 65535:
+            return {"status": "INVALID", "error": tx("Port 1024-65535 arasında olmalı ve servis tanımlı olmalı: {name}", name=name)}
+        wanted[name] = port
+    final = {n: wanted.get(n, s["port"]) for n, s in by_name.items()}
+    if len(set(final.values())) != len(final):
+        return {"status": "INVALID", "error": tx("İki servis aynı portu kullanamaz.")}
+    changes = {n: (by_name[n]["port"], p) for n, p in wanted.items() if p != by_name[n]["port"]}
+    if not changes:
+        return {"status": "SAVED", "changes": [], "message": tx("Port değişmedi.")}
+    was_running = [n for n, a in _mgr(hub).apps.items() if a.alive]
+    warnings = [tx("Port {port} şu an başka bir süreç tarafından kullanılıyor ({name}).", port=new, name=n) for n, (old, new) in changes.items()
+                if n not in was_running and not _port_free(new)]
+    if was_running:
+        await stop(hub)
+    from .verify import sanitize_verification
+    ver = dict(hub.get_settings().get("verification") or {})
+    for name, (old, new) in changes.items():
+        svc = by_name[name]
+        svc["port"], svc["run"] = new, _swap_port(svc["run"], old, new)
+        ver = {k: (_swap_port(v, old, new) if isinstance(v, str) else v) for k, v in ver.items()}
+    cfg["decided_ports"] = {**(cfg.get("decided_ports") or {}), **{n: p for n, (o, p) in changes.items()}}
+    await hub.update_settings({"verification": sanitize_verification(ver)})
+    await save(hub, cfg)
+    summary = ", ".join(f"{n} {o} -> {p}" for n, (o, p) in changes.items())
+    devops = await request_devops_now(hub, tx("Yönetici portları değiştirdi ({summary}). docker-compose, uygulama yapılandırması, istemcinin API adresi ve testlerdeki eski portları bu yeni değerlerle güncelle; portu sabit yazma, PORT ortam değişkenini kullan.", summary=summary))
+    if was_running:
+        await start(hub)
+    return {"status": "SAVED", "changes": [{"service": n, "from": o, "to": p} for n, (o, p) in changes.items()], "warnings": warnings,
+            "devops_issue": devops.get("issue_id"), "restarted": was_running}
+
+
+def coverage_gaps(pd: str, cfg: Dict[str, Any]) -> List[str]:
+    """Applications under apps/ that no preview service covers (e.g. the web UI when only the backend was defined)."""
+    apps = os.path.join(pd or "", "apps")
+    if not cfg["services"] or not os.path.isdir(apps):
+        return []
+    covered: set = set()
+    for s in cfg["services"]:
+        parts = [s.get("cwd") or ""] + re.findall(r"cd\s+([^\s&;]+)", s.get("run") or "")
+        for p in parts:
+            norm = p.replace("\\", "/").strip("/")
+            if norm.startswith("apps/"):
+                covered.add(norm.split("/")[1])
+    gaps = []
+    for name in sorted(os.listdir(apps)):
+        d = os.path.join(apps, name)
+        if os.path.isdir(d) and name not in covered and (os.path.isfile(os.path.join(d, "package.json")) or os.path.isdir(os.path.join(d, "src"))):
+            gaps.append(f"apps/{name}")
+    return gaps
+
+
+def _read_tail(path: str, limit: int) -> str:
     try:
-        with open(os.path.join(_log_dir(project_dir(hub), _slug(name, "svc")), "app_run.log"), "r", encoding="utf-8", errors="replace") as fh:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
             return fh.read()[-limit:]
     except OSError:
-        return str((_mgr(hub).states.get(name) or {}).get("log_tail") or "")[-limit:]
+        return ""
+
+
+def logs(hub, name: str, limit: int = 6000) -> str:
+    """Terminal-like view of a service: the console (install/build steps, as they ran) followed by the application's own output."""
+    pd, mgr = project_dir(hub), _mgr(hub)
+    slug = _slug(name, "svc")
+    parts = []
+    if mgr.docker_up or _read_tail(_console_path(pd, "compose"), 1) and slug not in mgr.apps and not _read_tail(_console_path(pd, slug), 1):
+        parts.append(_read_tail(_console_path(pd, "compose"), limit))
+    else:
+        parts.append(_read_tail(_console_path(pd, slug), limit))
+        app_out = mgr.apps[name].tail(limit) if name in mgr.apps else _read_tail(os.path.join(_log_dir(pd, slug), "app_run.log"), limit)
+        if app_out:
+            parts.append("---- application output ----\n" + app_out)
+    text = "\n".join(p for p in parts if p).strip()
+    return (text or str((mgr.states.get(name) or {}).get("log_tail") or ""))[-limit:]
 
 
 async def save(hub, raw: Any, write_file: bool = True) -> Dict[str, Any]:
@@ -335,7 +502,8 @@ PREVIEW_HINT = ("`payload.preview` (isteğe bağlı, DevOps): yöneticinin uygul
                 '{"services":[{"name":"backend","cwd":"apps/backend","install":"npm install","build":"","run":"npm start","port":3000,"health_path":"/health"},'
                 '{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],'
                 '"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. '
-                "Her servis için `run` ve `port` zorunlu; `run` var olan betikleri kullansın (package.json'da olmayan betik yazma); servis PORT ortam değişkenini okumalı.")
+                "Her servis için `run` ve `port` zorunlu; `run` var olan betikleri kullansın (package.json'da olmayan betik yazma); servis PORT ortam değişkenini okumalı. "
+                "apps/ altındaki ÇALIŞTIRILABİLİR HER uygulamayı kapsa (backend VE web arayüzü): web arayüzünün başlatma betiği yoksa package.json'a ekle (ör. `dev`), böylece yönetici arayüzü tarayıcıda açabilir.")
 
 
 def devops_task_spec() -> Dict[str, Any]:
@@ -344,7 +512,7 @@ def devops_task_spec() -> Dict[str, Any]:
         "title": tx("Önizleme ortamını tanımla: servisler, komutlar, portlar, sağlık adresleri"),
         "description": tx("Yönetici o ana kadar geliştirilen uygulamayı elle deneyebilmeli. Teslim zarfındaki `payload.preview` alanına önizleme tanımını yaz "
                           "(servisler: backend, web arayüzü; her biri için `run`, `port`, `health_path`, gerekiyorsa `install`/`build` ve `cwd`; ayrıca test kullanıcısı). "
-                          "Var olan package.json betiklerini kullan; web arayüzünün başlatma betiği yoksa ekle."),
+                          "Var olan package.json betiklerini kullan; apps/ altındaki her uygulamayı (backend VE web arayüzü) kapsa; web arayüzünün başlatma betiği yoksa ekle."),
         "acceptance_criteria": [tx("Önizleme tanımı kayıtlı; panodan Başlat'a basınca her servisin sağlık adresi yanıt verir")],
         "files_hint": ["devops/preview.json"],
     }
@@ -355,12 +523,23 @@ def open_devops_task(hub) -> Optional[Dict[str, Any]]:
     return next((i for i in hub.jira_issues.values() if str(i.get("title") or "").startswith(prefix) and i.get("status") != "DONE" and not i.get("deleted")), None)
 
 
-async def request_devops_now(hub) -> Dict[str, Any]:
+async def request_devops_now(hub, note: str = "") -> Dict[str, Any]:
     """The manager asks DevOps to define the preview right away: a DevOps task is created (or the open one reused) and moved to the front of the running sprint."""
     from . import sprint as SP
     from . import sprint_flow as SPF
     spec = devops_task_spec()
+    cfg, _src = config(hub)
+    extra = []
+    gaps = coverage_gaps(project_dir(hub), cfg)
+    if gaps:
+        extra.append(tx("Önizleme tanımı şu uygulamaları kapsamıyor, ekle: {apps}.", apps=", ".join(gaps)))
+    note = str(note or "").strip()[:600]
+    if note:
+        extra.append(tx("Yönetici notu: {note}", note=note))
+    spec["description"] = " ".join([spec["description"], *extra])
     issue = open_devops_task(hub)
+    if issue is not None and extra:
+        await hub.update_jira_issue(issue["id"], {"description": spec["description"], "audit_action": "TASK_UPDATED", "audit_notes": tx("Yönetici önizleme görevine not ekledi.")})
     if issue is None:
         order = max([int(i.get("order", 0) or 0) for i in hub.jira_issues.values()] or [0]) + 1
         iid = f"JIRA-{order}"

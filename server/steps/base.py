@@ -364,6 +364,8 @@ class StepHandler:
         try:
             from ..decisions import decisions_context
             dctx = decisions_context(ctx.hub.tech_questions(), ctx.hub.tech_decisions())
+            from ..preview import ports_context
+            dctx += ports_context(ctx.hub)
         except Exception:
             dctx = ""
         if dctx:

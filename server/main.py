@@ -1663,8 +1663,10 @@ async def preview_action(action: str, body: Dict[str, Any] = {}):
         res = await PV.stop(hub)
     elif action == "config":
         res = await PV.save(hub, (body or {}).get("config") or body)
+    elif action == "ports":
+        res = await PV.set_ports(hub, (body or {}).get("ports") or {})
     elif action == "ask-devops":
-        res = await PV.request_devops_now(hub)
+        res = await PV.request_devops_now(hub, str((body or {}).get("note") or ""))
     elif action == "detect-save":
         res = await PV.save(hub, PV.detect(PV.project_dir(hub)))
     else:

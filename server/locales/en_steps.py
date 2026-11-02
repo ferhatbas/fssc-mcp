@@ -798,4 +798,34 @@ EN = {
         '`payload.preview` (optional, DevOps): definition of the preview environment in which the manager can try the app by hand: {"services":[{"name":"backend","cwd":"apps/backend","install":"npm install","build":"","run":"npm start","port":3000,"health_path":"/health"},{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. `run` and `port` are required for every service; `run` must use existing scripts (do not write a script that is not in package.json); the service must read the PORT environment variable.',
     'Yönetici önizleme ortamının hemen tanımlanmasını istedi.':
         'The manager asked for the preview environment to be defined right away.',
+    'Önizleme tanımı şu uygulamaları kapsamıyor, ekle: {apps}.':
+        'The preview definition does not cover these applications, add them: {apps}.',
+    'Yönetici notu: {note}':
+        'Manager note: {note}',
+    'Yönetici önizleme görevine not ekledi.':
+        'The manager added a note to the preview task.',
+    '`payload.preview` (isteğe bağlı, DevOps): yöneticinin uygulamayı elle deneyebileceği önizleme ortamı tanımı: {"services":[{"name":"backend","cwd":"apps/backend","install":"npm install","build":"","run":"npm start","port":3000,"health_path":"/health"},{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. Her servis için `run` ve `port` zorunlu; `run` var olan betikleri kullansın (package.json\'da olmayan betik yazma); servis PORT ortam değişkenini okumalı. apps/ altındaki ÇALIŞTIRILABİLİR HER uygulamayı kapsa (backend VE web arayüzü): web arayüzünün başlatma betiği yoksa package.json\'a ekle (ör. `dev`), böylece yönetici arayüzü tarayıcıda açabilir.':
+        '`payload.preview` (optional, DevOps): definition of the preview environment in which the manager can try the app by hand: {"services":[{"name":"backend","cwd":"apps/backend","install":"npm install","build":"","run":"npm start","port":3000,"health_path":"/health"},{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. `run` and `port` are required for every service; `run` must use existing scripts (do not write a script that is not in package.json); the service must read the PORT environment variable. Cover EVERY runnable application under apps/ (backend AND web UI): if the web UI has no start script add one to package.json (e.g. `dev`) so the manager can open the UI in a browser.',
+    'Yönetici o ana kadar geliştirilen uygulamayı elle deneyebilmeli. Teslim zarfındaki `payload.preview` alanına önizleme tanımını yaz (servisler: backend, web arayüzü; her biri için `run`, `port`, `health_path`, gerekiyorsa `install`/`build` ve `cwd`; ayrıca test kullanıcısı). Var olan package.json betiklerini kullan; apps/ altındaki her uygulamayı (backend VE web arayüzü) kapsa; web arayüzünün başlatma betiği yoksa ekle.':
+        "The manager must be able to try the app built so far by hand. In the delivery envelope's `payload.preview` field write the preview definition (services: backend, web client; for each `run`, `port`, `health_path`, if needed `install`/`build` and `cwd`; also a test user). Use the existing package.json scripts; cover every application under apps/ (backend AND web UI); add a start script if the web UI has none.",
+    '## Çalışma portları (yönetici kararı, bağlayıcı)':
+        '## Runtime ports (manager decision, binding)',
+    'Port numaralarını koda ya da yapılandırmaya sabit yazma: servis PORT ortam değişkenini okusun; docker-compose, sağlık adresleri, istemci API adresi ve testler bu portları kullansın.':
+        "Do not hard-code port numbers in code or configuration: the service reads the PORT environment variable; docker-compose, health URLs, the client's API address and tests use these ports.",
+    'Port {port} şu an başka bir süreç tarafından kullanılıyor ({name}).':
+        'Port {port} is currently used by another process ({name}).',
+    'Önce önizleme tanımı gerekli.':
+        'A preview definition is needed first.',
+    'İki servis aynı portu kullanamaz.':
+        'Two services cannot use the same port.',
+    'Port değişmedi.':
+        'The port did not change.',
+    'Yönetici portları değiştirdi ({summary}). docker-compose, uygulama yapılandırması, istemcinin API adresi ve testlerdeki eski portları bu yeni değerlerle güncelle; portu sabit yazma, PORT ortam değişkenini kullan.':
+        "The manager changed the ports ({summary}). Update the old ports in docker-compose, the application configuration, the client's API address and the tests to these new values; do not hard-code the port, use the PORT environment variable.",
+    'Port 1024-65535 arasında olmalı ve servis tanımlı olmalı: {name}':
+        'The port must be between 1024 and 65535 and the service must be defined: {name}',
+    'Geçersiz port: {name}':
+        'Invalid port: {name}',
+    '{secs} sn sonra {url} yanıt vermiyor: günlüğe bakın ya da servisin gerçekten tanımlı olup olmadığını (ör. devops/docker-compose.yml) kontrol edin.':
+        'No response from {url} after {secs} s: check the log, or whether the service is really defined (e.g. devops/docker-compose.yml).',
 }
