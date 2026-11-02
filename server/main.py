@@ -1663,11 +1663,13 @@ async def preview_action(action: str, body: Dict[str, Any] = {}):
         res = await PV.stop(hub)
     elif action == "config":
         res = await PV.save(hub, (body or {}).get("config") or body)
+    elif action == "ask-devops":
+        res = await PV.request_devops_now(hub)
     elif action == "detect-save":
         res = await PV.save(hub, PV.detect(PV.project_dir(hub)))
     else:
         return JSONResponse(status_code=404, content={"error": "unknown action"})
-    code = 200 if res.get("status") in ("STARTING", "STOPPED", "SAVED") else (400 if res.get("status") in ("INVALID", "REFUSED") else 409)
+    code = 200 if res.get("status") in ("STARTING", "STOPPED", "SAVED", "REQUESTED") else (400 if res.get("status") in ("INVALID", "REFUSED") else 409)
     return JSONResponse(status_code=code, content=res)
 
 

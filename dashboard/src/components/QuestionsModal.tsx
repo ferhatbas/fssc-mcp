@@ -73,6 +73,7 @@ export const QuestionsModal: React.FC<QuestionsModalProps> = ({ isOpen, onClose,
     setErrors((e) => ({ ...e, [q.id]: '' }));
     try {
       await (key === OTHER_KEY ? onAnswer(q.id, '', text) : onAnswer(q.id, key));
+      if (open.every((x) => x.id === q.id)) onClose();        // the last open question was answered: nothing left to do here
     } catch (err) {
       setErrors((e) => ({ ...e, [q.id]: err instanceof Error ? err.message : t('sprint.q.saveFailed', undefined, 'Cevap kaydedilemedi.') }));
     } finally {

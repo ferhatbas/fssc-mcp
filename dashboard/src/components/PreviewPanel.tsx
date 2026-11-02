@@ -42,6 +42,7 @@ export const PreviewPanel: React.FC = () => {
       const r = await fetch(api(`/api/preview/${action}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) setMsg(j.error || j.message || t('pv.failed', undefined, 'İşlem yapılamadı.'));
+      else if (action === 'ask-devops') setMsg(t('pv.askDevopsDone', { id: j.issue_id || '' }, `DevOps görevi açıldı (${j.issue_id || ''}); çalışan sprintte hemen sonraki adım olarak yapılacak.`));
       await load();
     } catch { setMsg(t('pv.failed', undefined, 'İşlem yapılamadı.')); } finally { setBusy(false); }
   };
@@ -49,6 +50,11 @@ export const PreviewPanel: React.FC = () => {
   if (!st) return <div className="p-8 text-center text-ink3 text-sm">{t('pv.loading', undefined, 'Yükleniyor…')}</div>;
   const anyRunning = st.services.some(s => ['running', 'starting', 'building'].includes(s.state));
   const btn = 'px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50';
+  const askDevops = (
+    <button disabled={busy} onClick={() => act('ask-devops')} className={`${btn} border-ac/40 text-ac bg-acd/40`} title={t('pv.askDevopsHint', undefined, 'DevOps görevi açılır ve çalışan sprintte geçerli adımdan hemen sonra yapılır; sprint kapanışını beklemezsin')}>
+      {t('pv.askDevops', undefined, 'DevOps şimdi tanımlasın')}
+    </button>
+  );
   return (
     <div className="flex-1 overflow-y-auto space-y-4 p-1" data-testid="preview-panel">
       <div className="rounded-xl border border-line bg-panel p-4 flex flex-wrap items-center justify-between gap-3">
@@ -61,6 +67,7 @@ export const PreviewPanel: React.FC = () => {
           <div className="flex items-center gap-2">
             <button disabled={busy} onClick={() => act('start')} className={`${btn} border-ok/40 text-ok bg-okd/40`}><Play className="w-3.5 h-3.5" />{t('pv.start', undefined, 'Başlat')}</button>
             <button disabled={busy || !anyRunning} onClick={() => act('stop')} className={`${btn} border-err/40 text-err bg-errd/40`}><Square className="w-3.5 h-3.5" />{t('pv.stop', undefined, 'Durdur')}</button>
+            {askDevops}
             <button disabled={busy} onClick={() => act('rebuild')} className={`${btn} border-ac/40 text-ac bg-acd/40`} title={t('pv.rebuildHint', undefined, 'Durdurur, kurulum/derleme adımlarını yeniden koşar ve başlatır: son değişiklikleri sprint beklemeden görürsün')}><RefreshCw className="w-3.5 h-3.5" />{t('pv.rebuild', undefined, 'Yeniden derle')}</button>
           </div>
         )}
@@ -74,9 +81,9 @@ export const PreviewPanel: React.FC = () => {
           {st.suggestion && st.suggestion.services.length > 0 ? (
             <>
               <ul className="text-xs font-mono text-ink2 space-y-0.5">{st.suggestion.services.map(s => <li key={s.name}>{s.name} → <span className="text-ink">{s.run}</span> · :{s.port}</li>)}</ul>
-              <button disabled={busy} onClick={() => act('detect-save')} className={`${btn} border-ok/40 text-ok bg-okd/40`}>{t('pv.saveSuggestion', undefined, 'Öneriyi kaydet')}</button>
+              <div className="flex flex-wrap gap-2"><button disabled={busy} onClick={() => act('detect-save')} className={`${btn} border-ok/40 text-ok bg-okd/40`}>{t('pv.saveSuggestion', undefined, 'Öneriyi kaydet')}</button>{askDevops}</div>
             </>
-          ) : <p className="text-xs text-ink3">{t('pv.nothingDetected', undefined, 'Projede çalıştırılabilir betik bulunamadı; DevOps tanımlayacak.')}</p>}
+          ) : <div className="space-y-2"><p className="text-xs text-ink3">{t('pv.nothingDetected', undefined, 'Projede çalıştırılabilir betik bulunamadı; DevOps tanımlayacak.')}</p>{askDevops}</div>}
         </div>
       )}
 

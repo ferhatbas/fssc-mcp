@@ -336,3 +336,43 @@ PREVIEW_HINT = ("`payload.preview` (isteğe bağlı, DevOps): yöneticinin uygul
                 '{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],'
                 '"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. '
                 "Her servis için `run` ve `port` zorunlu; `run` var olan betikleri kullansın (package.json'da olmayan betik yazma); servis PORT ortam değişkenini okumalı.")
+
+
+def devops_task_spec() -> Dict[str, Any]:
+    """The DevOps task that defines the preview environment (used by the sprint-close gate and by the manager's 'ask DevOps now')."""
+    return {
+        "title": tx("Önizleme ortamını tanımla: servisler, komutlar, portlar, sağlık adresleri"),
+        "description": tx("Yönetici o ana kadar geliştirilen uygulamayı elle deneyebilmeli. Teslim zarfındaki `payload.preview` alanına önizleme tanımını yaz "
+                          "(servisler: backend, web arayüzü; her biri için `run`, `port`, `health_path`, gerekiyorsa `install`/`build` ve `cwd`; ayrıca test kullanıcısı). "
+                          "Var olan package.json betiklerini kullan; web arayüzünün başlatma betiği yoksa ekle."),
+        "acceptance_criteria": [tx("Önizleme tanımı kayıtlı; panodan Başlat'a basınca her servisin sağlık adresi yanıt verir")],
+        "files_hint": ["devops/preview.json"],
+    }
+
+
+def open_devops_task(hub) -> Optional[Dict[str, Any]]:
+    prefix = devops_task_spec()["title"][:30]
+    return next((i for i in hub.jira_issues.values() if str(i.get("title") or "").startswith(prefix) and i.get("status") != "DONE" and not i.get("deleted")), None)
+
+
+async def request_devops_now(hub) -> Dict[str, Any]:
+    """The manager asks DevOps to define the preview right away: a DevOps task is created (or the open one reused) and moved to the front of the running sprint."""
+    from . import sprint as SP
+    from . import sprint_flow as SPF
+    spec = devops_task_spec()
+    issue = open_devops_task(hub)
+    if issue is None:
+        order = max([int(i.get("order", 0) or 0) for i in hub.jira_issues.values()] or [0]) + 1
+        iid = f"JIRA-{order}"
+        await hub.update_jira_issue(iid, {
+            "order": order, "title": spec["title"][:160], "issue_type": "TASK", "status": "BACKLOG", "priority": "P1", "assignee": "DEVOPS", "kind": "task",
+            "origin": "MANAGER", "work_type": "DEVOPS", "task_key": SP.next_key(hub, "T"), "description": spec["description"],
+            "acceptance_criteria": spec["acceptance_criteria"], "files_hint": spec["files_hint"],
+            "audit_action": "TASK_CREATED", "audit_notes": tx("Yönetici önizleme ortamının hemen tanımlanmasını istedi.")})
+        SP.adopt_manual_tasks(hub)
+        issue = hub.jira_issues[iid]
+    try:
+        exp = await SPF.expedite_issue(hub, issue["id"], "now")
+    except (PermissionError, ValueError, KeyError) as e:
+        exp = {"mode": None, "error": str(e)}
+    return {"status": "REQUESTED", "issue_id": issue["id"], "expedite": exp}

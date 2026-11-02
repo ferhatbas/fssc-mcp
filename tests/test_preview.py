@@ -88,3 +88,13 @@ def test_endpoints_status_and_invalid_save(client, hub):
     assert client.post("/api/preview/config", json={"config": {"services": [{"run": ""}]}}).status_code == 400
     assert client.post("/api/preview/yok").status_code == 404
     assert client.post("/api/preview/start").status_code == 409                      # no definition: it does not run anything and returns a suggestion
+
+
+async def test_ask_devops_now_creates_one_devops_task_and_reuses_it(hub, tmp_project):
+    first = await PV.request_devops_now(hub)
+    issue = hub.jira_issues[first["issue_id"]]
+    assert first["status"] == "REQUESTED" and issue["assignee"] == "DEVOPS" and issue["work_type"] == "DEVOPS" and issue["origin"] == "MANAGER"
+    assert "payload.preview" in issue["description"]
+    second = await PV.request_devops_now(hub)
+    assert second["issue_id"] == first["issue_id"]                                 # no duplicate task
+    assert len([i for i in hub.jira_issues.values() if i.get("title") == issue["title"]]) == 1
