@@ -260,7 +260,7 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     stuck_rec = next((s for s in reversed(run.steps) if s.order == int(ctx.get("order") or diag_record.order) and s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
     final = bool(ctx.get("final"))
     if rec_opt["kind"] == "fix" and sig not in tried and not run.is_terminal and not final:
-        await _manager_fix(hub, run, stuck_rec, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
+        await _manager_fix(hub, run, stuck_rec or diag_record, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
         await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig], "audit_action": "AUTO_REMEDY",
                                                "audit_notes": tx("Teşhis: {diag} → düzeltme adımı otomatik açıldı (soru sorulmadı).", diag=diag["diagnosis"][:200])})
         return

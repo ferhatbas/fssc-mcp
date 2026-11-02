@@ -8,7 +8,7 @@ from ..i18n import translate as tx
 from .base import StepHandler
 from .handlers import ALL_HANDLERS
 from .tasks import TaskHandler
-from .flow import MeetingHandler, ReviewHandler, RescopeHandler, SprintCloseHandler, SprintPlanHandler, StructureHandler
+from .flow import DiagnoseHandler, MeetingHandler, ReviewHandler, RescopeHandler, SprintCloseHandler, SprintPlanHandler, StructureHandler
 
 STEP_HANDLERS: Dict[int, StepHandler] = {h.order: h for h in ALL_HANDLERS}
 SERVER_SIDE_ORDERS: Set[int] = {h.order for h in ALL_HANDLERS if h.server_side}

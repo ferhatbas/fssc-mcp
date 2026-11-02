@@ -204,6 +204,8 @@ async def drive(api, run_id: str, llm: Optional[ModelApiClient] = None) -> str:
             if run.is_terminal:
                 return "RUN_COMPLETE" if run.status in ("COMPLETED", "FAILED") else run.status
         return "STEP_LIMIT"
+    except asyncio.CancelledError:
+        raise
     except ModelApiError as e:
         last_error[run_id] = str(e)
         _set(run_id, state=tx("durdu: {err}", err=str(e)[:160]), stopped=True)
@@ -211,6 +213,16 @@ async def drive(api, run_id: str, llm: Optional[ModelApiClient] = None) -> str:
         if not run.is_terminal and not run.paused:
             try:
                 await api.pause_run(run_id, reason=("API: " + str(e))[:200])      # kullanıcı panoda görür; düzeltince "Devam" der
+            except Exception:
+                pass
+        return "ERROR"
+    except Exception as e:  # noqa: BLE001 - an unexpected bug must surface as a visible pause, not a silently dead driver
+        last_error[run_id] = f"{type(e).__name__}: {e}"[:300]
+        _set(run_id, state=tx("durdu: {err}", err=last_error[run_id][:160]), stopped=True)
+        log.exception("API driver crashed (%s)", run_id)
+        if not run.is_terminal and not run.paused:
+            try:
+                await api.pause_run(run_id, reason=("Driver error: " + last_error[run_id])[:200])
             except Exception:
                 pass
         return "ERROR"
