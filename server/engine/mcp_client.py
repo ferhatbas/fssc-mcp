@@ -433,9 +433,43 @@ class McpClientEngine:
             except Exception:
                 continue
 
+    RESPAWN_COOLDOWN_S = 45.0
+    RESPAWN_MAX_PER_HOUR = 6
+
+    def supervise_api_driver(self, now_ts: Optional[float] = None) -> int:
+        """Autonomy: a run the API driver should be driving (active, not paused, not waiting for approval) but whose driver task is gone gets a new driver.
+        Cooldown and an hourly cap keep a driver that dies at once from looping; the reason it ended is kept in the usage record."""
+        import time
+        from . import api_driver as AD
+        api = getattr(self.hub, "_runs_api", None)
+        if api is None or not AD.settings_of(self.hub)["enabled"]:
+            return 0
+        now_ts = now_ts if now_ts is not None else time.time()
+        log = getattr(self, "_respawns", None)
+        if log is None:
+            log = self._respawns = {}
+        spawned = 0
+        for run in list(self.hub.runs.values()):
+            if run.engine != "mcp_client" or run.status != "ACTIVE" or run.paused or run.is_terminal or run.approval_token:
+                continue
+            task = AD._tasks.get(run.run_id)
+            if (task is not None and not task.done()) or (AD.usage.get(run.run_id) or {}).get("stopped") or AD.last_error.get(run.run_id):
+                continue
+            stamps = [t for t in log.get(run.run_id, []) if now_ts - t < 3600]
+            if stamps and now_ts - stamps[-1] < self.RESPAWN_COOLDOWN_S or len(stamps) >= self.RESPAWN_MAX_PER_HOUR:
+                continue
+            if AD.spawn(api, run):
+                log[run.run_id] = [*stamps, now_ts]
+                spawned += 1
+        return spawned
+
     async def sweep_once(self, now: Optional[datetime] = None) -> int:
         now = now or datetime.now(timezone.utc)
         count = 0
+        try:
+            self.supervise_api_driver()
+        except Exception:                       # supervision must never break the abandon sweep
+            pass
         for run in list(self.hub.runs.values()):
             if run.engine != "mcp_client" or run.status not in ("ACTIVE", "WAITING_APPROVAL"):
                 continue

@@ -217,6 +217,8 @@ async def drive(api, run_id: str, llm: Optional[ModelApiClient] = None) -> str:
     finally:
         _tasks.pop(run_id, None)
         I18N._current.reset(lang_token)
+        log.info("API driver ended (%s): %s", run_id, last)
+        _set(run_id, ended=str(last))
         if usage.get(run_id) and not usage[run_id].get("stopped"):
             _set(run_id, state=tx("bitti") if run.is_terminal else tx("bekliyor"))
 

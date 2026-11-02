@@ -154,7 +154,12 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
   const idleSec = run.last_seen ? Math.max(0, Math.round((nowMs - new Date(run.last_seen).getTime()) / 1000)) : 0;
   const waitingClient = run.engine === 'mcp_client' && run.status === 'ACTIVE' && !run.paused && !run.is_terminal && idleSec > 90
     && (!current || current.status === 'PENDING');
-  const meta = (waitingClient
+  // Meta/Model API mode: the in-server API driver drives the run, there is no external Claude session to wait for or to write to
+  const apiDriven = (run as unknown as { client_name?: string }).client_name === 'FS-SC API driver';
+  const meta = (waitingClient && apiDriven
+    ? { label: t('run.qb.waitingDriver', undefined, 'API SÜRÜCÜSÜ BEKLENİYOR — adım çekilmiyor; FS-SC sürücüyü kendisi yeniden başlatır'),
+        cls: 'bg-warnd text-warn border-warn/40', icon: <Clock className="w-3.5 h-3.5" /> }
+    : waitingClient
     ? { label: t('run.qb.waitingClient', { ago: idleSec < 3600 ? t('run.qb.agoMin', { n: Math.round(idleSec / 60) }, `${Math.round(idleSec / 60)} dk`) : t('run.qb.agoHour', { n: Math.round(idleSec / 3600) }, `${Math.round(idleSec / 3600)} sa`) }, `CLAUDE BEKLENİYOR — adımı çeken oturum yok (son temas ${idleSec < 3600 ? `${Math.round(idleSec / 60)} dk` : `${Math.round(idleSec / 3600)} sa`} önce)`),
         cls: 'bg-warnd text-warn border-warn/40', icon: <Clock className="w-3.5 h-3.5" /> }
     : (() => {
@@ -351,7 +356,7 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
         </div>
       )}
 
-      {isMcp && (run.status === 'QUEUED' || run.status === 'ABANDONED' || waitingClient) && (
+      {isMcp && !apiDriven && (run.status === 'QUEUED' || run.status === 'ABANDONED' || waitingClient) && (
         <div className="flex flex-col gap-0.5 flex-1 min-w-[320px]">
           <span className="text-[11px] text-ink3 whitespace-nowrap">{t('run.qb.writeToClaude', undefined, 'Claude oturumuna yaz')}</span>
           <div className="flex items-center gap-2">

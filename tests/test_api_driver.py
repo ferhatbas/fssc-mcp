@@ -275,3 +275,22 @@ async def test_task_fix_and_rescope_with_the_same_order_do_not_share_attempt_cou
     b = AD.step_key({"order": 76, "kind": "fix", "fix_round": 1, "agent_id": "DEVOPS"})
     c = AD.step_key({"order": 76, "kind": "rescope", "fix_round": 0, "agent_id": "ARCHITECT"})
     assert len({a, b, c}) == 3
+
+
+async def test_supervisor_respawns_a_missing_driver_with_cooldown_and_hourly_cap(hub, tmp_project, monkeypatch):
+    await hub.update_settings({"execution_driver": "api"})
+    api = LocalRunsApi(hub)
+    hub._runs_api = api
+    rid = await _start(hub, api)
+    run = hub.runs[rid]
+    run.status = "ACTIVE"
+    AD._tasks.pop(rid, None)
+    calls = []
+    monkeypatch.setattr(AD, "spawn", lambda a, r: calls.append(r.run_id) or True)
+    assert api.mcp.supervise_api_driver(now_ts=1000.0) == 1 and calls == [rid]
+    assert api.mcp.supervise_api_driver(now_ts=1010.0) == 0                      # cooldown
+    for t in (1100.0, 1200.0, 1300.0, 1400.0, 1500.0):
+        api.mcp.supervise_api_driver(now_ts=t)
+    assert len(calls) == 6 and api.mcp.supervise_api_driver(now_ts=1600.0) == 0  # hourly cap
+    run.paused = True
+    assert api.mcp.supervise_api_driver(now_ts=9000.0) == 0                      # a paused run is left alone
