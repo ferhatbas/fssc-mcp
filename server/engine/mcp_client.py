@@ -426,8 +426,10 @@ class McpClientEngine:
                 pass
 
     async def _sweep_loop(self, interval_s: float):
+        first = True
         while True:
-            await asyncio.sleep(interval_s)
+            await asyncio.sleep(min(interval_s, 8.0) if first else interval_s)      # the first pass runs soon after boot so a restarted run resumes quickly
+            first = False
             try:
                 await self.sweep_once()
             except Exception:
@@ -463,10 +465,36 @@ class McpClientEngine:
                 spawned += 1
         return spawned
 
+    async def resume_after_restart(self) -> int:
+        """Autonomy: with the in-server API driver nobody has to type a prompt, so a run that a server restart left ABANDONED is resumed by FS-SC itself
+        (once per run; only the 'server-restart' reason, never a heartbeat timeout, a cancel or a manager pause)."""
+        from . import api_driver as AD
+        api = getattr(self.hub, "_runs_api", None)
+        if api is None or not AD.settings_of(self.hub)["enabled"]:
+            return 0
+        done = getattr(self, "_auto_resumed", None)
+        if done is None:
+            done = self._auto_resumed = set()
+        newest: Dict[str, Any] = {}
+        for run in self.hub.runs.values():
+            if run.engine == "mcp_client" and run.status == "ABANDONED" and getattr(run, "cancel_reason", "") == "server-restart" and run.run_id not in done:
+                if run.project_id not in newest or run.created_at > newest[run.project_id].created_at:
+                    newest[run.project_id] = run
+        count = 0
+        for run in newest.values():
+            done.add(run.run_id)
+            try:
+                await api.resume_run(run.run_id)
+                count += 1
+            except Exception:                   # a failed auto-resume leaves the manual 'Resume' button
+                pass
+        return count
+
     async def sweep_once(self, now: Optional[datetime] = None) -> int:
         now = now or datetime.now(timezone.utc)
         count = 0
         try:
+            await self.resume_after_restart()
             self.supervise_api_driver()
         except Exception:                       # supervision must never break the abandon sweep
             pass

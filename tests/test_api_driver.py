@@ -294,3 +294,27 @@ async def test_supervisor_respawns_a_missing_driver_with_cooldown_and_hourly_cap
     assert len(calls) == 6 and api.mcp.supervise_api_driver(now_ts=1600.0) == 0  # hourly cap
     run.paused = True
     assert api.mcp.supervise_api_driver(now_ts=9000.0) == 0                      # a paused run is left alone
+
+
+async def test_run_left_abandoned_by_a_restart_is_resumed_once_by_fssc(hub, tmp_project, monkeypatch):
+    await hub.update_settings({"execution_driver": "api"})
+    api = LocalRunsApi(hub)
+    hub._runs_api = api
+    rid = await _start(hub, api)
+    run = hub.runs[rid]
+    run.finish("ABANDONED", reason="server-restart")
+    resumed = []
+
+    async def fake_resume(run_id):
+        resumed.append(run_id)
+        return {"status": "RESUMED"}
+    monkeypatch.setattr(api, "resume_run", fake_resume)
+    assert await api.mcp.resume_after_restart() == 1 and resumed == [rid]
+    assert await api.mcp.resume_after_restart() == 0                                  # once per run
+    run2 = hub.runs[(await api.start_run(project_id=hub.active_project_id, steps=[1], engine="mcp_client", force_new=True, _discard_confirmed=True))["run"]["run_id"]]
+    run2.finish("ABANDONED", reason="heartbeat-timeout")
+    assert await api.mcp.resume_after_restart() == 0                                  # a heartbeat timeout is not a restart
+    await hub.update_settings({"execution_driver": "client"})
+    run.finish("ABANDONED", reason="server-restart")
+    api.mcp._auto_resumed.clear()
+    assert await api.mcp.resume_after_restart() == 0                                  # driver off: the client pulls
