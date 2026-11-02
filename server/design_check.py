@@ -66,7 +66,10 @@ def check(project_dir: str, docs_root: str, design: Dict[str, Any] | None = None
     for sc in (design or {}).get("screens") or []:
         f = str((sc or {}).get("file") or "") if isinstance(sc, dict) else ""
         if f:
-            rel = f.replace("<docs>/", "").replace("\\", "/")
-            if not os.path.isfile(os.path.join(project_dir, *docs_root.replace("\\", "/").split("/"), *rel.split("/"))):
+            rel = f.replace("\\", "/").replace("<docs>/", "")
+            root = docs_root.replace("\\", "/").strip("/")
+            if rel.startswith(root + "/"):
+                rel = rel[len(root) + 1:]                  # ajan `<docs>/` yerine gerçek klasör adını yazdıysa ('docs/design/...') ikinci kez eklenmez
+            if not (os.path.isfile(os.path.join(project_dir, *root.split("/"), *rel.split("/"))) or os.path.isfile(os.path.join(project_dir, *f.replace("\\", "/").split("/")))):
                 issues.append(tx("Bildirilen ekran dosyası yok: {file}", file=f))
     return issues

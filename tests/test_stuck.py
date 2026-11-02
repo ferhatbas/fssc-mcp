@@ -236,3 +236,11 @@ async def test_yeniden_kapsamlama_adimi_takilirsa_bol_secenegi_sunulmaz_onerilen
     rec.kind = "rescope"
     q = await ST.raise_question(hub, run, rec, "same_error", "rescoped[] is empty")
     assert [o["key"] for o in q["options"]] == ["B", "C"] and q["recommended"] == "B"
+
+
+async def test_bolmek_yalnizca_kesilen_cikti_icin_onerilir_dogrulama_hatasinda_tasima_onerilir(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    q = await ST.raise_question(hub, run, rec, "fix_limit", "design_check: ekran dosyası yok")
+    assert q["recommended"] == "B" and [o["key"] for o in q["options"]] == ["A", "B", "C"]
+    assert "yalnızca iş çok büyükse" in q["options"][0]["label"] or "only helps" in q["options"][0]["label"]

@@ -622,4 +622,8 @@ EN = {
         'The delivery is {pct}% identical to the one before the revision: the agent may not have applied the instruction. A conflict question was opened.',
     "Aynı revize isteği daha önce verildi ve sonuç vermedi; tekrarlamak yerine 'Sıfırla' ile yeni bir talimat yazın.":
         "The same revision request was already given and did not help; instead of repeating it, write a new instruction with 'Reset'.",
+    'Mimar işi bölsün ya da yaklaşımı değiştirsin (yalnızca iş çok büyükse işe yarar; bu hata bölmekle geçmeyebilir)':
+        'Let the architect split the work or change the approach (only helps when the work is too big; this error may not go away by splitting)',
+    "Bu takılma iş büyüklüğünden değil doğrulama ya da ortamdan geliyor gibi: bölmek aynı hatayı tekrarlar. İşi taşımak diğer işlerin ilerlemesini sağlar; bildiğiniz somut bir düzeltme varsa 'Diğer' ile yazın (geliştiriciye düzeltme adımı olur). Karar yöneticinindir.":
+        "This looks caused by verification or the environment, not by the size of the work: splitting would repeat the same error. Carrying the work over lets the rest progress; if you know a concrete fix, write it with 'Other' (it becomes a fix step for the developer). The decision is the manager's.",
 }

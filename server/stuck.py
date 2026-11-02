@@ -147,7 +147,10 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
         {"key": "B", "label": tx("Atla: iş sonraya taşınsın (adım FAILED, sprint kapanışında taşınır)")},
         {"key": "C", "label": tx("Dur: elle müdahale edeceğim (koşu duraklı kalır)")},
     ]
-    recommended, text = "A", tx("Adım #{n} takıldı: «{title}». {why} Nasıl ilerleyelim? (Kendi yönergenizi 'Diğer' ile yazabilirsiniz; mimara iletilir.)", n=record.order, title=title, why=why)
+    splittable = reason == "output_truncated"          # bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse işe yarar; doğrulama/ortam hatası bölünce de tekrarlar
+    if not splittable:
+        opts[0]["label"] = tx("Mimar işi bölsün ya da yaklaşımı değiştirsin (yalnızca iş çok büyükse işe yarar; bu hata bölmekle geçmeyebilir)")
+    recommended, text = ("A" if splittable else "B"), tx("Adım #{n} takıldı: «{title}». {why} Nasıl ilerleyelim? (Kendi yönergenizi 'Diğer' ile yazabilirsiniz; mimara iletilir.)", n=record.order, title=title, why=why)
     if record.kind == "rescope":
         # Yeniden kapsamlama adımı da sonuç vermedi: "yeniden böl" seçeneği sunulmaz (böl-yeniden-böl döngüsü); önerilen güvenli seçenek taşımaktır
         opts, recommended = opts[1:], "B"
@@ -156,7 +159,9 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
         hub, category=CATEGORY, raised_by="ARCHITECT", sprint=record.sprint,
         text=text,
         options=opts, recommended=recommended,
-        rationale=tx("Aynı işi tekrar denemek aynı sonucu verir ve token harcar. Küçültmek ya da yaklaşımı değiştirmek çıkışı açar; karar yöneticinindir."),
+        rationale=(tx("Aynı işi tekrar denemek aynı sonucu verir ve token harcar. Küçültmek ya da yaklaşımı değiştirmek çıkışı açar; karar yöneticinindir.") if splittable else
+                   tx("Bu takılma iş büyüklüğünden değil doğrulama ya da ortamdan geliyor gibi: bölmek aynı hatayı tekrarlar. İşi taşımak diğer işlerin ilerlemesini sağlar; "
+                      "bildiğiniz somut bir düzeltme varsa 'Diğer' ile yazın (geliştiriciye düzeltme adımı olur). Karar yöneticinindir.")),
         action={"type": ACTION_TYPE, "run_id": run.run_id, "order": record.order, "issue_id": record.issue_id, "reason": reason, "detail": str(detail or "")[:300]})
     if q is not None:
         await hub.record_task_audit(record.issue_id, "SYSTEM", "TASK_STUCK", notes=(why + f" ({q['id']})")[:280])
