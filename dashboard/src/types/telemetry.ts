@@ -355,6 +355,12 @@ export interface StepApprovalInfo {
   commit?: string | null;
   fix_requested?: boolean;
   inserted_steps?: number;
+  /** Tasarım konsepti turu: yöneticinin seçeceği konseptler (içerik önizleme içindir). */
+  concepts?: Array<{ id: string; title: string; summary: string; file: string; content: string }>;
+  /** Onaydan önce okunması gereken eksikler (ör. tasarım teslimi eksik kaldı). */
+  warnings?: string[];
+  /** Bu adımın revize geçmişi: her istek, istendiği andaki önceki teslimin özeti ve dosyalarıyla. */
+  revisions?: Array<{ id: string; n: number; at?: string; comment: string; prev_summary?: string; prev_files?: string[]; prev_at?: string | null }>;
 }
 
 export interface AgentVersion {

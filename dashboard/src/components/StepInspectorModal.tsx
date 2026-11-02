@@ -60,6 +60,11 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
   const [reviseOpen, setReviseOpen] = useState<boolean>(false);
   const [reviseText, setReviseText] = useState<string>('');
   const [reviseError, setReviseError] = useState<string>('');
+  const [ackWarnings, setAckWarnings] = useState<boolean>(false);
+  const [conceptPick, setConceptPick] = useState<string | null>(null);
+  const [conceptNote, setConceptNote] = useState<string>('');
+  const [conceptErr, setConceptErr] = useState<string>('');
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
 
   if (!isOpen || !stepInfo) return null;
 
@@ -112,6 +117,37 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
       setIsApproving(false);
     }
   };
+
+  // Konsept seçimi: seçim kalıcı karar olur, adım seçilen konsepte göre aynı sıra numarasıyla yeniden üretilir
+  const handleChooseConcept = async () => {
+    if (!conceptPick) return;
+    try {
+      setIsApproving(true);
+      setConceptErr('');
+      const res = await fetch(api('/api/pipeline/choose-concept'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ concept_id: conceptPick, note: conceptNote }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status === 'INVALID') {
+        setConceptErr(data.error || t('run.si.conceptRejected', undefined, 'Seçim kabul edilmedi.'));
+      } else {
+        setConceptPick(null);
+        setConceptNote('');
+        onClose();
+      }
+    } catch (err) {
+      console.error(err);
+      setConceptErr(t('run.si.conceptErr', undefined, 'Seçim iletilirken hata oluştu.'));
+    } finally {
+      setIsApproving(false);
+    }
+  };
+
+  const concepts = stepInfo.concepts || [];
+  const warnings = stepInfo.warnings || [];
+  const revisions = stepInfo.revisions || [];
+  const approveBlocked = concepts.length > 0 || (warnings.length > 0 && !ackWarnings);
 
   const getAgentColor = (role: string) => {
     switch (role) {
@@ -235,6 +271,81 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
               {stepInfo.summary}
             </p>
           </div>
+
+          {/* Onaydan önce okunması gereken eksikler: işaretlenmeden onay verilmez */}
+          {isPendingApproval && warnings.length > 0 && (
+            <div className="p-4 rounded-xl bg-warnd/50 border border-warn/60 space-y-2">
+              <div className="text-xs font-semibold text-warn uppercase tracking-wider">⚠ {t('run.si.warnTitle', undefined, 'Bu teslimde eksikler var')}</div>
+              <ul className="list-disc pl-5 text-xs text-ink space-y-1">
+                {warnings.map((w, i) => <li key={i}>{w}</li>)}
+              </ul>
+              <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
+                <input type="checkbox" checked={ackWarnings} onChange={(e) => setAckWarnings(e.target.checked)} />
+                {t('run.si.warnAck', undefined, 'Eksikleri gördüm; yine de onaylıyorum')}
+              </label>
+            </div>
+          )}
+
+          {/* Tasarım konseptleri: biri seçilince adım o konsepte göre yeniden üretilir ve seçim kalıcı karar olur */}
+          {isPendingApproval && concepts.length > 0 && (
+            <div className="p-4 rounded-xl bg-acd/30 border border-ac/40 space-y-3">
+              <div className="text-xs font-semibold text-ac uppercase tracking-wider">{t('run.si.conceptsTitle', { n: concepts.length }, `Tasarım konseptleri (${concepts.length}): birini seç`)}</div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {concepts.map((c) => (
+                  <div key={c.id} className={`rounded-xl border p-3 space-y-2 bg-panel ${conceptPick === c.id ? 'border-ac ring-2 ring-ac/40' : 'border-line'}`}>
+                    <div className="text-sm font-bold text-ink"><span className="font-mono text-ac">{c.id}</span> · {c.title}</div>
+                    {c.summary && <p className="text-xs text-ink2">{c.summary}</p>}
+                    {c.content && <iframe title={`${c.id}`} sandbox="" srcDoc={c.content} className="w-full h-48 bg-white border border-line rounded-lg" />}
+                    <button type="button" disabled={isApproving} onClick={() => { setConceptPick(c.id); setConceptErr(''); }}
+                      className="w-full px-3 py-1.5 rounded-lg bg-ac text-onac font-bold text-xs disabled:opacity-50">
+                      {t('run.si.conceptChoose', { id: c.id }, `${c.id} konseptini seç`)}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {conceptPick && (
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold text-ink2" htmlFor="concept-note">
+                    {t('run.si.conceptNote', { id: conceptPick }, `${conceptPick} için not (isteğe bağlı): neyi değiştirmek istersin? Konsept korunur, yalnızca bu not uygulanır.`)}
+                  </label>
+                  <textarea id="concept-note" value={conceptNote} onChange={(e) => setConceptNote(e.target.value)} rows={2} maxLength={500}
+                    className="w-full text-xs rounded-lg border border-line2 bg-sunk text-ink p-2 focus:outline-none focus:border-ac" />
+                  {conceptErr && <div role="alert" className="text-[11px] text-err">{conceptErr}</div>}
+                  <div className="flex justify-end gap-2">
+                    <button type="button" disabled={isApproving} onClick={() => setConceptPick(null)} className="px-3 py-1.5 rounded-lg text-xs text-ink2 border border-line2">{t('run.si.giveUp', undefined, 'Vazgeç')}</button>
+                    <button type="button" disabled={isApproving} onClick={handleChooseConcept} className="px-4 py-1.5 rounded-lg bg-ok text-onac font-bold text-xs disabled:opacity-50">
+                      {t('run.si.conceptSend', { id: conceptPick }, `${conceptPick} konseptini seç ve bu konsepte göre üret`)}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <p className="text-[11px] text-ink3">{t('run.si.conceptHint', undefined, 'Seçim kayıt altına alınır: sonraki tasarım ve frontend adımları bu konseptten sapmaz, konsept bir daha sorulmaz.')}</p>
+            </div>
+          )}
+
+          {/* Revize geçmişi: her istek ve istendiği andaki önceki teslim */}
+          {revisions.length > 0 && (
+            <div className="rounded-xl border border-line2/60 bg-panel2/30">
+              <button type="button" onClick={() => setHistoryOpen((o) => !o)} className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-semibold text-ink2 hover:text-ink">
+                <span>{t('run.si.historyTitle', { n: revisions.length }, `Revize geçmişi (${revisions.length})`)}</span>
+                <span>{historyOpen ? '▾' : '▸'}</span>
+              </button>
+              {historyOpen && (
+                <ol className="px-4 pb-3 space-y-3">
+                  {revisions.map((r) => (
+                    <li key={r.id} className="text-xs border-l-2 border-warn/60 pl-3 space-y-1">
+                      <div className="text-ink3 font-mono">#{r.n}{r.at ? ` · ${new Date(r.at).toLocaleString()}` : ''}</div>
+                      <div className="text-ink"><span className="font-semibold">{t('run.si.historyReq', undefined, 'İstek:')}</span> {r.comment}</div>
+                      {r.prev_summary && <div className="text-ink2"><span className="font-semibold">{t('run.si.historyPrev', undefined, 'Önceki teslim:')}</span> {r.prev_summary}</div>}
+                      {(r.prev_files || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">{(r.prev_files || []).map((f) => <span key={f} className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sunk border border-line text-ink2">{f}</span>)}</div>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
 
           {/* Engelleyici sorular: adımın beklediği soruların metni ve seçenekleri */}
           {(() => {
@@ -497,6 +608,14 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             {isPendingApproval ? (
               <span>
                 {t('run.si.approveHelp', undefined, 'Bu adımı inceledikten sonra devam onayı verebilir veya kalan tüm adımların beklemeden otomatik bitmesini seçebilirsiniz.')}
+                <span className="block mt-1 text-ink2">
+                  {concepts.length > 0
+                    ? t('run.si.approveNeedConcept', undefined, 'Onaylamak için önce bir konsept seç.')
+                    : stepInfo.is_last_step
+                      ? t('run.si.approveExplainLast', { n: stepInfo.order }, `Onaylarsan adım #${stepInfo.order} kapanır ve koşu tamamlanır.`)
+                      : t('run.si.approveExplain', { n: stepInfo.order, agent: stepInfo.next_agent_name || '' }, `Onaylarsan adım #${stepInfo.order} kapanır; ${stepInfo.next_agent_name || 'sıradaki ajan'} bu teslimi temel alarak başlar. Beğenmediysen "Revize İste" aynı adımı yeniden üretir.`)}
+                  {warnings.length > 0 && !ackWarnings ? ' ' + t('run.si.approveNeedAck', undefined, 'Eksikleri gördüğünü işaretle.') : ''}
+                </span>
               </span>
             ) : (
               <span>{t('run.si.reviewMode', undefined, 'Geçmiş adım çıktısı inceleme modundasınız. Değişiklikler diskte hazırdır.')}</span>
@@ -517,7 +636,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
                 </button>
 
                 <button
-                  disabled={isApproving}
+                  disabled={isApproving || approveBlocked}
                   onClick={() => handleApproveStep('AUTO_ALL')}
                   className="px-4 py-2.5 rounded-xl border border-warn/70 hover:bg-warnd text-warn font-semibold text-xs transition-all flex items-center space-x-1.5 shadow-sm"
                   title={t('run.si.autoAllTitle', undefined, 'Kalan tüm adımları duraklatmadan otomatik tamamlar')}
@@ -527,7 +646,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
                 </button>
 
                 <button
-                  disabled={isApproving}
+                  disabled={isApproving || approveBlocked}
                   onClick={() => handleApproveStep('PROCEED')}
                   className="px-5 py-2.5 rounded-xl bg-ok hover:bg-ok text-onac font-bold text-xs transition-all flex items-center space-x-2 shadow-lg shadow-panel hover:scale-[1.02] active:scale-[0.98]"
                 >
