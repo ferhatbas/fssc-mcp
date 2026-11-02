@@ -25,12 +25,16 @@ def _read(path: str) -> str:
         return ""
 
 
-def check(project_dir: str, docs_root: str, design: Dict[str, Any] | None = None, redesign: bool = True) -> List[str]:
+def check(project_dir: str, docs_root: str, design: Dict[str, Any] | None = None, redesign: bool = True, only: set | None = None) -> List[str]:
+    """`only`: bu teslimin yazdığı ekran dosyalarının adları (hedefli teslim). Verilirse yalnızca onlar denetlenir; başka işlerin ekranlarındaki
+    eksikler bu teslimi düşürmez (aksi halde tek ekranlık bir konsept, klasördeki tüm ekranların durum bölümlerinden sorumlu tutulur)."""
     base = os.path.join(project_dir, *docs_root.replace("\\", "/").split("/"), "design")
     issues: List[str] = []
     shots = os.path.join(base, "screens")
     files = sorted(n for n in os.listdir(shots) if n.endswith(".html")) if os.path.isdir(shots) else []
-    if not files:
+    if only is not None:
+        files = [n for n in files if n in only]
+    elif not files:
         return [tx("Hiç ekran mockup'ı yok (`<docs>/design/screens/*.html`).")]
     for n in files:
         t = _read(os.path.join(shots, n))

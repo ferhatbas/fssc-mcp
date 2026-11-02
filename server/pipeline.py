@@ -744,7 +744,10 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     if (record.kind in ("task", "fix") and str(ctx.issue.get("work_type") or "") == "DESIGN" and not record.server_side
             and result.status != "FAILED" and not result.extra.get("fix_requested") and run.engine != "template"):
         from . import design_check as DCK
-        d_issues = DCK.check(ctx.project_dir, ctx.docs_root, payload.get("design") if isinstance(payload.get("design"), dict) else None, redesign=bool(ctx.issue.get("redesign")))
+        redesign = bool(ctx.issue.get("redesign"))
+        delivered = {str(w).replace("\\", "/").rsplit("/", 1)[-1] for w in written if "/design/screens/" in str(w).replace("\\", "/")}
+        d_issues = DCK.check(ctx.project_dir, ctx.docs_root, payload.get("design") if isinstance(payload.get("design"), dict) else None,
+                             redesign=redesign, only=None if redesign else delivered)       # hedefli teslim: yalnızca yazdığı ekranlar denetlenir
         if d_issues:
             text = tx("Tasarım teslimi eksik: ") + " | ".join(d_issues[:12])
             synthetic = {"status": "FAILED", "failed_step": "design_check", "ran_install": False, "summary": text,
