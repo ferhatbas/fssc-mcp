@@ -379,7 +379,7 @@ export interface AgentPromptInfo {
 }
 
 export interface LLMModelConfig {
-  provider: 'gemini' | 'claude' | string;
+  provider: 'gemini' | 'claude' | 'meta' | string;
   model_id: string;
   temperature?: number;
   max_tokens?: number;
@@ -538,6 +538,12 @@ export interface VerificationCommands {
 
 export interface EngineSettings {
   execution_engine: ExecutionEngine;
+  /** 'client': koşuyu bir MCP istemcisi çeker (Claude Desktop, Muse Code…); 'api': sunucu içi sürücü model API'siyle üretir (anahtar MODEL_API_KEY ortam değişkeninde) */
+  api_token_budget?: number;
+  api_reasoning_effort?: '' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+  execution_driver?: 'client' | 'api';
+  api_base_url?: string;
+  api_model?: string;
   approval_mode: 'auto' | 'critical_only' | 'every_step' | 'note_and_continue';
   pacing: 'instant' | 'natural';
   e2e_target_url?: string;

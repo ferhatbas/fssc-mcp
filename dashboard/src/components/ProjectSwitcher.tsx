@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FolderGit2, ChevronDown, Plus, Check, Trash2, FolderCheck, Layers, FolderSearch, AlertTriangle } from 'lucide-react';
-import { ProjectInfo } from '../types/telemetry';
-import { FolderBrowser } from './FolderBrowser';
+import { FolderGit2, ChevronDown, Plus, Check, Trash2, FolderCheck, Layers, AlertTriangle } from 'lucide-react';
+import { ProjectInfo, EngineSettings, LLMModelConfig } from '../types/telemetry';
+import { NewProjectWizard } from './NewProjectWizard';
 import { useI18n } from '../i18n';
 
 interface ProjectSwitcherProps {
   currentProject: ProjectInfo | null;
   projects: ProjectInfo[];
   onSwitchProject: (projectIdOrPath: string) => Promise<void>;
-  onAddProject: (path: string, name?: string, layoutMode?: 'apps' | 'flat', projectLanguage?: 'tr' | 'en') => Promise<{ layout_note?: string } | void>;
+  onAddProject: (path: string, name?: string, layoutMode?: 'apps' | 'flat', projectLanguage?: 'tr' | 'en') => Promise<{ id?: string; layout_note?: string; claude_files?: string[] } | void>;
+  onUpdateModelConfig: (cfg: Partial<LLMModelConfig>, projectId?: string) => Promise<any>;
+  onUpdateSettings: (updates: Partial<EngineSettings>) => Promise<any>;
   onDeleteProject: (projectId: string) => Promise<void>;
   onPurgeProject: (projectId: string, scope: 'data' | 'folder', confirmName: string) => Promise<string | null>;
 }
@@ -19,18 +21,14 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
   projects,
   onSwitchProject,
   onAddProject,
+  onUpdateModelConfig,
+  onUpdateSettings,
   onDeleteProject,
   onPurgeProject
 }) => {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
-  const [newPath, setNewPath] = useState('');
-  const [newName, setNewName] = useState('');
-  const [isAdding, setIsAdding] = useState(false);
-  const [browsing, setBrowsing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<'apps' | 'flat'>('apps');
-  const [projectLang, setProjectLang] = useState<'tr' | 'en'>('en');
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [addNote, setAddNote] = useState('');
   const [purgeTarget, setPurgeTarget] = useState<ProjectInfo | null>(null);
   const [purgeStep, setPurgeStep] = useState<1 | 2>(1);
@@ -43,35 +41,14 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
   // Dışarı tıklandığında menüyü kapat (gözatıcı açıkken kapatma)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (browsing) return;
+      if (wizardOpen) return;
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
-        setIsAdding(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [browsing]);
-
-  const handleAddSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPath.trim() || busy) return;
-    setBusy(true);
-    try {
-      const added = await onAddProject(newPath.trim(), newName.trim() || undefined, layoutMode, projectLang);
-      setNewPath('');
-      setNewName('');
-      setIsAdding(false);
-      if (added && added.layout_note) {
-        setAddNote(added.layout_note);      // klasör düzeni dayatılmadıysa kullanıcı nedenini görsün (menü açık kalır)
-      } else {
-        setAddNote('');
-        setIsOpen(false);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, [wizardOpen]);
 
   return (
     <div className="relative inline-block text-left" ref={dropdownRef}>
@@ -95,84 +72,14 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
               {t('project.switcher.connected', { n: projects.length }, 'Bağlı Projeler ({n})')}
             </span>
             <button
-              onClick={() => setIsAdding(!isAdding)}
-              className={`text-[10px] font-mono flex items-center gap-1 font-bold px-2 py-1 rounded-md border transition ${isAdding ? 'bg-ac text-onac border-ac' : 'bg-panel text-ac border-ac/40 hover:bg-acd'}`}
+              onClick={() => { setWizardOpen(true); setIsOpen(false); }}
+              className={`text-[10px] font-mono flex items-center gap-1 font-bold px-2 py-1 rounded-md border transition bg-panel text-ac border-ac/40 hover:bg-acd`}
             >
               <Plus className="w-3 h-3" />
               {t('project.switcher.addNew', undefined, 'Yeni Ekle')}
             </button>
           </div>
 
-          {/* Yeni proje formu */}
-          {isAdding && (
-            <form onSubmit={handleAddSubmit} className="p-3 border-b border-line bg-panel flex flex-col gap-2 text-xs font-mono">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newPath}
-                  onChange={(e) => setNewPath(e.target.value)}
-                  placeholder={t('project.switcher.pathPlaceholder', undefined, 'Dizin yolu (örn: D:\\Personal\\projects\\my_app)')}
-                  className="flex-1 bg-sunk border border-line rounded-md px-2.5 py-1.5 text-ink placeholder-ink3 text-[11px] focus:outline-none focus:border-ac"
-                  autoFocus
-                />
-                <button
-                  type="button"
-                  onClick={() => setBrowsing(true)}
-                  className="px-2.5 py-1.5 rounded-md border border-line bg-panel2 text-ink2 hover:text-ink hover:border-line2 transition inline-flex items-center gap-1 text-[11px] shrink-0"
-                  title={t('project.switcher.pickFolder', undefined, 'Klasör seç')}
-                >
-                  <FolderSearch className="w-3.5 h-3.5 text-ac" />
-                  {t('config.browse', undefined, 'Gözat')}
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder={t('project.switcher.namePlaceholder', undefined, 'Proje adı (isteğe bağlı; yoksa klasör adı)')}
-                  className="flex-1 bg-sunk border border-line rounded-md px-2.5 py-1.5 text-ink placeholder-ink3 text-[11px] focus:outline-none focus:border-ac"
-                />
-                <button
-                  type="submit"
-                  disabled={!newPath.trim() || busy}
-                  className="px-3.5 py-1.5 bg-ink text-bg font-bold rounded-md text-[11px] transition shrink-0 shadow-panel hover:opacity-90 disabled:opacity-40"
-                >
-                  {busy ? t('project.switcher.binding', undefined, 'Bağlanıyor…') : t('project.switcher.bind', undefined, 'Bağla')}
-                </button>
-              </div>
-              <div className="flex flex-col gap-1.5 pt-1">
-                <div className="text-[11px] font-bold text-ink2">{t('project.switcher.projectLanguage', undefined, 'Proje dili')}</div>
-                <div className="flex gap-2">
-                  {(['en', 'tr'] as const).map(code => (
-                    <label key={code} className={`flex items-center gap-2 px-3 py-1.5 rounded-md border cursor-pointer ${projectLang === code ? 'border-ac bg-acd/40' : 'border-line'}`}>
-                      <input type="radio" name="project-language" checked={projectLang === code} onChange={() => setProjectLang(code)} />
-                      <span className="text-ink">{code === 'en' ? 'English' : 'Türkçe'}</span>
-                    </label>
-                  ))}
-                </div>
-                <div className="text-[10px] text-ink3">{t('project.switcher.projectLanguageHint', undefined, 'Ajanların ürettiği belgeler, Jira metinleri ve toplantı notları bu dilde yazılır. Pano dilinden bağımsızdır; sonradan Proje ayarlarından değiştirilebilir.')}</div>
-              </div>
-              <div className="flex flex-col gap-1.5 pt-1">
-                <div className="text-[11px] font-bold text-ink2">{t('project.switcher.layout', undefined, 'Klasör düzeni')}</div>
-                <label className={`flex gap-2 p-2 rounded-md border cursor-pointer ${layoutMode === 'apps' ? 'border-ac bg-acd/40' : 'border-line'}`}>
-                  <input type="radio" name="layout-mode" checked={layoutMode === 'apps'} onChange={() => setLayoutMode('apps')} />
-                  <span>
-                    <b className="text-ink">apps/ devops/ docs/ <span className="text-ac">({t('project.recommended', undefined, 'önerilir')})</span></b><br />
-                    <span className="text-ink3">{t('project.switcher.appsDesc', undefined, 'Her uygulama apps/ altında ayrı klasörde (apps/backend, apps/web, apps/mobile…); Dockerfile ve CI devops/, belgeler docs/ altında. Kökte yalnızca README, CLAUDE.md gibi depo dosyaları kalır.')}</span>
-                  </span>
-                </label>
-                <label className={`flex gap-2 p-2 rounded-md border cursor-pointer ${layoutMode === 'flat' ? 'border-ac bg-acd/40' : 'border-line'}`}>
-                  <input type="radio" name="layout-mode" checked={layoutMode === 'flat'} onChange={() => setLayoutMode('flat')} />
-                  <span>
-                    <b className="text-ink">{t('project.flatLayout', undefined, 'Düz düzen')}</b><br />
-                    <span className="text-ink3">{t('project.switcher.flatDesc', undefined, 'Ürün kodu proje kökünde (src/, package.json…). Mevcut projeler için uygundur.')}</span>
-                  </span>
-                </label>
-              </div>
-              <div className="text-[10px] text-ink3">{t('project.switcher.folderNote', undefined, 'Klasör yoksa oluşturulur; varsa içindeki kod "mevcut proje" olarak ele alınır. İçinde ürün dosyası olan klasörde apps düzeni dayatılmaz; sonradan göç planıyla geçilir.')}</div>
-            </form>
-          )}
           {addNote && (
             <div className="p-3 border-b border-line bg-warnd text-warn text-[11px] font-mono" role="status">{addNote}</div>
           )}
@@ -304,12 +211,15 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
         </div>
       )}
 
-      <FolderBrowser
-        isOpen={browsing}
-        initialPath={newPath || currentProject?.path || ''}
-        onClose={() => setBrowsing(false)}
-        onSelect={(p) => { setNewPath(p); setBrowsing(false); }}
-      />
+      {wizardOpen && (
+        <NewProjectWizard
+          onClose={() => setWizardOpen(false)}
+          onAddProject={onAddProject}
+          onUpdateModelConfig={onUpdateModelConfig}
+          onUpdateSettings={onUpdateSettings}
+          onFinished={(note) => { setWizardOpen(false); setAddNote(note); if (note) setIsOpen(true); }}
+        />
+      )}
     </div>
   );
 };

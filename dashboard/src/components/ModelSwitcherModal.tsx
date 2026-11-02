@@ -75,8 +75,10 @@ function timeAgo(t: TFn, iso?: string): string {
   return t('run.ms.agoHour', { n: h }, `${h} sa önce`);
 }
 
+type ProviderId = 'gemini' | 'claude' | 'meta';
+
 interface ProviderOption {
-  id: 'gemini' | 'claude';
+  id: ProviderId;
   name: string;
   tagline: string;
   iconBg: string;
@@ -174,11 +176,38 @@ const PROVIDER_DEFS: ProviderOption[] = [
         contextWindow: '200k+ Token'
       }
     ]
+  },
+  {
+    id: 'meta',
+    name: 'Meta Muse',
+    tagline: 'Meta • Muse Code (MCP) & Model API',
+    iconBg: 'from-ac to-ac',
+    badgeBg: 'bg-acd text-ac border-ac/30',
+    borderColor: 'border-ac/40',
+    models: [
+      {
+        id: 'muse-spark-1.3',
+        label: 'Muse Spark 1.3',
+        badge: 'Önerilen (Hızlı)',
+        description: 'Daha hızlı ve ucuz; çoğu pipeline adımı, görev ve düzeltme turu için.',
+        contextWindow: '1M Token'
+      },
+      {
+        id: 'muse-wonder-1.0',
+        label: 'Muse Wonder 1.0',
+        badge: 'Uzun Soluklu Kodlama',
+        description: 'Karmaşık ve uzun süren mühendislik işleri; mimari ve zor düzeltme turları için.',
+        contextWindow: '1M Token'
+      }
+    ]
   }
 ];
 
 // Varsayılan sağlayıcı Claude: kartlarda ilk sırada gösterilir
 const PROVIDERS: ProviderOption[] = [...PROVIDER_DEFS].sort((a, b) => (a.id === 'claude' ? -1 : b.id === 'claude' ? 1 : 0));
+const DEFAULT_MODEL: Record<ProviderId, string> = { claude: 'claude-sonnet-5-5', gemini: 'gemini-2.5-pro', meta: 'muse-spark-1.3' };
+
+interface ApiDriverStatus { enabled: boolean; base_url: string; model: string; key_present: boolean; running: string[]; errors: Record<string, string> }
 
 export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
   isOpen,
@@ -248,7 +277,23 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
     }
   };
 
-  const [selectedProvider, setSelectedProvider] = useState<'gemini' | 'claude'>('claude');
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId>('claude');
+
+  // API sürücüsü: istemci (MCP) yerine sunucu içi sürücü model API'siyle üretir
+  const driver = settings?.execution_driver === 'api' ? 'api' : 'client';
+  const [driverStatus, setDriverStatus] = useState<ApiDriverStatus | null>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch(api('/api/api-driver/status')).then(r => (r.ok ? r.json() : null)).then(setDriverStatus).catch(() => setDriverStatus(null));
+  }, [isOpen, settings?.execution_driver]);
+  const handleDriverChange = async (next: 'client' | 'api') => {
+    if (!onUpdateSettings || next === driver) return;
+    try {
+      await onUpdateSettings({ execution_driver: next });
+    } catch (err) {
+      console.error(err);
+    }
+  };
   const [selectedModel, setSelectedModel] = useState<string>('claude-sonnet-5-5');
   const [temperature, setTemperature] = useState<number>(0.2);
   const [maxTokens, setMaxTokens] = useState<number>(8192);
@@ -309,9 +354,9 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
 
   useEffect(() => {
     if (modelConfig) {
-      const p = (modelConfig.provider === 'gemini' ? 'gemini' : 'claude') as 'gemini' | 'claude';
+      const p: ProviderId = modelConfig.provider === 'gemini' ? 'gemini' : modelConfig.provider === 'meta' ? 'meta' : 'claude';
       setSelectedProvider(p);
-      setSelectedModel(modelConfig.model_id || (p === 'claude' ? 'claude-sonnet-5-5' : 'gemini-2.5-pro'));
+      setSelectedModel(modelConfig.model_id || DEFAULT_MODEL[p]);
       if (modelConfig.temperature !== undefined) setTemperature(modelConfig.temperature);
       if (modelConfig.max_tokens !== undefined) setMaxTokens(modelConfig.max_tokens);
     }
@@ -319,13 +364,9 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleProviderSelect = (providerId: 'gemini' | 'claude') => {
+  const handleProviderSelect = (providerId: ProviderId) => {
     setSelectedProvider(providerId);
-    if (providerId === 'claude') {
-      setSelectedModel('claude-sonnet-5-5');
-    } else {
-      setSelectedModel('gemini-2.5-pro');
-    }
+    setSelectedModel(DEFAULT_MODEL[providerId]);
   };
 
   const handleSave = async () => {
@@ -434,6 +475,66 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-warnd text-warn border border-warn/30">
                     {t('run.ms.notSeen', undefined, "henüz görülmedi — Claude Desktop'ta MCP sunucusunu bağlayıp pipeline promptunu yazın")}
                   </span>
+                )}
+              </div>
+            )}
+            {isMcpEngine && (
+              <div className="mt-3 p-3 rounded-xl border border-line bg-panel2 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-ink font-mono">{t('run.ms.driverHead', undefined, 'Üretim yöntemi')}</span>
+                  <div className="flex items-center bg-sunk p-0.5 rounded-lg border border-line text-xs font-mono">
+                    {(['client', 'api'] as const).map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => handleDriverChange(d)}
+                        className={`px-3 py-1.5 rounded-md transition font-medium ${driver === d ? 'bg-ac text-onac shadow-panel font-bold' : 'text-ink3 hover:text-ink'}`}
+                      >
+                        {d === 'client' ? t('run.ms.driver.client', undefined, 'İstemci (MCP)') : t('run.ms.driver.api', undefined, 'API')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-[11px] text-ink3">
+                  {driver === 'api'
+                    ? t('run.ms.driver.apiHint', undefined, "Sunucu adımları kendisi model API'siyle (Meta Model API, OpenAI uyumlu) üretir; Claude Desktop / Muse Code gerekmez. Anahtar yalnızca MODEL_API_KEY ortam değişkeninden okunur.")
+                    : t('run.ms.driver.clientHint', undefined, 'Koşuyu bir MCP istemcisi (Claude Desktop, Muse Code…) çeker ve kendi aboneliğiyle üretir.')}
+                </p>
+                {driver === 'api' && driverStatus && (
+                  <div className="text-[11px] font-mono flex items-center gap-2 flex-wrap">
+                    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border ${driverStatus.key_present ? 'bg-okd text-ok border-ok/30' : 'bg-warnd text-warn border-warn/30'}`}>
+                      {driverStatus.key_present
+                        ? t('run.ms.driver.keyOk', undefined, 'MODEL_API_KEY bulundu')
+                        : t('run.ms.driver.keyMissing', undefined, 'MODEL_API_KEY yok — ortam değişkenini ayarlayıp sunucuyu yeniden başlatın')}
+                    </span>
+                    <span className="text-ink2">{driverStatus.model} • {driverStatus.base_url}</span>
+                  </div>
+                )}
+                {driver === 'api' && (
+                  <label className="text-[11px] font-mono flex items-center gap-2 flex-wrap">
+                    <span className="text-ink2">{t('run.ms.driver.effort', undefined, 'Akıl yürütme düzeyi')}</span>
+                    <select
+                      value={settings?.api_reasoning_effort ?? 'low'}
+                      onChange={(e) => onUpdateSettings?.({ api_reasoning_effort: e.target.value as EngineSettings['api_reasoning_effort'] }).catch(console.error)}
+                      className="bg-sunk border border-line rounded-md px-2 py-1 text-ink focus:outline-none focus:border-ac"
+                    >
+                      {['minimal', 'low', 'medium', 'high', 'xhigh', ''].map(v => <option key={v} value={v}>{v || t('run.ms.driver.effortDefault', undefined, 'API varsayılanı (en pahalı)')}</option>)}
+                    </select>
+                    <span className="text-ink3">{t('run.ms.driver.effortHint', undefined, 'Görünmeyen akıl yürütme çıkış bütçesinden yer ve ücretlenir; yüksek düzey büyük teslimleri kesebilir.')}</span>
+                  </label>
+                )}
+                {driver === 'api' && (
+                  <label className="text-[11px] font-mono flex items-center gap-2 flex-wrap">
+                    <span className="text-ink2">{t('run.ms.driver.budget', undefined, 'Koşu başına token bütçesi (0 = sınırsız)')}</span>
+                    <input
+                      type="number" min={0} step={50000}
+                      defaultValue={settings?.api_token_budget ?? 600000}
+                      key={settings?.api_token_budget}
+                      onBlur={(e) => { const v = Math.max(0, parseInt(e.target.value || '0', 10) || 0); if (onUpdateSettings && v !== (settings?.api_token_budget ?? 600000)) onUpdateSettings({ api_token_budget: v }).catch(console.error); }}
+                      className="w-32 bg-sunk border border-line rounded-md px-2 py-1 text-ink focus:outline-none focus:border-ac"
+                    />
+                    <span className="text-ink3">{t('run.ms.driver.budgetHint', undefined, 'Dolunca koşu duraklar; artırıp devam edebilirsiniz.')}</span>
+                  </label>
                 )}
               </div>
             )}
@@ -663,7 +764,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             <label className="block text-[11px] font-bold text-ink uppercase tracking-wider mb-2.5 font-mono">
               {t('run.ms.providerHead', undefined, '1. LLM Sağlayıcısını Seçin')}{isMcpEngine ? ` ${t('run.ms.informational', undefined, '(bilgilendirici)')}` : ''}
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {PROVIDERS.map(p => {
                 const isSelected = selectedProvider === p.id;
                 return (

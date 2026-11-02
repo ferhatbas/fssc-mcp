@@ -594,7 +594,7 @@ export function App() {
       <div className="w-full min-h-screen p-4 sm:p-8 bg-bg text-ink font-sans">
         <div className="max-w-5xl mx-auto space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <h1 className="text-lg font-bold flex items-center gap-2"><Plug className="w-5 h-5 text-ac" /> {t('board.app.claudeComm', undefined, 'Claude iletişimi')}{currentProject?.name ? ` · ${currentProject.name}` : ''}</h1>
+            <h1 className="text-lg font-bold flex items-center gap-2"><Plug className="w-5 h-5 text-ac" /> {t('board.app.claudeComm', undefined, 'İstemci iletişimi')}{currentProject?.name ? ` · ${currentProject.name}` : ''}</h1>
             <a href="#" onClick={() => setIsClaudePage(false)} className="text-xs font-semibold px-3 py-1.5 rounded-md bg-panel2 border border-line text-ink2 hover:text-ink transition">← {t('board.app.backToBoard', undefined, 'Panoya dön')}</a>
           </div>
           <ClaudePanel activity={mcpActivity} projectName={currentProject?.name} claude={claudePanelData} />
@@ -636,6 +636,8 @@ export function App() {
             projects={projects}
             onSwitchProject={switchProject}
             onAddProject={addProject}
+            onUpdateModelConfig={updateModelConfig}
+            onUpdateSettings={updateSettings}
             onDeleteProject={deleteProject}
             onPurgeProject={purgeProject}
           />
@@ -727,7 +729,7 @@ export function App() {
               badge: runs.length > 0 ? <span className="text-[9px] font-mono px-1 rounded bg-acd text-ac border border-ac/30">{runs.length}</span> : undefined, onClick: () => setIsRunHistoryOpen(true) },
             { key: 'add-agent', label: t('menu.addAgent'), icon: <UserPlus className="w-3.5 h-3.5 text-ac" />, title: t('menu.addAgentTitle'), onClick: () => setIsAgentModalOpen(true) },
             { key: 'management', label: t('menu.management'), icon: <ClipboardList className="w-3.5 h-3.5 text-ac" />, title: t('menu.managementTitle'), onClick: () => setIsManagementOpen(true) },
-            { key: 'model', label: `${t('menu.model')}: ${modelConfig?.model_id?.replace('claude-', '')?.replace('gemini-', '') || '2.5-pro'}`, icon: <Zap className="w-3.5 h-3.5 text-warn" />, title: t('menu.modelTitle'), onClick: () => setIsModelModalOpen(true) },
+            { key: 'model', label: `${t('menu.model')}: ${({ claude: 'Claude', gemini: 'Gemini', meta: 'Meta' } as Record<string, string>)[modelConfig?.provider || 'claude'] || modelConfig?.provider} · ${(modelConfig?.model_id || '2.5-pro').replace(/^(claude|gemini)-/, '')}`, icon: <Zap className="w-3.5 h-3.5 text-warn" />, title: t('menu.modelTitle'), onClick: () => setIsModelModalOpen(true) },
             { key: 'claude', label: t('menu.claude'), icon: <Plug className="w-3.5 h-3.5 text-ac" />, title: t('menu.claudeTitle'), onClick: () => setIsClaudeModalOpen(true) },
             { key: 'telemetry', label: t('menu.telemetry'), icon: <Terminal className="w-3.5 h-3.5 text-ac" />, title: t('menu.telemetryTitle'), onClick: () => { window.dispatchEvent(new Event('fssc:open-telemetry')); } },
             { key: 'design-start', label: t('menu.designStart'), icon: <Palette className="w-3.5 h-3.5 text-ac" />, title: t('menu.designStartTitle'),

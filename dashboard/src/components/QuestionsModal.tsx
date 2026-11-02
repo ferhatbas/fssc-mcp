@@ -22,6 +22,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   EXTERNAL_ACTION: 'Dış işlem',
   SCOPE: 'Kapsam',
   DESIGN: 'Tasarım',
+  TASK_STUCK: 'Takılan görev',
 };
 
 // yedek metinler; çeviri sprint.q.status.<KOD>

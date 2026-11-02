@@ -82,8 +82,8 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
     setInlineStatus(null);
     try {
       const formData = new FormData();
-      formData.append('title', title || 'Müşteri Keşif ve Gereksinim Toplantısı');
-      formData.append('client_name', clientName || 'Kurumsal Müşteri');
+      formData.append('title', title);
+      formData.append('client_name', clientName);
       formData.append('meeting_notes', meetingNotes);
       formData.append('auto_generate_tasks', autoGenerateTasks ? 'true' : 'false');
       selectedFiles.forEach(file => {

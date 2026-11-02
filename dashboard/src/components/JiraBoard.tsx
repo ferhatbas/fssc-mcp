@@ -651,7 +651,8 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     let found = false;
     for (const t of hierarchicalTree) {
       for (const sc of t.stories) if (sc.story.id === revealTarget || sc.children.some(c => c.id === revealTarget)) { open.push(t.epic.id, sc.story.id); found = true; }
-      if (t.epic.id === revealTarget || t.orphanTasks.some(o => o.id === revealTarget)) { open.push(t.epic.id); found = true; }
+      if (t.epic.id === revealTarget) { open.push(t.epic.id); found = true; }
+      if (t.orphanTasks.some(o => o.id === revealTarget)) { open.push(t.epic.id, `orphans:${t.epic.id}`); found = true; }      // "Genel proje görevleri" grubu epikten ayrı anahtarla daralır
     }
     if (!found) return;                                    // süzgeç temizlenip ağaç yenilenince tekrar denenir
     setViewMode('TREE');
@@ -665,7 +666,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     let tries = 0;
     const timer = setInterval(() => {
       const el = document.querySelector(`[data-issue-id="${id}"]`);
-      if (el || ++tries > 12) {
+      if (el || ++tries > 25) {
         clearInterval(timer);
         if (el) {
           el.scrollIntoView({ block: 'center', behavior: 'smooth' });

@@ -92,7 +92,7 @@ export const es: Translations = {
     managementTitle: 'Actas de reuniones y ADR, árbol del plan de trabajo, ciclo de aprendizaje, actividad de Claude',
     model: 'Modelo',
     modelTitle: 'Cambiar el modelo orquestador LLM activo',
-    claude: 'Puente Claude',
+    claude: 'Puente del cliente',
     claudeTitle: '¿De quién es el turno ahora?, estado de conexión y llamadas recientes a herramientas',
     telemetry: 'Telemetría en Vivo',
     telemetryTitle: 'Registro del flujo de eventos',

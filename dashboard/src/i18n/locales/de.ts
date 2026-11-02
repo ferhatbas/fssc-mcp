@@ -92,7 +92,7 @@ export const de: Translations = {
     managementTitle: 'Besprechungsprotokolle und ADR, Arbeitsplanbaum, Lernschleife, Claude-Aktivität',
     model: 'Modell',
     modelTitle: 'Aktives LLM-Orchestrator-Modell wechseln',
-    claude: 'Claude-Verbindung',
+    claude: 'Client-Verbindung',
     claudeTitle: 'Wer ist jetzt an der Reihe, Verbindungsstatus und letzte Tool-Aufrufe',
     telemetry: 'Live-Telemetrie',
     telemetryTitle: 'Ereignis-Stream-Protokoll',

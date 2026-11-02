@@ -573,7 +573,7 @@ export function useTelemetryWS() {
       throw new Error(data?.error || translate('misc.err.addProject', { status: res.status }, `Proje eklenemedi (HTTP ${res.status})`));
     }
     await switchProject(data.project.id);
-    return { ...data.project, layout_note: data.layout_note || '' };
+    return { ...data.project, layout_note: data.layout_note || '', claude_files: (data.claude_files as string[]) || [] };
   };
 
   const deleteProject = async (projectId: string) => {

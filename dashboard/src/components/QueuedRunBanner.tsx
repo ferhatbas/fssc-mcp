@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Copy, Check, XCircle, Cpu, Clock, Activity, PauseCircle, CheckCircle2, AlertTriangle, ChevronDown, ChevronUp, BrainCircuit, FileCode2, Pause, Play, GitCommitHorizontal, Wrench, ListTodo, FlaskConical, MessageSquarePlus, Send, RotateCcw } from 'lucide-react';
 import { PipelineRun, McpClientInfo, LiveThinking, StepRecord } from '../types/telemetry';
 import { useI18n } from '../i18n';
+import { ApiUsageStrip } from './ApiUsageStrip';
 
 type TFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
 
@@ -375,6 +376,8 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
           {(run.client_version || lastClient?.version) ? ` v${run.client_version || lastClient?.version}` : ''}
         </span>
       )}
+
+      {isMcp && run.client_name === 'FS-SC API driver' && run.status !== 'QUEUED' && <ApiUsageStrip runId={run.run_id} />}
 
       {current && run.status !== 'QUEUED' && run.status !== 'ABANDONED' && (
         <span className="text-[11px] text-ink2 truncate min-w-0 flex-1 inline-flex items-center gap-1" title={`${current.role} · ${current.issue_id}${current.title ? ` · ${current.title}` : ''}`}>

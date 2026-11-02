@@ -92,7 +92,7 @@ export const tr: Translations = {
     managementTitle: 'Toplantı tutanakları ve ADR, iş planı ağacı, öğrenme döngüsü, Claude etkinliği',
     model: 'Model',
     modelTitle: 'Aktif LLM orkestratör modelini değiştir',
-    claude: 'Claude iletişimi',
+    claude: 'İstemci iletişimi',
     claudeTitle: 'Şimdi sıra kimde, bağlantı durumu ve son araç çağrıları',
     telemetry: 'Canlı telemetri',
     telemetryTitle: 'Olay akışı günlüğü',

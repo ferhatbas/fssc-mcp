@@ -805,10 +805,10 @@ export const ClaudeModal: React.FC<ClaudeModalProps> = ({ isOpen, onClose, activ
 
   if (!isOpen) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8" onClick={onClose} role="dialog" aria-modal="true" aria-label={t('run.cp.modalTitle', undefined, 'Claude iletişimi')}>
+    <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8" onClick={onClose} role="dialog" aria-modal="true" aria-label={t('run.cp.modalTitle', undefined, 'İstemci iletişimi')}>
       <div className="w-full max-w-5xl max-h-[92vh] bg-sunk border border-line2/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-3 bg-panel2 border-b border-line flex items-center justify-between shrink-0">
-          <div className="text-sm font-bold text-ink flex items-center gap-2"><Plug className="w-4 h-4 text-ac" /> {t('run.cp.modalTitle', undefined, 'Claude iletişimi')}</div>
+          <div className="text-sm font-bold text-ink flex items-center gap-2"><Plug className="w-4 h-4 text-ac" /> {t('run.cp.modalTitle', undefined, 'İstemci iletişimi')}</div>
           <button onClick={onClose} aria-label={t('common.close', undefined, 'Kapat')} className="p-1.5 rounded-lg text-ink2 hover:text-ink hover:bg-panel transition"><X className="w-4 h-4" /></button>
         </div>
         <div className="p-5 overflow-y-auto">

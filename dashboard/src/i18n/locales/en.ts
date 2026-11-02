@@ -92,7 +92,7 @@ export const en: Translations = {
     managementTitle: 'Meeting minutes and ADR, work plan tree, learning loop, Claude activity',
     model: 'Model',
     modelTitle: 'Switch active LLM orchestrator model',
-    claude: 'Claude Bridge',
+    claude: 'Client Bridge',
     claudeTitle: "Whose turn it is now, connection status and recent tool calls",
     telemetry: 'Live Telemetry',
     telemetryTitle: 'Event stream log',
