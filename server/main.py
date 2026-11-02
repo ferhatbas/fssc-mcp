@@ -1646,6 +1646,17 @@ async def approve_step_endpoint(body: Dict[str, Any] = {}):
     return JSONResponse(status_code=status_code, content=result)
 
 
+@app.post("/api/pipeline/choose-concept")
+async def choose_concept_endpoint(body: Dict[str, Any] = {}):
+    """Onay bekleyen tasarım adımında bir konsept seçer; seçim kalıcı karar olur ve adım o konsepte göre yeniden üretilir."""
+    from . import design_concepts as DC
+    result = await DC.choose(hub, str(body.get("concept_id") or ""), str(body.get("note") or ""))
+    status = result.get("status")
+    await CL.record(hub, direction="manager", tool="choose_concept", run_id=hub.active_run_id, status=status,
+                    args={"concept_id": str(body.get("concept_id") or ""), "note": str(body.get("note") or "")[:500]}, result=result)
+    return JSONResponse(status_code=200 if status == "APPROVED" else (400 if status == "INVALID" else 409), content=result)
+
+
 @app.get("/api/pipeline/decisions")
 async def get_tech_decisions():
     """Teknoloji kararları: soru seti, kayıtlı cevaplar ve bekleyen karar kapısı."""

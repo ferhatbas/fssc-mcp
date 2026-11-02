@@ -568,4 +568,24 @@ EN = {
         ', ADR {adr}',
     # doc_sync: ajanın yazdığı bölüm başlığı eşleştirmesi (variants) için; tx() çağrısı değil
     "Çözüm yapısı": "Solution structure",
+    '\n\n## Yönetici SEÇTİĞİ tasarım konsepti (bağlayıcı)\nKonsept {id} — {title}. Bu konseptin dili (renk, yerleşim, ton, bileşenler) dışına çıkma; alternatif konsept önerme.':
+        "\n\n## Design concept CHOSEN by the manager (binding)\nConcept {id} — {title}. Do not leave this concept's language (colors, layout, tone, components); do not propose alternative concepts.",
+    '\nYönetici notu: {note}':
+        '\nManager note: {note}',
+    '\n\n## Önceki teslim (revize edilen dosyalar)\nYalnızca yukarıdaki geri bildirimi uygula; istenmeyen hiçbir şeyi değiştirme, geri kalanı AYNEN koru (yeniden tasarlama).\n\n':
+        '\n\n## Previous delivery (files being revised)\nApply only the feedback above; change nothing that was not asked for and keep everything else EXACTLY as is (do not redesign).\n\n',
+    'KONSEPT {id} SEÇİLDİ ({title}). Dosya: {file}. Bu konsepti BİREBİR temel al: tam tasarım sistemini ve ekranları bu konseptin dilinde üret; başka konsept üretme, konsepti değiştirme.':
+        "CONCEPT {id} CHOSEN ({title}). File: {file}. Base the work on this concept exactly: produce the full design system and the screens in this concept's language; do not produce other concepts and do not change the concept.",
+    'Seçilecek konsept yok ya da onay bekleyen adım kalmadı.':
+        'There is no concept to choose, or no step is waiting for approval any more.',
+    ' Yönetici notu: {note}':
+        ' Manager note: {note}',
+    'Yönetici {id} konseptini seçti: {title}':
+        'The manager chose concept {id}: {title}',
+    'Tasarımcı en az 2 konsept sunmadı; revize isteyin ya da yeni konsept için not yazın.':
+        'The designer did not present at least 2 concepts; request a revision or write a note for new concepts.',
+    'Bu adım TASARIM KONSEPTİ turudur (kod değil): yönetici seçsin diye {n} FARKLI konsept sun ({ids}); renk, yerleşim ve ton belirgin farklı olsun. Her konsept için tek dosyalık, dışa bağımlılıksız (JS yok, harici kaynak yok) HTML+CSS ver: `<docs>/design/concepts/<kimlik>.html` (anahtar ekran; dolu, boş ve hata durumları aynı dosyada, \'Durum: ...\' başlıklı bölümlerle). Tam tasarım sistemini ve tüm ekranları ŞİMDİ üretme; yönetici birini seçince ona göre üretilecek. `payload.design.concepts[]` listesine her konsept için {{"id": "A", "title": "...", "summary": "1-2 cümle: ne farklı, kime uygun", "file": "<docs>/design/concepts/A.html"}} yaz. Onaylı teknoloji yığınına uy.':
+        'This step is a DESIGN CONCEPT round (no code): present {n} DIFFERENT concepts ({ids}) for the manager to choose from; colors, layout and tone must differ clearly. For each concept give a single-file, dependency-free (no JS, no external resources) HTML+CSS file: `<docs>/design/concepts/<id>.html` (the key screen; filled, empty and error states in the same file, in sections titled \'State: ...\'). Do NOT produce the full design system and all screens now; they will be produced from the concept the manager picks. In `payload.design.concepts[]` list each concept as {{"id": "A", "title": "...", "summary": "1-2 sentences: what differs, who it suits", "file": "<docs>/design/concepts/A.html"}}. Follow the approved technology stack.',
+    'Önce bir tasarım konsepti seçin (ya da revize isteyin); seçilmeden adım onaylanamaz.':
+        'Choose a design concept first (or request a revision); the step cannot be approved before a concept is chosen.',
 }

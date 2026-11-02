@@ -85,6 +85,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "design_first": True,            # arayüz işi var, tasarım yoksa: DESIGNER görevi (tasarım sistemi + ilk ekranlar, yönetici onaylı) frontend'den önce açılır
     "skip_satisfied_tasks": True,    # görevin dosyaları commit'li ve doğrulama geçiyorsa (TEST/DEVOPS/DOCS) ajana iş verilmeden sunucuca kapatılır
     "verify_light": True,            # artımlı adımlarda build de atlanır (lint + değişen testler); build her 5. adımdaki tam doğrulamada koşar
+    "design_concepts": 3,              # tasarım adımında yöneticiye sunulacak konsept sayısı (0 = kapalı, en fazla 4); seçim kalıcı karar olur
     "verify_scope": "incremental",   # 'incremental': görev/düzeltme adımlarında yalnızca değişen dosyaların testleri (her 5. adımda ve faz adımlarında tam paket); 'full': hep tam paket
     "max_fix_rounds": 2,       # doğrulama başarısızsa görev başına açılacak en fazla düzeltme turu
     "max_backlog_tasks": 40,   # tek yapılandırma geçişinde mimarın üretebileceği en fazla görev (güvenlik tavanı; sprint kipinde kalan hikâyeler sonraki geçişe kalır)
@@ -2406,6 +2407,12 @@ class TelemetryHub:
             if reason:
                 return {"status": "INVALID", "decision": decision, "token": target, "error": reason, "auto_proceed_all": self.auto_proceed_all}
             await P.add_manager_note(self, run, comment, kind="revise")
+        if decision in ("PROCEED", "AUTO_ALL"):
+            from . import design_concepts as DC
+            pend = self.pending_step_approval or {}
+            if pend.get("concepts") and DC.current_choice(self) is None:
+                return {"status": "INVALID", "decision": decision, "token": target, "auto_proceed_all": self.auto_proceed_all,
+                        "error": tx("Önce bir tasarım konsepti seçin (ya da revize isteyin); seçilmeden adım onaylanamaz.")}
         if decision == "AUTO_ALL":
             self.auto_proceed_all = True
         resolved = self.gate.resolve(target, decision)
@@ -2729,6 +2736,11 @@ class TelemetryHub:
             elif key == "api_reasoning_effort" and isinstance(value, str):
                 from .llm.model_api import EFFORTS
                 merged[key] = value.strip().lower() if value.strip().lower() in EFFORTS else ""
+            elif key == "design_concepts":
+                try:
+                    merged[key] = max(0, min(int(value), 4))
+                except (TypeError, ValueError):
+                    pass
             elif key == "api_token_budget":
                 try:
                     merged[key] = max(0, min(int(value), 50_000_000))

@@ -37,6 +37,7 @@ from .steps.tasks import normalize_backlog, normalize_improvements
 from . import driver as DRV
 from .doc_text import read_text
 from . import guard as G
+from . import design_concepts as DC
 from . import i18n as I18N
 from .i18n import translate as tx, N_
 from . import langcheck as LANGCHECK
@@ -484,6 +485,9 @@ def _step_info(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, 
         "commit": record.commit,
         "fix_requested": bool(result.extra.get("fix_requested")),
         "inserted_steps": int(result.extra.get("inserted_steps") or 0),
+        "concepts": result.extra.get("concepts") or [],
+        "warnings": result.extra.get("warnings") or [],
+        "revisions": DC.revision_entries(run, record.order),
     }
 
 
@@ -519,7 +523,7 @@ def step_info_from_record(hub, run: PipelineRun, record: StepRecord) -> Dict[str
         "timestamp": datetime.now(timezone.utc).isoformat(), "is_last_step": run.cursor >= len(run.steps) - 1, "engine": run.engine,
         "status": "FAILED" if record.error else "SUCCESS", "kind": record.kind, "fix_round": record.fix_round,
         "step_index": run.cursor + 1, "total_steps": len(run.steps), "verification": record.verification, "commit": record.commit,
-        "fix_requested": False, "inserted_steps": 0,
+        "fix_requested": False, "inserted_steps": 0, "concepts": [], "warnings": [], "revisions": DC.revision_entries(run, record.order),
     }
 
 
@@ -741,7 +745,12 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         await commit_step(hub, run, record, handler, ctx)
 
     # --- Tasarım teslimi tamlık denetimi: dosyalara bakılır (viewport/duyarlılık, durum bölümleri, uç kapsamı, akış haritası); eksik varsa düzeltme turu açılır ---
-    if (record.kind in ("task", "fix") and str(ctx.issue.get("work_type") or "") == "DESIGN" and not record.server_side
+    concepts_turn = DC.count_wanted(hub, ctx.issue) > 0 and record.kind == "task"
+    if concepts_turn:
+        result.extra["concepts"] = DC.concepts_from_design(payload.get("design"), ctx.project_dir, ctx.r)
+        if len(result.extra["concepts"]) < 2:
+            result.extra["warnings"] = [tx("Tasarımcı en az 2 konsept sunmadı; revize isteyin ya da yeni konsept için not yazın.")]
+    if (record.kind in ("task", "fix") and str(ctx.issue.get("work_type") or "") == "DESIGN" and not record.server_side and not concepts_turn
             and result.status != "FAILED" and not result.extra.get("fix_requested") and run.engine != "template"):
         from . import design_check as DCK
         redesign = bool(ctx.issue.get("redesign"))
@@ -761,6 +770,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
                 result.summary = f"{result.summary} " + tx("⚠ {reason}; düzeltme turu {n} açıldı.", reason=text[:200], n=fix.fix_round)
             else:
                 result.summary = f"{result.summary} " + tx("⚠ Tasarım teslimi eksik kaldı; düzeltme hakkı bitti: ") + " | ".join(d_issues[:6])
+                result.extra["warnings"] = list(d_issues[:12])
     # --- Ekran uyumu kabul kapısı: tasarımdan açılan ekran görevi, onaylı mockup ile çalışan ekran karşılaştırılmadan bitmiş sayılmaz (ajan beyanına değil tarayıcıya bakılır) ---
     if (record.kind in ("task", "fix") and ctx.issue.get("design_screen") and not record.server_side and written and result.status != "FAILED"
             and not result.extra.get("fix_requested") and run.engine != "template" and settings.get("fidelity_gate", True)):
@@ -928,6 +938,8 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         if blocked_reason:
             result.extra["blocked"] = blocked_reason
     decision = should_wait(hub, run, handler, result)
+    if result.extra.get("concepts") and DC.current_choice(hub) is None and result.status != "FAILED" and run.engine != "template":
+        decision = "WAIT"                     # konsept seçilmeden adım kapanmaz (otomatik kipte de)
     if decision == "NOTE":
         info = {**_step_info(hub, run, record, handler, result, ctx), "critical": handler.critical}
         await hub.record_task_audit(
@@ -1836,13 +1848,16 @@ def deliver_manager_notes(run: PipelineRun, record: StepRecord) -> str:
     if any(n.get("kind") == "revise" and n.get("delivered_step") == record.order for n in run.manager_notes):
         head += tx("Bu adımın önceki teslimi yönetici tarafından revize için geri çevrildi. Aşağıdaki geri bildirime göre adımı yeniden üret; "
                    "değişen dosyaların TAMAMINI ver.\n")
+        tail_prev = DC.previous_delivery_block(run, record)
+    else:
+        tail_prev = ""
     tail = ""
     if any(n.get("kind") != "revise" and n.get("delivered_step") == record.order for n in run.manager_notes):
         ids = ", ".join(n["id"] for n in run.manager_notes if n.get("kind") != "revise" and n.get("delivered_step") == record.order)
         tail = (tx("\n\n**Cevap zorunlu ({ids}):** teslim zarfının `payload.manager_replies` listesine her NOT için ", ids=ids) +
                 tx("`{\"note_id\": \"N-1\", \"answer\": \"...\"}` ekle. Not bir soruysa doğrudan ve somut cevapla (bilmiyorsan ya da yapamıyorsan bunu açıkça yaz; "
                    "uydurma). Talimatsa nasıl uyguladığını ya da neden uygulamadığını bir-iki cümleyle yaz. Cevap yöneticiye panoda notun altında gösterilir."))
-    return head + "\n".join(lines) + tail
+    return head + "\n".join(lines) + tail + tail_prev
 
 
 def can_revise(hub, run: PipelineRun, record: Optional[StepRecord]) -> Optional[str]:
@@ -1886,6 +1901,11 @@ async def _revert_step_outputs(hub, run: PipelineRun, record: StepRecord) -> int
 async def revise_current_step(hub, run: PipelineRun, record: StepRecord) -> None:
     """Teslim edilmiş adımı yönetici geri bildirimiyle yeniden üretilmek üzere açar (aynı sıra numarası; istemci `get_next_step` ile alır)."""
     removed = await _revert_step_outputs(hub, run, record)
+    note = next((n for n in reversed(run.manager_notes) if n.get("kind") == "revise" and n.get("for_step") == record.order and "prev_files" not in n), None)
+    if note is not None:                    # revize geçmişi: istendiği andaki önceki teslim (özet + dosyalar); revize bunu aynen korur
+        note["prev_summary"] = str(record.summary or "")[:600]
+        note["prev_files"] = [str(a.get("path") if isinstance(a, dict) else a) for a in (record.artifacts or [])][:12]
+        note["prev_finished_at"] = record.finished_at
     record.status, record.finished_at, record.attempts = "PENDING", None, 0
     run.status, run.approval_token, run.gate_kind, run.last_decision = "ACTIVE", None, "", "REVISE"
     if record.kind not in ("plan", "close", "meeting", "review"):

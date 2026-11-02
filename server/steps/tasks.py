@@ -190,6 +190,11 @@ class TaskHandler(StepHandler):
             design = self._design_reference(ctx)
             if design:
                 parts.append(design)
+        if self.agent_id == "FRONTEND_DEV" or self.ui_design:
+            from .. import design_concepts as _DC
+            chosen = _DC.choice_context(ctx.hub, ctx.project_dir)
+            if chosen:
+                parts.append(chosen)
         if self.ui_design:
             try:
                 from ..api_surface import markdown as _api_md
@@ -263,6 +268,16 @@ class TaskHandler(StepHandler):
                     "`payload.design.screens[]` TÜM ekranları (id, title, route, file, state_files) ve `design.flows[]` akışları (id, title, steps: ekran kimlikleri sırası) bildirsin; "
                     "`design.tokens` belirteçleri bildirsin. Onaylı teknoloji yığınına uy. Yönetici onaylamadan frontend bu tasarıma geçmez."
                 ) + (("\n\n" + tx("YÖNETİCİ NOTU (öncelikli):") + "\n" + brief) if brief else "")
+            from .. import design_concepts as DC
+            n_concepts = DC.count_wanted(ctx.hub, self.issue)
+            if n_concepts >= 2 and self.kind == "task":
+                ids = ", ".join(DC.CONCEPT_IDS[:n_concepts])
+                return base + self._claude_design_text(url) + "\n" + tx(
+                    "Bu adım TASARIM KONSEPTİ turudur (kod değil): yönetici seçsin diye {n} FARKLI konsept sun ({ids}); renk, yerleşim ve ton belirgin farklı olsun. "
+                    "Her konsept için tek dosyalık, dışa bağımlılıksız (JS yok, harici kaynak yok) HTML+CSS ver: `<docs>/design/concepts/<kimlik>.html` (anahtar ekran; dolu, boş ve hata durumları aynı dosyada, "
+                    "'Durum: ...' başlıklı bölümlerle). Tam tasarım sistemini ve tüm ekranları ŞİMDİ üretme; yönetici birini seçince ona göre üretilecek. "
+                    "`payload.design.concepts[]` listesine her konsept için {{\"id\": \"A\", \"title\": \"...\", \"summary\": \"1-2 cümle: ne farklı, kime uygun\", \"file\": \"<docs>/design/concepts/A.html\"}} yaz. "
+                    "Onaylı teknoloji yığınına uy.", n=n_concepts, ids=ids)
             return base + self._claude_design_text(url) + "\n" + tx(
                            "Bu adım TASARIM adımıdır (kod değil). `files` içinde tek dosyalık, dışa bağımlılıksız (JS yok, harici kaynak yok) HTML+CSS ver: "
                            "`<docs>/design/design-system.html` (renk/tipografi/boşluk/yarıçap belirteçleri CSS değişkeni olarak, bileşen örnekleri: düğme, form alanı, kart, tablo, gezinme) ve "
