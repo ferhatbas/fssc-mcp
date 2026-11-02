@@ -9,6 +9,7 @@ plan, build, verify and ship an application, while a local server keeps the book
 **No API key is needed by default.** In the default *MCP client* mode the server never calls a model: your connected client (with your own
 subscription) produces every step, and FS-SC is the coordinator, the state machine and the referee that checks the work.
 An optional **Meta Model API** mode lets the server drive the run itself (see [Meta Model API mode](#meta-model-api-mode-optional)).
+**⚠ API mode is metered:** an autonomous run can use millions of tokens. Read the [cost warning](#meta-model-api-mode-optional) before you start one.
 
 ![FS-SC dashboard — Jira board, live agent thinking, sprint progress](docs/images/manual/02-board-tree.png)
 
@@ -236,19 +237,62 @@ simulates the roles itself.
 Besides the pull model, FS-SC can run a pipeline **by itself** with Meta's OpenAI-compatible Model API (default model `muse-spark-1.3`).
 Choose *Execution driver → API* in the model window of the dashboard (setting `execution_driver: "api"`).
 
+> ### ⚠ Cost warning — read before you start an autonomous run
+> **In API mode every step is a paid model call, and an autonomous run makes hundreds of them.** A single project (PM → Architect → backlog tasks →
+> fix rounds → QA → E2E → UAT → docs, repeated per sprint) can consume **millions of tokens**. Hidden *reasoning tokens* are billed too and are not
+> visible in the answer. FS-SC cannot know your price per token, your free quota or your account limits.
+>
+> - **Set a spending limit on your Meta account first**, then use the limits below as a second line of defence.
+> - **Start small.** Try a short brief and one sprint, watch the *API usage* strip on the dashboard, then scale up.
+> - **Do not leave a run unattended** until you have seen how it behaves on your project. Pause or cancel from the dashboard at any time.
+> - **Token counts on the dashboard are estimates from the API's usage report**, not an invoice. Check the real figures in your provider's console.
+> - Failing work is the expensive case: repeated fix rounds, rescopes and re-asks multiply the cost. Treat a run that keeps failing as a signal to stop and read the questions, not to raise the limits.
+
+### Using your API key
+
 - **The key never touches the repository, the settings, the logs or the dashboard.** It is read only from an environment variable of the server
-  process, `MODEL_API_KEY` (fallback `META_API_KEY`). The dashboard only shows whether a key is present. Set it before starting the server:
+  process, `MODEL_API_KEY` (fallback `META_API_KEY`). The dashboard only shows whether a key is present.
+- Set it **in the shell that starts the server**, then start the server from that shell:
 
   ```powershell
   $env:MODEL_API_KEY = "<your key>"      # PowerShell; use `export MODEL_API_KEY=...` on macOS / Linux
-  scriptsssc.ps1 start -Background -NoBrowser
+  scripts\fssc.ps1 start -Background -NoBrowser
   ```
+- **Never** paste the key into the dashboard, a project file, a chat, a screenshot, a commit or an issue. Do not add it to `.mcp.json` or any file that is
+  committed. If a key leaks, revoke it in the provider's console immediately.
+- A key changed after the server started is not picked up: restart the server.
 - Only `https://` base URLs are accepted (default `https://api.meta.ai/v1`), so a key is never sent in clear text.
-- **Spending is capped.** `api_token_budget` (default 600 000 tokens per run) pauses the run when reached; hidden reasoning tokens are counted and shown
-  on the run card; `api_reasoning_effort` (default `low`) keeps reasoning from eating the output budget. Retry and reject loops have hard caps.
-- **No endless loops on the same work.** A task that keeps failing is escalated to a *stuck task* question (split / skip / stop / your own instruction);
-  the same work is split at most twice, a run pauses after three answered questions about one task, and failures caused by another task's tests
-  do not burn fix rounds or open questions.
+- Without a key, API mode stops with a clear error and makes no call.
+
+### Limits that protect your budget
+
+| Setting | Default | What it does |
+|---|---|---|
+| `api_token_budget` | 600 000 tokens per run | Pauses the run when the total (input + output + reasoning) is reached |
+| `api_reasoning_effort` | `low` | Keeps hidden reasoning from eating the output budget; higher levels cost more |
+| `max_fix_rounds` | 2 | Fix attempts per task before it is escalated |
+| *Autonomy budget* (project settings) | – | Per-sprint and per-task token limits, maximum steps per sprint, consecutive failed steps, stalled steps, number of sprints |
+| `sprint.carry_over_limit`, `sprint.max_tasks` | 2 / 8 | How often the same work is carried over, and how much is planned per sprint |
+| `design_concepts` | 3 | Design concepts generated for you to choose from (0 turns it off) |
+
+Lower these for a first trial. When a limit is reached the run **pauses and waits for you**; raising a limit and resuming is your decision.
+
+### Guard rails against runaway loops
+
+- A task that keeps failing is escalated to a *stuck task* question (split / skip / stop / your own instruction). The same work is split at most twice,
+  and a run pauses after three answered questions about one task. Failures caused by **another** task's tests do not burn fix rounds or open questions.
+- Retry and reject loops on model output have hard caps; the run card shows live usage, reasoning tokens and the last rejection reason.
+- A delivery that deletes the `lint`, `test`, `build` or `start` scripts from a `package.json` is rejected before anything is written.
+
+### Autonomous use — what you must still do yourself
+
+- **Review what the agents do.** Commands proposed by an agent run on your machine, in the project folder. Check the verification and run commands in the
+  project settings before you enable `auto_verify` / `auto_commit` on a project you do not fully control.
+- **Approve technology choices consciously** (languages, databases, hosting, new libraries); they are asked on the dashboard and are never auto-answered.
+- **Keep approvals on** (`approval_mode: every_step` or critical steps only) until you trust the run; *auto* mode and "approve the rest automatically" remove the
+  checkpoints that protect your budget.
+- **Check the result before you ship it.** Passing generated tests is evidence, not proof; read the code, run the app and review security-relevant parts.
+- **Never point a run at production systems, real customer data or real payment credentials.** Use test data and local environments.
 
 ## Languages
 
