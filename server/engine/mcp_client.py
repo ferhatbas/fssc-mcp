@@ -439,6 +439,8 @@ class McpClientEngine:
         for run in list(self.hub.runs.values()):
             if run.engine != "mcp_client" or run.status not in ("ACTIVE", "WAITING_APPROVAL"):
                 continue
+            if run.paused:
+                continue          # a run the manager paused is waiting for the manager, not abandoned by a silent client
             try:
                 last = datetime.fromisoformat(run.last_seen)
             except Exception:

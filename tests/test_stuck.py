@@ -386,3 +386,14 @@ async def test_step_failing_on_another_tasks_test_does_not_raise_the_consecutive
     assert sp["failed_steps_in_row"] == 0 and sp["no_progress_steps"] == 0
     await DRV.enforce_budgets(hub, run, rec, progress=False, failed=True)
     assert sp["failed_steps_in_row"] == 1
+
+
+async def test_paused_run_is_not_declared_abandoned_by_the_heartbeat_sweep(hub, tmp_project):
+    from datetime import datetime, timedelta, timezone
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.last_seen = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    run.paused, run.pause_reason = True, "user"
+    assert await api.mcp.sweep_once() == 0 and run.status == "ACTIVE"      # waiting for the manager, not abandoned
+    run.paused = False
+    assert await api.mcp.sweep_once() == 1 and run.status == "ABANDONED"   # a silent, unpaused client still is
