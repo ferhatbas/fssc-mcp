@@ -1,9 +1,9 @@
 """
-Claude Code kancası (G2 / K3): Claude Code'un hook olayını (stdin'deki JSON) FS-SC sunucusuna iletir.
+Claude Code hook (G2 / K3): forwards Claude Code's hook event (JSON on stdin) to the FS-SC server.
 
-Kurulum: `configs/claude_code_hooks.example.json` içeriğini depo kökündeki `.claude/settings.json` (ya da kullanıcı ayarına) ekleyin.
-Olaylar: SessionStart (transcript_path → sunucu transkripti izlemeye başlar), PreToolUse/PostToolUse (FS-SC araçları), Stop.
-Asla başarısız olmaz (çıkış 0): sunucu kapalıysa olay sessizce düşer; Claude oturumu etkilenmez.
+Setup: add the contents of `configs/claude_code_hooks.example.json` to `.claude/settings.json` at the repository root (or to the user settings).
+Events: SessionStart (transcript_path -> the server starts watching the transcript), PreToolUse/PostToolUse (FS-SC tools), Stop.
+Never fails (exit 0): if the server is down the event is dropped silently; the Claude session is not affected.
 """
 import json
 import os

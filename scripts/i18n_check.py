@@ -1,8 +1,8 @@
-"""Çeviri denetimi: verilen kaynak dosyalarda `tx("...")` / `N_("...")` anahtarlarının İngilizce karşılığı var mı; verilen katalog dosyasında kullanılmayan anahtar var mı.
+"""Translation check: whether the `tx("...")` / `N_("...")` keys in the given source files have an English counterpart, and whether the given catalog file contains unused keys.
 
-Kullanım:
-  python scripts/i18n_check.py server/steps/handlers.py [diğer dosyalar...] [--catalog server/locales/en_steps.py]
-  python scripts/i18n_check.py --residue server/steps/handlers.py     # sarılmamış Türkçe metin parçalarını listeler (çeviri adayları)
+Usage:
+  python scripts/i18n_check.py server/steps/handlers.py [other files...] [--catalog server/locales/en_steps.py]
+  python scripts/i18n_check.py --residue server/steps/handlers.py     # lists Turkish text fragments that are not wrapped (translation candidates)
 """
 import ast
 import importlib.util

@@ -1,14 +1,14 @@
 """Meta Muse Code'a FS-SC `fssc-visual-observer` MCP sunucusunu kaydeder.
 
-Muse Code MCP sunucularını yalnızca kullanıcı düzeyindeki ayar dosyasında tutar (`~/.config/muse/settings.json`, `mcp_servers` bloğu);
-proje düzeyinde MCP ayarı yoktur. Bu betik yalnızca `fssc-visual-observer` girdisini ekler/günceller, dosyadaki diğer her şeyi korur ve yedek alır.
-Proje kuralları ise `AGENTS.md` içindeki FS-SC bloğundan gelir (proje bağlanınca sunucu yazar).
+Muse Code keeps MCP servers only in the user-level settings file (`~/.config/muse/settings.json`, `mcp_servers` block);
+there is no project-level MCP setting. This script only adds/updates the `fssc-visual-observer` entry, keeps everything else in the file and makes a backup.
+Project rules come from the FS-SC block in `AGENTS.md` (the server writes it when a project is connected).
 
-Kullanım:
+Usage:
   python scripts/register_muse.py            # girdiyi yazar
-  python scripts/register_muse.py --print    # yazılacak girdiyi gösterir, dosyaya dokunmaz
+  python scripts/register_muse.py --print    # shows the entry that would be written, does not touch the file
   python scripts/register_muse.py --remove   # girdiyi siler
-  python scripts/register_muse.py --path X   # ayar dosyası yolu (varsayılan ~/.config/muse/settings.json)
+  python scripts/register_muse.py --path X   # settings file path (default ~/.config/muse/settings.json)
 """
 from __future__ import annotations
 
@@ -40,12 +40,12 @@ def server_entry() -> Dict[str, Any]:
             "PYTHONIOENCODING": "utf-8",
             "OBSERVER_PORT": os.environ.get("OBSERVER_PORT", "8099"),
         },
-        "mode": "optional",        # sunucu açılamazsa Muse oturumu çökmez, uyarı verir
+        "mode": "optional",        # if the server cannot start the Muse session does not crash, it warns
     }
 
 
 def apply(settings: Optional[Dict[str, Any]], remove: bool = False) -> Dict[str, Any]:
-    """Mevcut ayar sözlüğüne girdiyi uygular; diğer anahtarlara dokunmaz."""
+    """Applies the entry to the existing settings dictionary; leaves other keys alone."""
     out = dict(settings or {})
     out.setdefault("schema_version", SCHEMA_VERSION)
     servers = dict(out.get("mcp_servers") or {})
@@ -78,18 +78,18 @@ def main(argv: Optional[list] = None) -> int:
             with open(path, "r", encoding="utf-8") as f:
                 current = json.load(f)
         except (OSError, ValueError) as e:
-            print(f"Ayar dosyası okunamadı ({e}); dokunulmadı: {path}")
+            print(f"Could not read the settings file ({e}); left untouched: {path}")
             return 1
         shutil.copy2(path, f"{path}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
     new = apply(current, remove=args.remove)
     if new == current:
-        print(f"Değişiklik yok: {path}")
+        print(f"No change: {path}")
         return 0
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(new, f, ensure_ascii=False, indent=2)
         f.write("\n")
-    print(f"{'Silindi' if args.remove else 'Yazıldı'}: {SERVER_NAME} -> {path}")
+    print(f"{'Removed' if args.remove else 'Written'}: {SERVER_NAME} -> {path}")
     return 0
 
 

@@ -1,7 +1,7 @@
 """
-Çoklu Ajan Şirket Simülasyon Senaryosu (Orchestrator Demo Runner).
-PM -> Architect -> Developer -> QA (Bug Tespiti) -> Developer (Düzeltme) -> QA (Onay) -> DevOps (Dağıtım)
-uçtan uca yaşam döngüsünü görsel MCP sunucusuna iletir.
+Multi-agent company simulation scenario (Orchestrator Demo Runner).
+PM -> Architect -> Developer -> QA (bug detection) -> Developer (fix) -> QA (approval) -> DevOps (deployment)
+sends the end-to-end life cycle to the visual MCP server.
 """
 
 import argparse
@@ -23,14 +23,14 @@ API_BASE = "http://127.0.0.1:8099/api"
 
 SIMULATION_STEPS = [
     {
-        "step_name": "1. Product Manager Gereksinimleri Çıkardı",
+        "step_name": "1. Product Manager extracted the requirements",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "ARCHITECTURE",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "ARCHITECT",
             "priority": "P0",
-            "details": "PRD tamamlandı. User story ve kabul kriterleri mimariye sevk edildi."
+            "details": "PRD completed. User stories and acceptance criteria were handed to the architect."
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -44,9 +44,9 @@ SIMULATION_STEPS = [
                 "task_id": "FEAT-101",
                 "title": "JWT Auth Microservice",
                 "acceptance_criteria": [
-                    "JWT Access/Refresh token desteği",
-                    "3 hatalı denemede 5 dakika rate limiting",
-                    "Bcrypt şifreleme"
+                    "JWT access/refresh token support",
+                    "5 minute rate limiting after 3 failed attempts",
+                    "Bcrypt password hashing"
                 ]
             }
         },
@@ -61,14 +61,14 @@ SIMULATION_STEPS = [
         "delay": 2.5
     },
     {
-        "step_name": "2. Architect / Tech Lead API ve Veritabanı Şemasını Belirledi",
+        "step_name": "2. Architect / Tech Lead defined the API and the database schema",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "DEVELOPMENT",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "DEVELOPER",
             "priority": "P0",
-            "details": "OpenAPI kontratları (/login, /refresh) ve Clean Architecture yapısı hazırlandı."
+            "details": "OpenAPI contracts (/login, /refresh) and the Clean Architecture structure were prepared."
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -95,14 +95,14 @@ SIMULATION_STEPS = [
         "delay": 2.5
     },
     {
-        "step_name": "3. Developer Kodu ve Unit Testleri Yazıp QA'e Teslim Etti",
+        "step_name": "3. Developer wrote the code and unit tests and handed them to QA",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "QA_TESTING",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "QA",
             "priority": "P0",
-            "details": "FastAPI router, JWT middleware ve 8 birim test tamamlandı. QA testine sevk edildi."
+            "details": "FastAPI router, JWT middleware and 8 unit tests completed. Handed to QA testing."
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -129,14 +129,14 @@ SIMULATION_STEPS = [
         "delay": 2.5
     },
     {
-        "step_name": "4. QA Testi Koştu ve KRİTİK HATA Buldu (Developer'a Geri Dönüş Döngüsü)",
+        "step_name": "4. QA ran the tests and found a CRITICAL BUG (loop back to the developer)",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "DEVELOPMENT",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "DEVELOPER",
             "priority": "P0",
-            "details": "HATA: Token süresi dolduğunda 401 yerine HTTP 500 dönüyor. Developer'a iade edildi!"
+            "details": "BUG: an expired token returns HTTP 500 instead of 401. Returned to the developer!"
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -166,14 +166,14 @@ SIMULATION_STEPS = [
         "delay": 3.0
     },
     {
-        "step_name": "5. Developer Hatayı Çözdü ve Bugfix Patch'ini QA'e Sundu",
+        "step_name": "5. Developer fixed the bug and submitted the bugfix patch to QA",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "QA_TESTING",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "QA",
             "priority": "P0",
-            "details": "ExpiredSignatureError yakalandı, 401 handler eklendi. Test için QA'e iade edildi."
+            "details": "ExpiredSignatureError is caught, a 401 handler was added. Returned to QA for testing."
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -186,7 +186,7 @@ SIMULATION_STEPS = [
             "payload": {
                 "is_bugfix": True,
                 "fixed_bug_id": "BUG-01",
-                "solution": "FastAPI exception handler içine ExpiredSignatureError eklendi ve test edildi."
+                "solution": "ExpiredSignatureError was added to the FastAPI exception handler and tested."
             }
         },
         "metric": {
@@ -200,14 +200,14 @@ SIMULATION_STEPS = [
         "delay": 2.5
     },
     {
-        "step_name": "6. QA Testleri Tekrar Koştu ve Onayladı (APPROVE_BUILD)",
+        "step_name": "6. QA reran the tests and approved (APPROVE_BUILD)",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "DEVOPS_DEPLOY",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "DEVOPS",
             "priority": "P0",
-            "details": "Tüm 24 entegrasyon ve edge-case testleri geçti. DevOps dağıtımına sevk edildi."
+            "details": "All 24 integration and edge-case tests passed. Handed to DevOps for deployment."
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -235,14 +235,14 @@ SIMULATION_STEPS = [
         "delay": 2.5
     },
     {
-        "step_name": "7. DevOps Dağıtımı Yaptı ve Canlı Yayını Onayladı (DEPLOY_CONFIRM)",
+        "step_name": "7. DevOps deployed and confirmed the release (DEPLOY_CONFIRM)",
         "task_state": {
             "task_id": "FEAT-101",
             "new_state": "RELEASED",
-            "title": "JWT Tabanlı Kimlik Doğrulama Servisi",
+            "title": "JWT-based authentication service",
             "assignee": "PM",
             "priority": "P0",
-            "details": "Docker imajı build edildi, staging ortamına deploy edildi. Healthcheck: 200 OK."
+            "details": "Docker image built and deployed to staging. Healthcheck: 200 OK."
         },
         "event": {
             "trace_id": "trace-req-101",
@@ -273,7 +273,7 @@ SIMULATION_STEPS = [
 
 
 def post_http(endpoint: str, data: dict):
-    """Standart kütüphane ile JSON POST isteği atar."""
+    """Sends a JSON POST request with the standard library."""
     url = f"{API_BASE}/{endpoint}"
     req = urllib.request.Request(
         url,
@@ -286,38 +286,38 @@ def post_http(endpoint: str, data: dict):
 
 async def run_simulation():
     print("=" * 65)
-    print("🚀 Çoklu Ajan Şirket Simülasyon Koşucusu Başlatılıyor")
-    print(f"📡 Hedef API: {API_BASE}")
+    print("🚀 Starting the multi-agent company simulation runner")
+    print(f"📡 Target API: {API_BASE}")
     print("=" * 65 + "\n")
 
-    # 1. Önceki durumu sıfırla
+    # 1. Reset the previous state
     try:
         post_http("reset", {})
-        print("🔄 Telemetri panosu sıfırlandı.\n")
+        print("🔄 Telemetry board reset.\n")
     except Exception as e:
-        print(f"⚠️ Sunucuya bağlanılamadı ({e}).")
-        print("👉 Lütfen önce sunucuyu başlatın: python -m server.main --mode web")
+        print(f"⚠️ Could not connect to the server ({e}).")
+        print("👉 Please start the server first: python -m server.main --mode web")
         return
 
-    # 2. Adımları sırayla işlet
+    # 2. Run the steps in order
     for idx, step in enumerate(SIMULATION_STEPS, 1):
         print(f"[{idx}/{len(SIMULATION_STEPS)}] {step['step_name']}")
         
-        # Görev durumu güncelle
+        # Update the task state
         post_http("tasks", step["task_state"])
-        print(f"   📋 Kanban Güncellendi -> {step['task_state']['new_state']} (Sorumlu: {step['task_state']['assignee']})")
+        print(f"   📋 Kanban updated -> {step['task_state']['new_state']} (Assignee: {step['task_state']['assignee']})")
 
-        # Olay kaydı
+        # Event record
         post_http("events", step["event"])
         status_symbol = "❌ [BUG DETECTED]" if step["event"]["status"] == "FAILED" else "✅ [OK]"
-        print(f"   💬 Mesaj: {step['event']['from_agent']} ➔ {step['event']['to_agent']} ({step['event']['action']}) {status_symbol}")
+        print(f"   💬 Message: {step['event']['from_agent']} ➔ {step['event']['to_agent']} ({step['event']['action']}) {status_symbol}")
 
         # Gecikme
         await asyncio.sleep(step["delay"])
 
     print("\n" + "=" * 65)
-    print("🎉 Simülasyon başarıyla tamamlandı! Dağıtım yayında.")
-    print("📊 Dashboard: http://localhost:5173 veya http://localhost:8099")
+    print("🎉 Simulation completed successfully! The deployment is live.")
+    print("📊 Dashboard: http://localhost:5173 or http://localhost:8099")
     print("=" * 65)
 
 
