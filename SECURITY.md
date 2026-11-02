@@ -1,6 +1,6 @@
 # Security policy
 
-FS-SC writes files and runs verification commands on your machine, so security reports matter.
+FS-SC (Full System-Software Company) writes files and runs verification commands on your machine, so security reports matter.
 
 ## Reporting a vulnerability
 

@@ -1,4 +1,4 @@
-# FS-SC User Manual
+# FS-SC (Full System-Software Company) User Manual
 
 This manual explains every screen of the FS-SC dashboard, what each control does, and how the screens fit together into one working day with an autonomous software team. Every section has screenshots taken from a real, finished demo project (an *inventory-app* built by the offline template engine), so what you see here is what you will see on your own machine.
 

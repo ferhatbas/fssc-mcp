@@ -1,11 +1,14 @@
-# FS-SC — an autonomous software company you drive from your own AI subscription
+# FS-SC — Full System-Software Company
 
-**FS-SC** turns an AI coding client (Claude Desktop / Claude Code or Google Antigravity) into a small, disciplined software company.
+**An autonomous software company you drive from your own AI subscription — or, optionally, from the Meta Model API.**
+
+**FS-SC** (**F**ull **S**ystem-**S**oftware **C**ompany) turns an AI coding client (Claude Desktop / Claude Code, Meta Muse Code or Google Antigravity) into a small, disciplined software company.
 Twelve role-playing agents — PM, PO, Architect, Backend, Frontend, QA, E2E Tester, DevOps, Reporter, Documentor, SCM and Scrum Master —
 plan, build, verify and ship an application, while a local server keeps the books and a live dashboard shows everything that happens.
 
-**No API key is needed.** The server never calls a model. Your connected client (with your own subscription) produces every step;
-FS-SC is the coordinator, the state machine and the referee that checks the work.
+**No API key is needed by default.** In the default *MCP client* mode the server never calls a model: your connected client (with your own
+subscription) produces every step, and FS-SC is the coordinator, the state machine and the referee that checks the work.
+An optional **Meta Model API** mode lets the server drive the run itself (see [Meta Model API mode](#meta-model-api-mode-optional)).
 
 ![FS-SC dashboard — Jira board, live agent thinking, sprint progress](docs/images/manual/02-board-tree.png)
 
@@ -39,13 +42,14 @@ Then connect your client ([how](#connect-your-ai-client)) and try the sample bri
 5. [Installation](#installation)
 6. [Connect your AI client](#connect-your-ai-client)
 7. [Using FS-SC — a worked example](#using-fs-sc--a-worked-example)
-8. [Languages](#languages)
-9. [Configuration](#configuration)
-10. [Safety model](#safety-model)
-11. [Troubleshooting](#troubleshooting)
-12. [Project layout](#project-layout)
-13. [Contributing and development](#contributing-and-development)
-14. [License](#license)
+8. [Meta Model API mode (optional)](#meta-model-api-mode-optional)
+9. [Languages](#languages)
+10. [Configuration](#configuration)
+11. [Safety model](#safety-model)
+12. [Troubleshooting](#troubleshooting)
+13. [Project layout](#project-layout)
+14. [Contributing and development](#contributing-and-development)
+15. [License](#license)
 
 A complete screen-by-screen guide is in the **[User Manual](docs/USER_MANUAL.md)**.
 
@@ -174,6 +178,11 @@ python scripts\register_claude_desktop.py --restart
 This closes Claude Desktop, writes a backup, adds the server to `%APPDATA%\Claude\claude_desktop_config.json` and restarts the app.
 (Editing that file while the app is open gets overwritten by the app.)
 
+### Meta Muse Code
+
+Run `python scripts/register_muse.py` to add the `fssc-visual-observer` entry to Muse Code's user settings
+(`~/.config/muse/settings.json`; other entries are kept and a backup is made). `--print` shows the entry without writing, `--remove` deletes it.
+
 ### Antigravity (Gemini)
 
 Every target project gets `.agents/mcp_config.json` and a `GEMINI.md` rules file when you add it, so Antigravity picks the server up by
@@ -222,6 +231,25 @@ simulates the roles itself.
 
 ![Reports](docs/images/manual/60-reports.png)
 
+## Meta Model API mode (optional)
+
+Besides the pull model, FS-SC can run a pipeline **by itself** with Meta's OpenAI-compatible Model API (default model `muse-spark-1.3`).
+Choose *Execution driver → API* in the model window of the dashboard (setting `execution_driver: "api"`).
+
+- **The key never touches the repository, the settings, the logs or the dashboard.** It is read only from an environment variable of the server
+  process, `MODEL_API_KEY` (fallback `META_API_KEY`). The dashboard only shows whether a key is present. Set it before starting the server:
+
+  ```powershell
+  $env:MODEL_API_KEY = "<your key>"      # PowerShell; use `export MODEL_API_KEY=...` on macOS / Linux
+  scriptsssc.ps1 start -Background -NoBrowser
+  ```
+- Only `https://` base URLs are accepted (default `https://api.meta.ai/v1`), so a key is never sent in clear text.
+- **Spending is capped.** `api_token_budget` (default 600 000 tokens per run) pauses the run when reached; hidden reasoning tokens are counted and shown
+  on the run card; `api_reasoning_effort` (default `low`) keeps reasoning from eating the output budget. Retry and reject loops have hard caps.
+- **No endless loops on the same work.** A task that keeps failing is escalated to a *stuck task* question (split / skip / stop / your own instruction);
+  the same work is split at most twice, a run pauses after three answered questions about one task, and failures caused by another task's tests
+  do not burn fix rounds or open questions.
+
 ## Languages
 
 - **Dashboard:** English, Turkish, Spanish, German (switcher in the top bar).
@@ -250,6 +278,7 @@ Environment variables:
 | Variable | Default | Description |
 |---|---|---|
 | `OBSERVER_HOST` / `OBSERVER_PORT` | `127.0.0.1` / `8099` | Server address |
+| `MODEL_API_KEY` (`META_API_KEY`) | – | Meta Model API key for the optional API mode; environment only, never stored |
 | `AGY_PROMPT_LANG` | `tr` | Fallback role-prompt language (`tr` / `en`); a project's own language setting takes precedence for generated output |
 | `AGY_REGISTRY_PATH` | `history/projects_registry.json` | Project registry (runtime data, not in git) |
 | `AGY_DEFAULT_PROJECT` | `../demo_project` | Folder to attach when no project exists |
@@ -262,6 +291,7 @@ Environment variables:
 
 ## Safety model
 
+- **No API keys in the app.** The Meta Model API key lives only in the server's environment; it is not written to settings, logs, telemetry or the dashboard.
 - **No secrets in git.** Deliveries containing keys or passwords are rejected before they are written; a second scan runs before every commit.
 - **Commands run on your machine, in the project folder.** Verification and run commands proposed by an agent pass a deny-list and are visible in the settings.
   Review them before enabling `auto_verify` on a project you do not trust.

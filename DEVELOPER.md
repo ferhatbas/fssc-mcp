@@ -1,4 +1,4 @@
-# FS-SC developer guide
+# FS-SC (Full System-Software Company) developer guide
 
 This document is for people who change FS-SC itself. For installing and using it, read the [README](README.md).
 
