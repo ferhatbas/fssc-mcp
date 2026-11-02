@@ -397,14 +397,15 @@ def render_markdown(req: Dict[str, Any], project_name: str, adr_ref: Optional[st
     first = req.get("first_approved_at") or ""
     last_by = next((it["approved_by"] for it in items if it.get("approved_by")), "-")
     lines = [tx("# Teknoloji gereksinimleri: {project}", project=project_name), "",
-             tx("- **Durum:** {status} · **İlk onay:** {day}, {by}", status=ONAYLANDI if approved else tx("ONAY BEKLİYOR"),
+             tx("- **Durum:** {status} · **İlk onay:** {day}, {by}", status=tx("ONAYLANDI") if approved else tx("ONAY BEKLİYOR"),
                 day=first[:10] or '-', by=last_by if first else '-'),
              tx("- **Kaynaklar:** {sources}", sources=req.get('spec_title') or tx("şartname kasası (kaynak yok)")), "",
              tx("## 1. Teknolojiler"),
              tx("| # | Kategori | Karar | Notlardaki durum | Kaynak ve alıntı | Onay | ADR |"), "|---|---|---|---|---|---|---|"]
     cell = lambda s: str(s if s not in (None, "") else "-").replace("|", "/").replace("\n", " ")
+    shown = {BELIRTILMIS: tx("BELİRTİLMİŞ"), EKSIK: tx("EKSİK"), CELISKILI: tx("ÇELİŞKİLİ")}      # kayıtlı değer sabit kalır, yalnızca belgede proje diline çevrilir
     for it in items:
-        status = it["extracted_status"] + (f" → {it['question_id']}" if it.get("question_id") and it["extracted_status"] != BELIRTILMIS else "")
+        status = shown.get(it["extracted_status"], it["extracted_status"]) + (f" → {it['question_id']}" if it.get("question_id") and it["extracted_status"] != BELIRTILMIS else "")
         quote = f"{it['source'] + ': ' if it.get('source') else ''}\"{it['quote']}\"" if it.get("quote") else tx("Notlarda yok")
         onay = f"{it['approved_by']}, {it['approved_at'][:10]}" if it.get("approved_by") else "—"
         lines.append(f"| {it['id']} | {cell(it['label'])} | {cell(it.get('value'))} | {cell(status)} | {cell(quote)} | {cell(onay)} | {cell(it.get('adr'))} |")
@@ -414,7 +415,7 @@ def render_markdown(req: Dict[str, Any], project_name: str, adr_ref: Optional[st
         lines.append(tx("Yok."))
     for it in pending:
         qid = it.get("question_id")
-        lines += ["", f"### {it['id']} · {it['label']} ({it['extracted_status']})" + (f" → {qid}" if qid else "")]
+        lines += ["", f"### {it['id']} · {it['label']} ({shown.get(it['extracted_status'], it['extracted_status'])})" + (f" → {qid}" if qid else "")]
         if it.get("value") and it["extracted_status"] == BELIRTILMIS:
             lines.append(tx("- Notlardan çıkan: **{value}** — onayın bekleniyor", value=it["value"]))
         for a in it.get("options", []):

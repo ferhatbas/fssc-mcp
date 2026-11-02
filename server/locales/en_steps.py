@@ -278,6 +278,8 @@ EN = {
         "'{title}' was rescoped by narrowing it.",
     'İşi daha küçük ve doğrulanabilir bir kapsama çektim; sprint planı yeniden taahhüt edebilir.':
         'I narrowed the work to a smaller, verifiable scope; the sprint plan can re-commit it.',
+    'Yeniden kapsamlama: mimar yaklaşımı değiştirdi, düzeltmeyi doğrudan uyguladı (bkz. rescope notu).':
+        'Rescoping: the architect changed the approach and applied the fix directly (see the rescope note).',
     '`rescoped[]` boş olamaz.':
         '`rescoped[]` must not be empty.',
     'Aynı tanımla yeniden taahhüt edilemez: başlık/açıklamayı değiştir ya da işi böl (`split`).':

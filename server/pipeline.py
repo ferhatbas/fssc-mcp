@@ -179,6 +179,21 @@ def system_prompt_for(hub, run: PipelineRun, handler: StepHandler) -> str:
     return resolve_tokens(content.rstrip() + I18N.translate(PROMPT_ADDENDUM, lang) + I18N.translate(FIELD_RULES, lang), hub_docs_path(hub, "", project_dir))
 
 
+GUARDED_SCRIPTS = ("lint", "test", "build", "start")
+
+
+def dropped_scripts(target: Path, new_content: str) -> List[str]:
+    """Var olan package.json'daki doğrulamaya dayanan betiklerden (lint/test/build/start) yeni içerikte olmayanlar."""
+    try:
+        old = json.loads(target.read_text(encoding="utf-8")).get("scripts") or {}
+        new = json.loads(new_content).get("scripts") or {}
+    except Exception:  # noqa: BLE001 - yok / bozuk JSON: başka denetimler yakalar
+        return []
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return []
+    return [k for k in GUARDED_SCRIPTS if k in old and k not in new]
+
+
 def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: bool = True) -> List[str]:
     """`payload.files` listesini proje köküne yazar; kök dışına çıkan yollar reddedilir.
     G4 (§12 madde 4): yüksek güvenli sır kalıpları (özel anahtar, AWS/GitHub/Slack/API anahtarı) diske yazılmadan ÖNCE reddedilir —
@@ -194,6 +209,14 @@ def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: boo
                                   + "; ".join(f"{f['file']}:{f['line']} {f['kind']}" for f in findings[:5]), errs)
             exc.secret_findings = findings       # finish_step olay + denetim izi + sprint güvenlik ihlali kaydeder
             raise exc
+    for f in files:                                  # hiçbir dosya yazılmadan önce: mevcut package.json'dan lint/test/build betiği silinemez
+        rel0 = str(f.get("path", "")).strip().replace("\\", "/").lstrip("/")
+        if rel0.rsplit("/", 1)[-1] == "package.json" and rel0 and not rel0.startswith(".."):
+            dropped = dropped_scripts(base / rel0, str(f.get("content", "")))
+            if dropped:
+                names = ", ".join(dropped)
+                raise StepOutputError(tx("Teslim package.json'dan mevcut betikleri siliyor ({file}: {names}); doğrulama bunlara dayanır.", file=rel0, names=names),
+                                      [tx("{file}: '{names}' betikleri korunmalı; dosyanın tamamını verirken mevcut betikleri koru, yalnızca ekle ya da değiştir.", file=rel0, names=names)])
     written: List[str] = []
     for f in files:
         rel = str(f.get("path", "")).strip().replace("\\", "/").lstrip("/")
@@ -1321,6 +1344,16 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
     max_rounds = int(hub.get_settings().get("max_fix_rounds", 2) or 0)
     if record.sprint and (hub.jira_issues.get(record.issue_id) or {}).get("token_limit_sprint") == record.sprint:
         return None      # görev kendi token sınırını aştı: durdurulur, sprint kapanışında yeniden kapsamlanmak üzere taşınır
+    from . import stuck as ST
+    other = ST.foreign_failure(run, record, verification)
+    if other is not None:
+        # Düşen test başka işin (ör. #82 backend paketi) kırığı: bu görevin düzeltme turu harcanmaz, yönetici sorulmaz; iş sprint kapanışında taşınır
+        await hub.record_task_audit(record.issue_id, "SYSTEM", "BLOCKED_BY_OTHER_TASK",
+                                    notes=tx("Doğrulama başka işte ({other}) kırılan testte düştü; bu işin düzeltme turu harcanmadı, iş taşınacak.", other=other.issue_id))
+        if record.sprint:
+            await hub.update_jira_issue(record.issue_id, {"fix_limit_sprint": record.sprint, "audit_action": "CARRY_CANDIDATE",
+                                                          "audit_notes": tx("Sprint {n}: başka işin kırığı yüzünden doğrulanamadı; sprint kapanışında taşınacak.", n=record.sprint)})
+        return None
     if run.mode == "sprint" and record.sprint and record.error_sig:
         prev = next((s for s in reversed(run.steps[:run.cursor]) if s.issue_id == record.issue_id and s.sprint == record.sprint and s.error_sig), None)
         if prev is not None and prev.error_sig == record.error_sig:
@@ -1329,6 +1362,8 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
                                         notes=tx("Aynı hata imzası ({sig}) art arda iki turda görüldü; kalan düzeltme turları harcanmadı, iş yeniden kapsamlanmak üzere taşınacak.", sig=record.error_sig))
             await hub.update_jira_issue(record.issue_id, {"fix_limit_sprint": record.sprint, "audit_action": "CARRY_CANDIDATE",
                                                           "audit_notes": tx("Sprint {n}: döngü kırıcı; sprint kapanışında FIX_LIMIT ile taşınacak.", n=record.sprint)})
+            from . import stuck as ST
+            await ST.raise_question(hub, run, record, "same_error", ST.failure_detail(verification, str(verification.get("summary") or record.error_sig)))
             return None
     done_rounds = _fix_count(run, record.issue_id, record.sprint)
     if done_rounds >= max_rounds:
@@ -1337,6 +1372,9 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
         if record.sprint:
             await hub.update_jira_issue(record.issue_id, {"fix_limit_sprint": record.sprint, "audit_action": "CARRY_CANDIDATE",
                                                           "audit_notes": tx("Sprint {n}: düzeltme limiti doldu; sprint kapanışında FIX_LIMIT ile taşınacak.", n=record.sprint)})
+            if run.mode == "sprint":
+                from . import stuck as ST
+                await ST.raise_question(hub, run, record, "fix_limit", ST.failure_detail(verification, str(verification.get("summary") or "")))
         await hub.set_agent_status(handler.agent_id, "ERROR")
         return None
     role = handler.agent_id
@@ -1539,6 +1577,9 @@ async def fail_step_without_output(hub, run: PipelineRun, record: StepRecord, er
         friendly_dialogue=tx("Adım #{n} için geçerli bir teslim üretilemedi; yer tutucu yazmadım, adımı FAILED bıraktım.", n=record.order),
     )
     await hub.set_agent_status(record.role, "ERROR")
+    if record.kind in ("task", "fix") and run.mode == "sprint":
+        from . import stuck as ST
+        await ST.raise_question(hub, run, record, "step_failed", str((errors or ["?"])[0])[:200])      # yöneticiye seçenekli soru: böl / atla / yönerge yaz
     run.touch()
     await advance_run(hub, run)
     return StepOutcome(status="RUN_COMPLETE" if run.is_terminal else "NEXT",

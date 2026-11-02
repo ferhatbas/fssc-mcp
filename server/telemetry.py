@@ -69,6 +69,11 @@ REGISTRY_FLUSH_DELAY_S = float(os.environ.get("AGY_REGISTRY_FLUSH_DELAY_S", "0.5
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "execution_engine": "mcp_client",   # 'mcp_client' (Claude Desktop / Antigravity) | 'template' (çevrimdışı)
+    "execution_driver": "client",       # 'client' (koşuyu bir MCP istemcisi çeker) | 'api' (sunucu içi sürücü model API'siyle üretir; anahtar MODEL_API_KEY ortam değişkeninde)
+    "api_base_url": "",                 # boş: https://api.meta.ai/v1 (yalnızca https kabul edilir)
+    "api_reasoning_effort": "low",      # API sürücüsü: akıl yürütme düzeyi (minimal|low|medium|high|xhigh; boş = API varsayılanı). Akıl yürütme çıkış bütçesinden yer ve ücretlenir
+    "api_token_budget": 600000,         # API sürücüsü: koşu başına toplam token üst sınırı (0 = sınırsız); dolunca koşu duraklar
+    "api_model": "",                    # boş: proje sağlayıcısı Meta ise panoda seçilen model, değilse muse-spark-1.3
     "approval_mode": "every_step",      # 'auto' | 'critical_only' | 'every_step' | 'note_and_continue'
     "pacing": "natural",                # 'instant' | 'natural'
     # Tam yaşam döngüsü (bkz. server/pipeline.py, server/verify.py, server/scm.py)
@@ -1010,7 +1015,7 @@ class TelemetryHub:
                 "jira_issues": copy.deepcopy(ws_data.get("jira_issues") or create_default_jira_issues(lang)),
                 "uploaded_specs": copy.deepcopy(ws_data.get("uploaded_specs", [])),
                 "playwright_reports": [],
-                "test_profiles": copy.deepcopy(create_default_test_profiles()),
+                "test_profiles": copy.deepcopy(create_default_test_profiles(lang)),
                 "stats": {
                     "total_events": 0,
                     "total_tokens": 0,
@@ -1032,7 +1037,7 @@ class TelemetryHub:
             if "playwright_reports" not in self.projects[proj_id]:
                 self.projects[proj_id]["playwright_reports"] = []
             if "test_profiles" not in self.projects[proj_id]:
-                self.projects[proj_id]["test_profiles"] = copy.deepcopy(create_default_test_profiles())
+                self.projects[proj_id]["test_profiles"] = copy.deepcopy(create_default_test_profiles(lang))
 
         self.mark_dirty()
         return self.projects[proj_id]
@@ -2706,6 +2711,7 @@ class TelemetryHub:
         """Motor / onay modu / hız ayarlarını günceller, kaydeder ve yayınlar."""
         allowed = {
             "execution_engine": {"mcp_client", "template"},
+            "execution_driver": {"client", "api"},
             "approval_mode": {"auto", "critical_only", "every_step", "note_and_continue"},
             "pacing": {"instant", "natural"},
             "verify_scope": {"incremental", "full"},
@@ -2717,6 +2723,19 @@ class TelemetryHub:
                     merged[key] = value
             elif key in ("e2e_target_url",) and isinstance(value, str):
                 merged[key] = value
+            elif key == "api_base_url" and isinstance(value, str):
+                from .llm.model_api import sanitize_base_url
+                merged[key] = "" if not value.strip() else sanitize_base_url(value)
+            elif key == "api_reasoning_effort" and isinstance(value, str):
+                from .llm.model_api import EFFORTS
+                merged[key] = value.strip().lower() if value.strip().lower() in EFFORTS else ""
+            elif key == "api_token_budget":
+                try:
+                    merged[key] = max(0, min(int(value), 50_000_000))
+                except (TypeError, ValueError):
+                    pass
+            elif key == "api_model" and isinstance(value, str):
+                merged[key] = re.sub(r"[^A-Za-z0-9._:/-]", "", value.strip())[:80]
             elif key == "agent_skills":
                 from .skills import sanitize_settings as _skill_cfg
                 merged[key] = _skill_cfg(value)

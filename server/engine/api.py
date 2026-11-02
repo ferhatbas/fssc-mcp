@@ -47,6 +47,11 @@ class LocalRunsApi:
             locks[run_id] = lock
         return lock
 
+    def _spawn_api_driver(self, run: PipelineRun) -> bool:
+        """`execution_driver=api` ise koşuyu sunucu içi API sürücüsü yürütür (MCP istemcisi gerekmez)."""
+        from . import api_driver
+        return api_driver.spawn(self, run)
+
     def _resolve_project(self, project_id: Optional[str]) -> Dict[str, Any]:
         pid = project_id or self.hub.active_project_id
         proj = self.hub.projects.get(pid)
@@ -139,6 +144,7 @@ class LocalRunsApi:
                 resumed = await DRV.resume_abandoned(hub, self, pid, mode="legacy", client=client,
                                                      accept=lambda r: want <= {s.order for s in r.steps if s.kind == "phase"})
                 if resumed is not None:
+                    self._spawn_api_driver(resumed)
                     return {"status": "RESUMED", "run": resumed.to_dict(), "message": self._resumed_message(resumed)}
         if client:
             run.client_name = client.get("name", "")
@@ -153,6 +159,8 @@ class LocalRunsApi:
             hub.active_run_id = run.run_id
             await P.publish_run(hub, run)
             message = tx("Koşu kuyruğa alındı; MCP istemcisi (Claude Desktop) `get_next_step` çağırınca başlar.")
+            if self._spawn_api_driver(run):
+                message = tx("Koşu kuyruğa alındı; API sürücüsü (model API'si) adımları üretiyor.")
         if SP.enabled(hub):
             # Sprint kipi açıkken sabit adım listesi yalnızca API ile (kuru koşu, tek madde) kullanılabilir; pano düğmesi gizlidir
             message = f"{message} | " + tx("UYARI: sprint kipi açık; sabit adım listesiyle başlatılan bu koşu sprint akışını (yükleme → plan → taahhüt) atlar.")
@@ -209,8 +217,9 @@ class LocalRunsApi:
             else:
                 resumed = await DRV.resume_abandoned(hub, self, pid, mode="sprint", client=client)
                 if resumed is not None:
+                    self._spawn_api_driver(resumed)
                     return {"status": "RESUMED", "run": resumed.to_dict(), "message": self._resumed_message(resumed)}
-        pending = SP.ensure_state(hub).get("pending_intake") or {}
+        pending =SP.ensure_state(hub).get("pending_intake") or {}
         if with_intake is None:
             with_intake = bool(pending) or not SP.existing_stories(hub)
         run = SPF.build_sprint_run(hub, pid, os.path.abspath(project_dir) if project_dir else proj.get("path", hub.default_project_path), engine, sbs,
@@ -228,6 +237,8 @@ class LocalRunsApi:
             hub.active_run_id = run.run_id
             await P.publish_run(hub, run)
             message = tx("Sprint koşusu kuyruğa alındı; MCP istemcisi `get_next_step` çağırınca başlar.")
+            if self._spawn_api_driver(run):
+                message = tx("Sprint koşusu kuyruğa alındı; API sürücüsü (model API'si) adımları üretiyor.")
         return {"status": "STARTED", "run": run.to_dict(), "message": message}
 
     # ------------------------------------------------------------------
@@ -456,6 +467,7 @@ class LocalRunsApi:
             # Terk edilmiş koşu (sunucu yeniden başladı / istemci koptu): kaldığı adımdan canlanır; diğer terk edilmişler iptal olur
             from .. import driver as DRV
             await DRV.resume_abandoned(self.hub, self, run.project_id, mode=run.mode, prefer=run)
+            self._spawn_api_driver(run)
             return {"status": "RESUMED", "run": run.to_dict(), "message": self._resumed_message(run)}
         if run.is_terminal:
             raise RunsApiError(tx("Koşu zaten sonlanmış: {status}", status=run.status), 409)
@@ -464,6 +476,7 @@ class LocalRunsApi:
         await P.publish_run(self.hub, run)
         await self.hub.broadcast({"type": "RUN_RESUMED", "run_id": run.run_id})
         self.hub.mark_dirty()
+        self._spawn_api_driver(run)
         return {"status": "RESUMED", "run": run.to_dict()}
 
     def _guard_discard(self, pid: str, mode: str, confirmed: bool) -> None:

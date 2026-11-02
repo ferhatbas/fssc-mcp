@@ -669,4 +669,12 @@ EN = {
         'Deleted files: ',
     'Dosya SİLMEN gerekiyorsa `payload.delete` = ["proje köküne göreli yol", ...] ver (en çok 80 dosya; yalnızca var olan dosyalar, klasör ve korunan yollar silinemez); silme tek başına geçerli bir teslimdir.':
         'If you NEED TO DELETE files, give `payload.delete` = ["path relative to the project root", ...] (at most 80 files; only existing files, folders and protected paths cannot be deleted); a deletion alone is a valid delivery.',
+    'BELİRTİLMİŞ':
+        'STATED',
+    'EKSİK':
+        'MISSING',
+    'ÇELİŞKİLİ':
+        'CONFLICTING',
+    'ONAYLANDI':
+        'APPROVED',
 }

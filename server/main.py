@@ -598,8 +598,8 @@ async def get_specs():
 
 @app.post("/api/specs/upload")
 async def upload_client_spec(
-    title: str = Form("Müşteri Keşif ve Gereksinim Notu"),
-    client_name: str = Form("Müşteri"),
+    title: str = Form(""),
+    client_name: str = Form(""),
     meeting_notes: str = Form(""),
     auto_generate_tasks: bool = Form(True),
     start_run: bool = Form(True),
@@ -607,6 +607,10 @@ async def upload_client_spec(
     files: List[UploadFile] = File(default=[])
 ):
     """Müşteri toplantı notunu ve şartname/tasarım dosyalarını kalıcı olarak projeye ekler ve Jira görevlerini türetir."""
+    # Boş bırakılan başlık/müşteri adı proje dilindeki varsayılanla dolar (arayüz dilinden bağımsız)
+    default_title = tx("Müşteri Keşif ve Gereksinim Projesi")
+    title = (title or "").strip() or default_title
+    client_name = (client_name or "").strip() or tx("Kurumsal Müşteri")
     target_project_id = safe_name(project_id or hub.active_project_id)
     project_uploads_dir = project_file_dir(target_project_id, UPLOADS_REL)
     if not project_uploads_dir:
@@ -641,7 +645,7 @@ async def upload_client_spec(
                     if decoded:
                         extracted_text_content += tx("\n\n---\n### Belge: {name}\n{decoded}", name=file.filename, decoded=decoded)
                         # Başlık jenerik ise ilk başlığı veya dosya adını al
-                        if title in ["Müşteri Keşif ve Gereksinim Notu", "Ön plan toplantısı", "Müşteri"]:
+                        if title in ["Müşteri Keşif ve Gereksinim Notu", "Müşteri Keşif ve Gereksinim Toplantısı", "Ön plan toplantısı", "Müşteri", default_title]:
                             for line in decoded.splitlines():
                                 line_s = line.strip()
                                 if line_s.startswith("#"):
@@ -649,7 +653,7 @@ async def upload_client_spec(
                                     if parsed_t:
                                         title = parsed_t
                                         break
-                            if title in ["Müşteri Keşif ve Gereksinim Notu", "Ön plan toplantısı", "Müşteri"]:
+                            if title in ["Müşteri Keşif ve Gereksinim Notu", "Müşteri Keşif ve Gereksinim Toplantısı", "Ön plan toplantısı", "Müşteri", default_title]:
                                 title = file.filename.rsplit(".", 1)[0].replace("-", " ").replace("_", " ")
                 except Exception:
                     pass
@@ -2774,6 +2778,13 @@ def _desktop_registration() -> Dict[str, Any]:
     except Exception:
         pass
     return out
+
+
+@app.get("/api/api-driver/status")
+async def api_driver_status():
+    """API sürücüsü: açık mı, anahtar var mı (değeri asla dönmez), hangi model/adres, çalışan koşular ve son hatalar."""
+    from .engine import api_driver
+    return JSONResponse(content=api_driver.status(hub))
 
 
 @app.get("/api/server/info")

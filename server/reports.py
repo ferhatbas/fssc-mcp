@@ -137,6 +137,8 @@ def role_activity(hub) -> Dict[str, Any]:
     ui: List[Dict[str, Any]] = []
     seen = set()
     for run in hub.runs.values():
+        if run.project_id != hub.active_project_id:       # rapor yalnızca aktif projenin koşularını sayar (diğer projelerin teslimleri karışmaz)
+            continue
         for st in run.steps:
             if st.status != "DONE" or st.kind not in ("task", "fix") or not st.started_at:
                 continue

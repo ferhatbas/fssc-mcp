@@ -88,7 +88,14 @@ class RescopeHandler(StepHandler):
         ]
         if i.get("acceptance_criteria"):
             parts.append("\n" + tx("## Mevcut kabul kriterleri") + "\n" + "\n".join(f"- {c}" for c in i["acceptance_criteria"]))
-        trail = [a for a in (i.get("audit_trail") or []) if a.get("action") in ("FIX_REQUESTED", "FIX_LIMIT_REACHED", "VERIFICATION_FAILED")][-4:]
+        rc = i.get("rescope_context") or {}
+        if rc.get("reason_text"):
+            parts.append("\n" + tx("## Takılma nedeni (sunucu)") + "\n" + str(rc["reason_text"]))
+            if rc.get("reason") == "output_truncated":
+                parts.append(tx("Bu iş tek model yanıtına sığmıyor: `split` ZORUNLUDUR. İşi birbirinden bağımsız, her biri küçük (en çok 3-4 dosya) ve ayrı doğrulanabilir alt görevlere böl."))
+        if rc.get("manager_text"):
+            parts.append("\n" + tx("## Yönetici yönergesi (öncelikli)") + "\n" + str(rc["manager_text"]))
+        trail = [a for a in (i.get("audit_trail") or []) if a.get("action") in ("FIX_REQUESTED", "FIX_LIMIT_REACHED", "VERIFICATION_FAILED", "TASK_STUCK")][-4:]
         if trail:
             parts.append("\n" + tx("## Son başarısızlık izleri") + "\n" + "\n".join(f"- {a.get('action')}: {str(a.get('notes'))[:300]}" for a in trail))
         snap = ctx.project_snapshot_md(max_entries=120)
@@ -122,9 +129,17 @@ class RescopeHandler(StepHandler):
     def render(self, ctx: StepContext, env: Dict[str, Any]) -> StepResult:
         result = super().render(ctx, env)
         items = env.get("payload", {}).get("rescoped")
+        if (not isinstance(items, list) or not items) and env.get("payload", {}).get("files"):
+            # Mimar bölmek yerine sorunu doğrudan dosyalarla çözdü (ör. yönetici yönergesi): iş aynı kalır, yaklaşım notu eklenir
+            items = [{"issue_id": ctx.issue_id, "title": self.issue.get("title", ""),
+                      "description": (self.issue.get("description") or "") + "\n\n" + tx("Yeniden kapsamlama: mimar yaklaşımı değiştirdi, düzeltmeyi doğrudan uyguladı (bkz. rescope notu)."),
+                      "acceptance_criteria": list(self.issue.get("acceptance_criteria") or []), "split": []}]
+            env["payload"]["rescoped"] = items
         if not isinstance(items, list) or not items or not isinstance(items[0], dict):
             raise StepOutputError(tx("`rescoped[]` boş olamaz."), [tx("rescoped[] boş")])
         first = items[0]
+        if (self.issue.get("rescope_context") or {}).get("reason") == "output_truncated" and not first.get("split"):
+            raise StepOutputError(tx("İş tek yanıta sığmıyor: `split` boş olamaz; işi daha küçük alt görevlere böl."), [tx("split[] boş (çıktı kesilmişti)")])
         if str(first.get("title", "")).strip() == str(self.issue.get("title", "")).strip() and \
                 str(first.get("description", "")).strip() == str(self.issue.get("description", "")).strip() and not first.get("split"):
             raise StepOutputError(tx("Aynı tanımla yeniden taahhüt edilemez: başlık/açıklamayı değiştir ya da işi böl (`split`)."),

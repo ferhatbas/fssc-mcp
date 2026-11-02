@@ -19,8 +19,8 @@ from .llm.parsing import StepOutputError
 from .paths import hub_docs_path
 
 MEETING_TYPES = ("kickoff", "planning", "review-retro", "arch-review", "adhoc")
-QUESTION_CATEGORIES = ("TECHNOLOGY", "EXTERNAL_ACTION", "SCOPE", "DESIGN")
-BLOCKING_CATEGORIES = {"TECHNOLOGY", "EXTERNAL_ACTION"}      # ajan başka bir soruyu engelleyici yapamaz; sunucu kategoriden türetir
+QUESTION_CATEGORIES = ("TECHNOLOGY", "EXTERNAL_ACTION", "SCOPE", "DESIGN", "TASK_STUCK")
+BLOCKING_CATEGORIES = {"TECHNOLOGY", "EXTERNAL_ACTION", "TASK_STUCK"}      # ajan başka bir soruyu engelleyici yapamaz; sunucu kategoriden türetir
 LEVELS = ("L0", "L1", "L2", "L3")
 # §3.5 bütçeleri; `question_timeout_s`: None = yöneticiyi bekler (L0-L1), N sn = süre dolunca varsayılan (L2), 0 = anında varsayılan (L3)
 DEFAULT_BUDGET: Dict[str, int] = {"max_active_min_per_sprint": 900, "max_tokens_per_sprint": 8000000, "max_tokens_per_task": 400000,
@@ -447,6 +447,10 @@ async def open_system_question(hub, *, category: str, raised_by: str, text: str,
 async def _apply_action(hub, q: Dict[str, Any]) -> None:
     """Cevaba bağlı sunucu eylemi: `allow_command` A → komut öneki izin listesine eklenir ve doğrulama komutu ayarlara yazılır."""
     act = q.get("action") or {}
+    if act.get("type") == "stuck_task":
+        from . import stuck
+        await stuck.apply(hub, q)
+        return
     if act.get("type") == "allow_command" and q.get("answer") == "A":
         from . import guard as G
         cur = G.sandbox(hub)

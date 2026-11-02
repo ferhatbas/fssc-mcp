@@ -6,6 +6,24 @@ EN = {
         "Secret found, no file was written: {file}:{line} {kind} ({preview}). Read the value from an environment variable (os.environ / process.env); never write real values into code, documents or .env.",
     "Teslimde sır (anahtar/parola) var; dosya yazılmadı: ":
         "The delivery contains a secret (key/password); no file was written: ",
+    "Teslim package.json'dan mevcut betikleri siliyor ({file}: {names}); doğrulama bunlara dayanır.":
+        "The delivery removes existing scripts from package.json ({file}: {names}); verification depends on them.",
+    "{file}: '{names}' betikleri korunmalı; dosyanın tamamını verirken mevcut betikleri koru, yalnızca ekle ya da değiştir.":
+        "{file}: the '{names}' scripts must be kept; when giving the whole file, keep the existing scripts and only add or change.",
+    "Bu iş {n} kez yeniden kapsamlandı ve hâlâ takılıyor; aynı adımı tekrarlamak yerine koşu durduruldu.":
+        "This work was rescoped {n} times and is still stuck; the run was stopped instead of repeating the same step.",
+    "Bu iş için {n} takılma sorusu cevaplandı ve iş hâlâ takılıyor; yeni soru açılmadı, koşu durduruldu.":
+        "{n} stuck-task questions were answered for this work and it is still stuck; no new question was opened and the run was stopped.",
+    "[{id}] {text}":
+        "[{id}] {text}",
+    "Yönetici yönergesiyle düzeltme adımı eklendi ({id}).":
+        "A fix step with the manager's instruction was added ({id}).",
+    "Doğrulama başka işte ({other}) kırılan testte düştü; bu işin düzeltme turu harcanmadı, iş taşınacak.":
+        "Verification failed on a test broken by another task ({other}); this task's fix rounds were not spent and it will be carried over.",
+    "Sprint {n}: başka işin kırığı yüzünden doğrulanamadı; sprint kapanışında taşınacak.":
+        "Sprint {n}: could not be verified because of another task's breakage; will be carried over at sprint close.",
+    "Adım #{n} takıldı: «{title}». Yeniden kapsamlama da sonuç vermedi. {why} Nasıl ilerleyelim? (Kendi yönergenizi 'Diğer' ile yazabilirsiniz; geliştiriciye düzeltme adımı olur.)":
+        "Step #{n} is stuck: «{title}». Rescoping did not work either. {why} How should we proceed? (You can write your own instruction with 'Other'; it becomes a fix step for the developer.)",
     "Geçersiz dosya yolu: {path}":
         "Invalid file path: {path}",
     "Korunan yola yazım reddedildi: {rel}":
@@ -618,4 +636,96 @@ EN = {
         "Claude is producing: {role} · step #{n}",
     "Bekleniyor":
         "Waiting",
+    "Koşu kuyruğa alındı; API sürücüsü (model API'si) adımları üretiyor.":
+        'Run queued; the API driver (model API) is producing the steps.',
+    "Sprint koşusu kuyruğa alındı; API sürücüsü (model API'si) adımları üretiyor.":
+        'Sprint run queued; the API driver (model API) is producing the steps.',
+    "Bu adımda `system_prompt` içindeki rolü üstlen, kullanıcı bağlamını oku ve YALNIZCA çıktı sözleşmesinde tanımlanan JSON zarfını üret (tek bir ```json bloğu, zarf dışında metin yok). Dosyaları sen yazmazsın: içeriği `payload.files[].content` içinde TAM olarak ver. Kullanıcıya soru sorma; belirsizlikte makul varsayımla ilerle ve varsayımı `summary` / `questions` alanına yaz. 'Yönetici notları' bölümü öncelikli talimattır.":
+        "In this step take on the role in `system_prompt`, read the user context and produce ONLY the JSON envelope defined in the output contract (a single ```json block, no text outside the envelope). You do not write files: give the content IN FULL in `payload.files[].content`. Do not ask the user questions; proceed with a reasonable assumption and write it in the `summary` / `questions` field. The 'Manager notes' section takes priority.",
+    '## Çıktı sözleşmesi':
+        '## Output contract',
+    'Token bütçesi doldu ({used}/{budget}); model penceresinden bütçeyi artırıp koşuyu sürdürün.':
+        'Token budget exhausted ({used}/{budget}); raise the budget in the model window and resume the run.',
+    'Adım #{n} {m} denemede kabul edilmedi: {err}':
+        'Step #{n} was not accepted after {m} attempts: {err}',
+    'bilinmeyen neden':
+        'unknown reason',
+    'model çağrılıyor (adım #{n}, deneme {k}/{m})':
+        'calling model (step #{n}, attempt {k}/{m})',
+    'sonuç gönderiliyor (adım #{n})':
+        'submitting result (step #{n})',
+    'adım #{n} kabul edildi':
+        'step #{n} accepted',
+    'Çıktı token sınırında kesildi; daha kısa ve eksiksiz ver.':
+        'The output was cut off at the token limit; give a shorter but complete answer.',
+    'Çıktın reddedildi:':
+        'Your output was rejected:',
+    'Düzeltip yalnızca tek bir ```json bloğu ile yeniden gönder.':
+        'Fix it and resend as a single ```json block only.',
+    'API sürücüsü ({model}) adımı üretiyor.':
+        'API driver ({model}) is producing the step.',
+    'durdu: {err}':
+        'stopped: {err}',
+    'bitti':
+        'finished',
+    'bekliyor':
+        'waiting',
+    'başlıyor':
+        'starting',
+    'API anahtarı yok: MODEL_API_KEY ortam değişkenini ayarla (sunucuyu yeniden başlat).':
+        'No API key: set the MODEL_API_KEY environment variable (restart the server).',
+    'ağ hatası: {err}':
+        'network error: {err}',
+    'Model API yanıt vermedi ({n} deneme): {err}':
+        'The model API did not respond ({n} attempts): {err}',
+    'Model API yanıtı beklenen biçimde değil (choices[0].message).':
+        'The model API response is not in the expected format (choices[0].message).',
+    'Çıktı {n} token sınırında kesildi':
+        'Output was cut off at the {n}-token limit',
+    'Çıktı {n} token sınırında kesildi; görevi küçültün (daha az dosya) ya da farklı bir model seçin.':
+        'Output was cut off at the {n}-token limit; make the task smaller (fewer files) or choose a different model.',
+    'Önceki yanıt token sınırında kesildi. Dosyaları kısa tut (gereksiz yorum, tekrar ve uzun örnek verme) ve tüm teslimi tek yanıtta tamamla.':
+        'The previous answer was cut off at the token limit. Keep the files short (no needless comments, repetition or long examples) and complete the whole delivery in a single answer.',
+    'Aynı hata art arda tekrarlandı ({err}); aynı isteği yinelemek yerine koşu duraklatıldı. Görevi ya da modeli değiştirip sürdürün.':
+        'The same error repeated back to back ({err}); the run was paused instead of repeating the same request. Change the task or the model and resume.',
+    'Geçerli çıktı alınamadı: {detail}':
+        'No valid output could be obtained: {detail}',
+    'Model yanıtı token sınırında kesildi: iş tek yanıta sığmayacak kadar büyük.':
+        'The model answer was cut off at the token limit: the work is too big for a single answer.',
+    'Aynı hata art arda tekrarlandı: {detail}':
+        'The same error repeated back to back: {detail}',
+    'Çıktı birkaç denemede kabul edilmedi: {detail}':
+        'The output was not accepted after several attempts: {detail}',
+    'Mimar işi daha küçük alt görevlere bölsün ya da yaklaşımı değiştirsin; bölünenler hemen koşuya eklensin':
+        'Let the architect split the work into smaller subtasks or change the approach; the split parts are added to the run right away',
+    'Atla: iş sonraya taşınsın (adım FAILED, sprint kapanışında taşınır)':
+        'Skip: carry the work over (step FAILED, carried over at sprint close)',
+    'Dur: elle müdahale edeceğim (koşu duraklı kalır)':
+        'Stop: I will intervene manually (the run stays paused)',
+    "Adım #{n} takıldı: «{title}». {why} Nasıl ilerleyelim? (Kendi yönergenizi 'Diğer' ile yazabilirsiniz; mimara iletilir.)":
+        "Step #{n} is stuck: «{title}». {why} How should we proceed? (You can write your own instruction with 'Other'; it is passed to the architect.)",
+    'Aynı işi tekrar denemek aynı sonucu verir ve token harcar. Küçültmek ya da yaklaşımı değiştirmek çıkışı açar; karar yöneticinindir.':
+        "Retrying the same work gives the same result and spends tokens. Making it smaller or changing the approach opens a way out; the decision is the manager's.",
+    'Yönetici yeniden kapsamlamayı seçti ({id}).':
+        'The manager chose to rescope ({id}).',
+    'Yeniden kapsamlanan iş Sprint {n} koşusuna hemen eklendi (adım #{order}).':
+        'The rescoped work was added to the Sprint {n} run right away (step #{order}).',
+    'İş tek yanıta sığmıyor: `split` boş olamaz; işi daha küçük alt görevlere böl.':
+        'The work does not fit in a single answer: `split` cannot be empty; split the work into smaller subtasks.',
+    'Bu iş tek model yanıtına sığmıyor: `split` ZORUNLUDUR. İşi birbirinden bağımsız, her biri küçük (en çok 3-4 dosya) ve ayrı doğrulanabilir alt görevlere böl.':
+        'This work does not fit in a single model answer: `split` is REQUIRED. Split the work into independent subtasks, each small (at most 3-4 files) and verifiable on its own.',
+    'split[] boş (çıktı kesilmişti)':
+        'split[] is empty (the output had been cut off)',
+    '## Takılma nedeni (sunucu)':
+        '## Why it got stuck (server)',
+    '## Yönetici yönergesi (öncelikli)':
+        '## Manager instruction (takes priority)',
+    'Sorular bölümünde seçenekli bir soru açıldı.':
+        'A question with options was opened in the Questions section.',
+    'Düzeltme turları doldu, doğrulama hâlâ başarısız: {detail}':
+        'The fix rounds are used up and verification still fails: {detail}',
+    'Sınırı artırmak yerine takılan iş için Sorular bölümünde seçenekli soru açıldı ({id}): cevaplayınca sprint kendiliğinden sürer.':
+        'Instead of raising the limit, a question with options was opened in the Questions section for the stuck work ({id}): once you answer it, the sprint resumes by itself.',
+    "(bunun {r} token'ı görünmeyen akıl yürütme)":
+        '({r} of these tokens were hidden reasoning)',
 }

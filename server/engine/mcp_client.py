@@ -226,6 +226,23 @@ class McpClientEngine:
             }
         return {"status": "RUN_COMPLETE", "run_id": run.run_id, "run_status": run.status, "message": tx("Koşu tamamlandı.")}
 
+    async def _fail_exhausted(self, run: PipelineRun, record) -> Dict[str, Any]:
+        """G1: deneme hakkı bitti; ürün koşusunda yer tutucu ÜRETİLMEZ, adım FAILED olur ve koşu sonraki adımla sürer."""
+        hub = self.hub
+        outcome = await P.fail_step_without_output(hub, run, record, list(record.validation_errors))
+        nxt = run.current_step if (run.current_step and not run.is_terminal) else None
+        DRV.renew_lease(hub, run)
+        if outcome.status == "RUN_COMPLETE":
+            DRV.release_lease(hub, run.run_id)
+        return {
+            "status": outcome.status, "run_id": run.run_id, "order": record.order, "attempt": record.attempts, "step_failed": True,
+            "validation_errors": record.validation_errors, "next_order": nxt.order if nxt else None, "next_kind": nxt.kind if nxt else None,
+            "total_steps": len(run.steps), "verification": None, "commit": None, "fix_requested": False, "inserted_steps": 0,
+            "message": f"{outcome.message} | " + tx("Adım #{n} FAILED: {a} denemede geçerli JSON alınamadı; yer tutucu üretilmedi.", n=record.order, a=record.attempts),
+            "display_md": DISP.stop_md(hub, run, tx("adım #{n} FAILED", n=record.order), tx("geçerli çıktı alınamadı"),
+                                       tx("bir şey yapmana gerek yok; koşu sonraki adımla sürer, iş sprint kapanışında taşınır")),
+        }
+
     async def submit(self, run: PipelineRun, order: int, result_json: Any, tokens_in: int = 0, tokens_out: int = 0,
                      client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         hub = self.hub
@@ -260,20 +277,7 @@ class McpClientEngine:
                     notes=tx("{n} denemede geçerli JSON alınamadı; şablon çıktısı kullanıldı. Son hata: {error}", n=record.attempts, error=e.errors[0] if e.errors else e),
                 )
             elif record.attempts >= MAX_STEP_ATTEMPTS:
-                # G1: ürün koşusunda yer tutucu ÜRETİLMEZ; adım FAILED olur, koşu sonraki adımla sürer
-                outcome = await P.fail_step_without_output(hub, run, record, list(e.errors))
-                nxt = run.current_step if (run.current_step and not run.is_terminal) else None
-                DRV.renew_lease(hub, run)
-                if outcome.status == "RUN_COMPLETE":
-                    DRV.release_lease(hub, run.run_id)
-                return {
-                    "status": outcome.status, "run_id": run.run_id, "order": record.order, "attempt": record.attempts, "step_failed": True,
-                    "validation_errors": record.validation_errors, "next_order": nxt.order if nxt else None, "next_kind": nxt.kind if nxt else None,
-                    "total_steps": len(run.steps), "verification": None, "commit": None, "fix_requested": False, "inserted_steps": 0,
-                    "message": f"{outcome.message} | " + tx("Adım #{n} FAILED: {a} denemede geçerli JSON alınamadı; yer tutucu üretilmedi.", n=record.order, a=record.attempts),
-                    "display_md": DISP.stop_md(hub, run, tx("adım #{n} FAILED", n=record.order), tx("geçerli çıktı alınamadı"),
-                                               tx("bir şey yapmana gerek yok; koşu sonraki adımla sürer, iş sprint kapanışında taşınır")),
-                }
+                return await self._fail_exhausted(run, record)
             else:
                 return {
                     "status": "REJECTED", "run_id": run.run_id, "order": record.order, "attempt": record.attempts,
@@ -286,6 +290,10 @@ class McpClientEngine:
         except StepOutputError as e:
             record.attempts += 1
             record.validation_errors = list(e.errors)[:5]
+            hub.mark_dirty()
+            if record.attempts >= MAX_STEP_ATTEMPTS:
+                # Teslim sonrası doğrulama (zorunlu belge eksik vb.) da sınırsız reddedilmez: istemci ne olursa olsun adım düşer (saha: 10+ boş deneme)
+                return await self._fail_exhausted(run, record)
             return {"status": "REJECTED", "run_id": run.run_id, "order": record.order, "attempt": record.attempts,
                     "validation_errors": record.validation_errors, "message": str(e)}
 

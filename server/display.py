@@ -110,7 +110,7 @@ def stop_md(hub, run, reason: str, detail: str = "", todo: str = "") -> str:
 def activity_feed(hub, limit: int = 30) -> Dict[str, Any]:
     st = SP.ensure_state(hub)
     run = hub.active_run_for(hub.active_project_id)
-    last_run = run or next(iter(sorted(hub.runs.values(), key=lambda r: r.created_at, reverse=True)), None)
+    last_run = run or next(iter(sorted((r for r in hub.runs.values() if r.project_id == hub.active_project_id), key=lambda r: r.created_at, reverse=True)), None)
     sprint = st.get("current_sprint")
     sp = SP.get_sprint(hub, sprint) if sprint else None
     from . import meetings as M

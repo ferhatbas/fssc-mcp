@@ -715,6 +715,8 @@ def _iso(ts: Any) -> str:
 def _issue_steps(hub, issue_id: str) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for run in sorted(hub.runs.values(), key=lambda r: r.created_at):
+        if run.project_id != hub.active_project_id:       # JIRA-1 gibi kimlikler projeler arasında çakışır
+            continue
         for s in run.steps:
             if s.issue_id != issue_id:
                 continue

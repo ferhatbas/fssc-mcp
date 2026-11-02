@@ -302,7 +302,24 @@ async def enforce_budgets(hub, run, record, progress: bool, failed: bool) -> Opt
         reason, detail = "STALLED", tx("art arda {n} adımda ilerleme yok (sınır {limit})", n=sp['no_progress_steps'], limit=b['stall_steps'])
     if reason:
         await block_sprint(hub, run, sp, reason, detail)
+        # Sprint art arda başarısızlık / ilerlemesizlik yüzünden durdu: yönetici hata görüp bütçe artırmak zorunda kalmasın, sistem takılan işi bulup seçenekli soruyu kendisi açar
+        if reason == "STALLED" or int(sp.get("failed_steps_in_row", 0)) >= b["max_consecutive_failed_steps"]:
+            await _ask_about_failed_task(hub, run, record.sprint)
     return reason
+
+
+async def _ask_about_failed_task(hub, run, n: int) -> Optional[str]:
+    """Art arda başarısızlık yüzünden duran sprintte son başarısız işi bulur ve yöneticiye seçenekli soru açar (bütçeyi artırıp aynı işi tekrarlamak yerine)."""
+    from . import stuck as ST
+    for s in reversed(run.steps[:run.cursor + 1]):
+        v = s.verification if isinstance(s.verification, dict) else {}
+        if s.sprint == n and s.kind in ("task", "fix") and (s.status == "FAILED" or v.get("status") not in (None, "PASSED", "SKIPPED")):
+            q = await ST.raise_question(hub, run, s, "fix_limit", ST.failure_detail(v, str(v.get("summary") or s.summary or "")))
+            if q is not None:
+                return q["id"]
+            existing = next((x for x in M.all_questions(hub) if x["status"] == "OPEN" and x["category"] == ST.CATEGORY and (x.get("action") or {}).get("issue_id") == s.issue_id), None)
+            return existing["id"] if existing else None
+    return None
 
 
 async def unblock_sprint(hub, n: int) -> Dict[str, Any]:
@@ -313,12 +330,14 @@ async def unblock_sprint(hub, n: int) -> Dict[str, Any]:
     reason = sp["blocked"]["reason"]
     if reason == "BLOCKING_QUESTION" and M.open_blocking(hub):
         raise ValueError(tx("Engelleyici soru açık: önce soruyu cevaplayın (POST /api/questions/{id}/answer)."))
-    run = next((r for r in hub.runs.values() if sp["sprint_number"] in {s.sprint for s in r.steps if s.sprint} and not r.is_terminal), None)
+    run = next((r for r in hub.runs.values() if r.project_id == hub.active_project_id and sp["sprint_number"] in {s.sprint for s in r.steps if s.sprint} and not r.is_terminal), None)
     if run is not None and reason == "BUDGET_EXCEEDED":
         b, u = budget(hub), sprint_usage(hub, run, n)
         if u["tokens"] >= b["max_tokens_per_sprint"] or u["active_min"] >= b["max_active_min_per_sprint"] or u["steps"] >= b["max_steps_per_sprint"] \
                 or int(sp.get("failed_steps_in_row", 0)) >= b["max_consecutive_failed_steps"]:
-            raise ValueError(tx("Sınır hâlâ aşılıyor: önce autonomy.budget değerini artırın."))
+            opened = await _ask_about_failed_task(hub, run, n)
+            raise ValueError(tx("Sınır hâlâ aşılıyor: önce autonomy.budget değerini artırın.")
+                             + (" " + tx("Sınırı artırmak yerine takılan iş için Sorular bölümünde seçenekli soru açıldı ({id}): cevaplayınca sprint kendiliğinden sürer.", id=opened) if opened else ""))
     prev = sp["blocked"].get("previous_status") or "IN_PROGRESS"
     sp["no_progress_steps"], sp["failed_steps_in_row"], sp["warned"] = 0, 0, []
     SP.set_sprint_status(hub, sp, prev, blocked=None)
@@ -345,7 +364,7 @@ async def cancel_sprint(hub, n: int) -> Dict[str, Any]:
                                               "audit_action": "CARRY_OVER", "audit_notes": tx("Sprint {n} yönetici tarafından kapatıldı.", n=n)})
     SP.set_sprint_status(hub, sp, "CANCELLED", closed_at=_iso(), blocked=None)
     for r in list(hub.runs.values()):
-        if not r.is_terminal and any(s.sprint == n for s in r.steps):
+        if r.project_id == hub.active_project_id and not r.is_terminal and any(s.sprint == n for s in r.steps):
             from . import pipeline as P
             await P.cancel_run(hub, r, reason="sprint_cancelled")
     release_lease(hub)

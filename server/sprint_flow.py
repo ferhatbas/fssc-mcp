@@ -634,11 +634,45 @@ async def apply_rescope(hub, run: PipelineRun, record: StepRecord, payload: Dict
             updates[f] = first[f]
     await hub.update_jira_issue(record.issue_id, updates)
     split = P.backlog_for(hub, first.get("split"), 20)
+    created: List[StepRecord] = []
     if split:
         for t in split:
             t["story_ref"] = issue.get("parent_id") or ""
-        await P._create_task_issues(hub, run, split, parent_id=issue.get("parent_id") or record.issue_id, origin="ARCHITECT")
+        created = await P._create_task_issues(hub, run, split, parent_id=issue.get("parent_id") or record.issue_id, origin="ARCHITECT")
+    ctx = issue.get("rescope_context") or {}
+    if ctx.get("immediate"):
+        # Yönetici takılan işin yeniden kapsamlanmasını seçti: yeniden tanımlanan iş ve bölünen alt işler hemen çalışan sprinte/koşuya eklenir
+        await hub.update_jira_issue(record.issue_id, {"rescope_context": None})
+        await schedule_now(hub, run, record, [record.issue_id] + [r.issue_id for r in created])
     await hub.broadcast({"type": "TASK_RESCOPED", "issue_id": record.issue_id, "split": len(split)})
+
+
+async def schedule_now(hub, run: PipelineRun, record: StepRecord, issue_ids: List[str]) -> None:
+    """İşleri geçerli adımdan hemen sonra görev adımı olarak ekler; sprint kipinde sprint kapsamına yazar (`scope_changes`)."""
+    n = int(record.sprint or 0)
+    sp = SP.get_sprint(hub, n) if (run.mode == "sprint" and n) else None
+    recs: List[StepRecord] = []
+    for iid in issue_ids:
+        i = hub.jira_issues.get(iid)
+        if i is None or i.get("deleted"):
+            continue
+        recs.append(StepRecord(order=int(i.get("order") or 0), issue_id=iid, role=i.get("assignee") or "BACKEND_DEV", kind="task", title=i.get("title", ""),
+                               round=n or 1, work_type=i.get("work_type") or "", sprint=n or None))
+    if not recs:
+        return
+    run.insert_after_cursor(recs)
+    if sp is not None:
+        for r in recs:
+            if r.issue_id not in sp.setdefault("committed_issue_ids", []):
+                sp["committed_issue_ids"].append(r.issue_id)
+            await hub.update_jira_issue(r.issue_id, {"sprint": n, "status": "BACKLOG", "needs_rescope": False, "fix_limit_sprint": None,
+                                                     "audit_action": "RESCOPE_SCHEDULED",
+                                                     "audit_notes": tx("Yeniden kapsamlanan iş Sprint {n} koşusuna hemen eklendi (adım #{order}).", n=n, order=r.order)})
+        sp.setdefault("scope_changes", []).append({"at": _iso(), "source": "stuck_rescope", "removed": [], "added": [r.issue_id for r in recs]})
+        await hub.broadcast({"type": "SCOPE_CHANGED", "sprint": n, "added": [r.issue_id for r in recs], "removed": []})
+    run.touch()
+    await P.publish_run(hub, run)
+    hub.mark_dirty()
 
 
 def design_exists(hub) -> bool:

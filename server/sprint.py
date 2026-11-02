@@ -670,7 +670,7 @@ def _title_tokens(title: str) -> set:
 
 def find_duplicates(hub) -> List[Tuple[str, str]]:
     """(kalan madde, kopya) çiftleri. Aynı AC kümesi + benzer başlık (Jaccard ≥ 0.8, en az 4 sözcük); koşuda adımı olan ya da sprinte alınmış madde dokunulmaz."""
-    in_run = {s.issue_id for r in hub.runs.values() for s in r.steps}
+    in_run = {s.issue_id for r in hub.runs.values() if r.project_id == hub.active_project_id for s in r.steps}
     pool = sorted((i for i in hub.jira_issues.values() if _eligible(hub, i) and i["id"] not in in_run and not i.get("planned_sprint")),
                   key=lambda i: int(i.get("order", 0) or 0))
     pairs: List[Tuple[str, str]] = []

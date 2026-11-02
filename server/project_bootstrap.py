@@ -166,7 +166,8 @@ def bootstrap_project(project_path: str, project_id: str) -> Dict[str, Any]:
     if sweep_stray_root_files(root):
         changed.append(TMP_DIR)
     block = claude_block(project_id)
-    for name in ("CLAUDE.md", "GEMINI.md"):
+    # Meta Muse Code (ve AGENTS.md okuyan istemciler): her klasör düzeyinde AGENTS.md CLAUDE.md'den önceliklidir, bu yüzden blok orada da bulunur
+    for name in ("CLAUDE.md", "GEMINI.md", "AGENTS.md"):
         md_path = os.path.join(root, name)
         try:
             with open(md_path, "r", encoding="utf-8") as f:

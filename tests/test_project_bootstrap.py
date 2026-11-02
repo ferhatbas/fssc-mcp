@@ -6,7 +6,8 @@ from server.scm import merge_gitignore
 
 def test_bootstrap_yeni_klasor(tmp_path):
     res = PB.bootstrap_project(str(tmp_path), "demo")
-    assert set(res["changed"]) == {".mcp.json", ".agents/mcp_config.json", "CLAUDE.md", "GEMINI.md", ".gitignore"}
+    assert set(res["changed"]) == {".mcp.json", ".agents/mcp_config.json", "CLAUDE.md", "GEMINI.md", "AGENTS.md", ".gitignore"}
+    assert PB.BEGIN in (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
     cfg = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
     srv = cfg["mcpServers"]["fssc-visual-observer"]
     assert srv["cwd"] == PB.REPO_ROOT and srv["args"][-2:] == ["--mode", "stdio"]
@@ -50,7 +51,7 @@ def test_scm_gitignore_mcp_json():
 def test_projeyi_baglayinca_claude_dosyalari_yazilir(client, tmp_path):
     d = tmp_path / "yeni-proje"
     res = client.post("/api/projects/add", json={"path": str(d), "name": "Yeni"}).json()
-    assert set(res["claude_files"]) == {".mcp.json", ".agents/mcp_config.json", "CLAUDE.md", "GEMINI.md", ".gitignore"}
+    assert set(res["claude_files"]) == {".mcp.json", ".agents/mcp_config.json", "CLAUDE.md", "GEMINI.md", "AGENTS.md", ".gitignore"}
     assert client.post("/api/projects/add", json={"path": str(d), "name": "Yeni"}).json()["claude_files"] == []
 
 
