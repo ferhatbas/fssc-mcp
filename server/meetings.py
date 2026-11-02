@@ -451,6 +451,14 @@ async def _apply_action(hub, q: Dict[str, Any]) -> None:
         from . import stuck
         await stuck.apply(hub, q)
         return
+    if act.get("type") == "instruction_conflict":
+        from . import conflict
+        await conflict.apply_instruction_conflict(hub, q)
+        return
+    if act.get("type") == "repeat_pause":
+        from . import conflict
+        await conflict.apply_repeat_pause(hub, q)
+        return
     if act.get("type") == "allow_command" and q.get("answer") == "A":
         from . import guard as G
         cur = G.sandbox(hub)

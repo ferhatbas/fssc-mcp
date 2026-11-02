@@ -97,6 +97,8 @@ async def pause_repeat(hub, run: PipelineRun, issue_id: str, why: str) -> None:
         run.paused, run.pause_reason = True, "stuck-repeat"
         await hub.broadcast({"type": "RUN_PAUSED", "run_id": run.run_id, "reason": "stuck-repeat"})
     await hub.record_task_audit(issue_id, "SYSTEM", "STUCK_REPEAT", notes=why[:280])
+    from . import conflict as CF
+    await CF.raise_repeat_pause(hub, run, issue_id, why)          # çakışma kuralı: sessizce durma, nasıl devam edileceğini sor
     from . import pipeline as P
     await P.publish_run(hub, run)
 
@@ -106,6 +108,8 @@ async def _manager_fix(hub, run: PipelineRun, record: Optional[StepRecord], issu
     from . import pipeline as P
     last_fix = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.kind == "fix" and s.role in DEV_ROLES), None)
     role = last_fix.role if last_fix is not None else "BACKEND_DEV"
+    if str((hub.jira_issues.get(issue_id) or {}).get("work_type") or "") == "DESIGN":
+        role = "DESIGNER"                       # tasarım işinin düzeltmesi geliştiriciye gitmez
     base = record if record is not None else last_fix
     if base is None:
         return

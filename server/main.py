@@ -1646,6 +1646,20 @@ async def approve_step_endpoint(body: Dict[str, Any] = {}):
     return JSONResponse(status_code=status_code, content=result)
 
 
+@app.post("/api/pipeline/reset-step")
+async def reset_step_endpoint(body: Dict[str, Any] = {}):
+    """Onay bekleyen adımı sıfırlar: önceki geri bildirimler ve teslim yok sayılır, adım yeni talimatla baştan üretilir."""
+    from . import pipeline as P
+    run = next((r for r in hub.runs.values() if r.approval_token and r.approval_token == hub.approval_token), None)
+    if run is None:
+        return JSONResponse(status_code=409, content={"status": "NO_PENDING_STEP", "error": tx("Sıfırlanacak onay bekleyen adım yok.")})
+    result = await P.reset_step(hub, run, str(body.get("instruction") or ""))
+    status = result.get("status")
+    await CL.record(hub, direction="manager", tool="reset_step", run_id=run.run_id, status=status,
+                    args={"instruction": str(body.get("instruction") or "")[:2000]}, result=result)
+    return JSONResponse(status_code=200 if status == "APPROVED" else (400 if status == "INVALID" else 409), content=result)
+
+
 @app.post("/api/pipeline/choose-concept")
 async def choose_concept_endpoint(body: Dict[str, Any] = {}):
     """Onay bekleyen tasarım adımında bir konsept seçer; seçim kalıcı karar olur ve adım o konsepte göre yeniden üretilir."""

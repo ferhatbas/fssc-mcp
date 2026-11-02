@@ -118,7 +118,12 @@ interface ClaudePanelProps {
 // ---------------------------------------------------------------------------
 // Sekme: Durum (şimdi sıra kimde, bağlantı, prompt, son çağrılar)
 // ---------------------------------------------------------------------------
-const StatusTab: React.FC<{ activity: McpActivity; projectName?: string; nowMs: number }> = ({ activity, projectName, nowMs }) => {
+interface ApiDriverStatus {
+  enabled: boolean; base_url: string; model: string; key_present: boolean; token_budget: number; running: string[];
+  usage: Record<string, { calls: number; tokens_in: number; tokens_out: number; state: string; reasoning?: number }>;
+}
+
+const StatusTab: React.FC<{ activity: McpActivity; projectName?: string; nowMs: number; api?: ApiDriverStatus | null }> = ({ activity, projectName, nowMs, api }) => {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const { client, client_state: state, calls } = activity;
@@ -135,6 +140,45 @@ const StatusTab: React.FC<{ activity: McpActivity; projectName?: string; nowMs: 
   };
   return (
     <div className="space-y-4">
+      {api ? (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-line bg-panel p-4 space-y-2">
+              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-ink3">{t('run.cp.api.connection', undefined, 'Model API bağlantısı')}</div>
+              <div className="flex items-center gap-2 text-sm text-ink">
+                <span className={`w-2.5 h-2.5 rounded-full ${api.key_present ? 'bg-ok' : 'bg-err'} ${api.running.length > 0 ? 'animate-pulse' : ''}`} />
+                {api.running.length > 0 ? t('run.cp.api.running', undefined, 'Model çağrılıyor') : t('run.cp.api.idle', undefined, 'Şu an model çağrısı yok')}
+              </div>
+              <dl className="text-xs text-ink2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                <dt className="text-ink3">{t('run.cp.api.model', undefined, 'Model')}</dt><dd className="font-mono text-ink">{api.model}</dd>
+                <dt className="text-ink3">{t('run.cp.api.endpoint', undefined, 'Adres')}</dt><dd className="font-mono">{api.base_url}</dd>
+                <dt className="text-ink3">{t('run.cp.api.key', undefined, 'API anahtarı')}</dt>
+                <dd className={api.key_present ? 'text-ok' : 'text-err'}>{api.key_present ? t('run.cp.api.keyOk', undefined, 'var (gösterilmez)') : t('run.cp.api.keyMissing', undefined, 'yok: MODEL_API_KEY ayarla ve sunucuyu yeniden başlat')}</dd>
+                <dt className="text-ink3">{t('run.cp.api.budget', undefined, 'Token bütçesi')}</dt><dd className="font-mono">{api.token_budget ? api.token_budget.toLocaleString() : '∞'}</dd>
+              </dl>
+              {Object.entries(api.usage).map(([rid, u]) => (
+                <div key={rid} className="text-[11px] font-mono text-ink2 border-t border-line pt-1.5">
+                  {rid} · {u.state} · {u.calls} {t('run.cp.api.calls', undefined, 'çağrı')} · {u.tokens_in.toLocaleString()} / {u.tokens_out.toLocaleString()}{u.reasoning ? ` (${u.reasoning.toLocaleString()} ${t('run.cp.api.reasoning', undefined, 'akıl yürütme')})` : ''}
+                </div>
+              ))}
+            </div>
+            <div className="rounded-xl border border-line bg-panel p-4 space-y-2">
+              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-ink3">{t('run.cp.howTitle', undefined, 'Nasıl iletişim kuruluyor?')}</div>
+              <ol className="text-xs text-ink2 space-y-1.5 list-decimal pl-4">
+                <li>{t('run.cp.api.how1', undefined, 'Bu koşuda dışarıda bir istemci yok: sunucunun içindeki API sürücüsü get_next_step / submit_step_result araçlarını kendisi çağırır.')}</li>
+                <li>{t('run.cp.api.how2', undefined, 'Sürücü her adımın istemini Model API\'ye gönderir ve dönen JSON teslimi sunucuya verir; geçersizse sınırlı sayıda yeniden dener.')}</li>
+                <li>{t('run.cp.api.how3', undefined, 'Sunucu dosyaları yazar, testleri koşar, commit atar; onay gerekiyorsa sıra sana geçer.')}</li>
+                <li>{t('run.cp.api.how4', undefined, 'Her çağrı ücretlidir ve token bütçesine sayılır; bütçe dolunca koşu duraklar.')}</li>
+              </ol>
+            </div>
+          </div>
+          <div className="rounded-xl border border-warn/50 bg-warnd/30 p-4 space-y-1">
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-warn">{t('run.cp.api.manualTitle', undefined, 'API kipi: istemci gerekmez')}</div>
+            <div className="text-xs text-ink2">{t('run.cp.api.manualText', undefined, 'Koşuyu panodan başlat; Claude Desktop / Claude Code oturumu gerekmez. Otonom koşu yüzlerce ücretli model çağrısı yapar: harcama limitini hesabında ayarla, küçük bir denemeyle başla ve koşuyu gözetimsiz bırakma (README → Meta Model API mode).')}</div>
+          </div>
+        </>
+      ) : (
+        <>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-xl border border-line bg-panel p-4 space-y-2">
           <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-ink3">{t('run.cp.connection', undefined, 'Claude bağlantısı')}</div>
@@ -179,6 +223,8 @@ const StatusTab: React.FC<{ activity: McpActivity; projectName?: string; nowMs: 
           </button>
         </div>
       </div>
+        </>
+      )}
       <div className="rounded-xl border border-line bg-panel overflow-hidden">
         <div className="px-4 py-2 border-b border-line text-[10px] font-mono font-bold uppercase tracking-wider text-ink3 flex items-center justify-between">
           <span>{t('run.cp.recentCalls', undefined, 'Son araç çağrıları (özet, canlı)')}</span>
@@ -728,9 +774,18 @@ export const ClaudePanel: React.FC<ClaudePanelProps> = ({ activity, projectName,
   const { t } = useI18n();
   const [nowMs, setNowMs] = useState(Date.now());
   const [tab, setTab] = useState<Tab>('durum');
+  const [apiStatus, setApiStatus] = useState<ApiDriverStatus | null>(null);
   useEffect(() => {
     const iv = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(iv);
+  }, []);
+  // API kipinde (sunucu içi sürücü) pano Claude istemcisini değil model bağlantısını gösterir
+  useEffect(() => {
+    let alive = true;
+    const load = () => fetch(api('/api/api-driver/status')).then(r => (r.ok ? r.json() : null)).then(j => { if (alive) setApiStatus(j && j.enabled ? j : null); }).catch(() => { if (alive) setApiStatus(null); });
+    load();
+    const iv = setInterval(load, 4000);
+    return () => { alive = false; clearInterval(iv); };
   }, []);
 
   if (!activity) {
@@ -739,12 +794,14 @@ export const ClaudePanel: React.FC<ClaudePanelProps> = ({ activity, projectName,
   const { turn } = activity;
   const style = TURN_STYLE[turn.who] || TURN_STYLE.idle;
   const bridgeRunning = !!claude?.claudeSession.state?.running;
-  const tabs: { id: Tab; label: string; badge?: string }[] = [
+  const allTabs: { id: Tab; label: string; badge?: string }[] = [
     { id: 'durum', label: t('run.cp.tab.durum', undefined, 'Durum') },
     { id: 'baslat', label: t('run.cp.tab.baslat', undefined, 'Başlat & Bağlan'), badge: bridgeRunning ? '●' : undefined },
     { id: 'gunluk', label: t('run.cp.tab.gunluk', undefined, 'Etkileşim günlüğü'), badge: claude ? String(claude.claudeLog.length) : undefined },
     { id: 'oturum', label: t('run.cp.tab.oturum', undefined, 'Oturum aynası'), badge: claude && claude.transcriptEvents.length > 0 ? String(claude.transcriptEvents.length) : undefined },
   ];
+  const tabs = apiStatus ? allTabs.filter(tb => tb.id === 'durum' || tb.id === 'gunluk') : allTabs;      // API kipinde Claude Code köprüsü ve oturum aynası yok
+  const activeTab: Tab = tabs.some(tb => tb.id === tab) ? tab : 'durum';
 
   return (
     <div className="space-y-4">
@@ -772,16 +829,16 @@ export const ClaudePanel: React.FC<ClaudePanelProps> = ({ activity, projectName,
 
       <div className="flex items-center gap-1 border-b border-line text-[11px]">
         {tabs.map(tb => (
-          <button key={tb.id} onClick={() => setTab(tb.id)} className={`px-3 py-1.5 -mb-px border-b-2 font-semibold transition ${tab === tb.id ? 'border-ac text-ink' : 'border-transparent text-ink3 hover:text-ink'}`}>
+          <button key={tb.id} onClick={() => setTab(tb.id)} className={`px-3 py-1.5 -mb-px border-b-2 font-semibold transition ${activeTab === tb.id ? 'border-ac text-ink' : 'border-transparent text-ink3 hover:text-ink'}`}>
             {tb.label}{tb.badge ? <span className="ml-1 text-[10px] font-mono text-ink3">{tb.badge}</span> : null}
           </button>
         ))}
       </div>
 
-      {tab === 'durum' && <StatusTab activity={activity} projectName={projectName} nowMs={nowMs} />}
-      {tab === 'baslat' && (claude ? <BridgeTab claude={claude} nowMs={nowMs} /> : <div className="text-xs text-ink3">{t('run.cp.noBridge', undefined, 'Köprü verisi yok.')}</div>)}
-      {tab === 'gunluk' && (claude ? <LogTab claude={claude} /> : <div className="text-xs text-ink3">{t('run.cp.noLogData', undefined, 'Günlük verisi yok.')}</div>)}
-      {tab === 'oturum' && (claude ? <MirrorTab claude={claude} /> : <div className="text-xs text-ink3">{t('run.cp.noTranscriptData', undefined, 'Transkript verisi yok.')}</div>)}
+      {activeTab === 'durum' && <StatusTab activity={activity} projectName={projectName} nowMs={nowMs} api={apiStatus} />}
+      {activeTab === 'baslat' && (claude ? <BridgeTab claude={claude} nowMs={nowMs} /> : <div className="text-xs text-ink3">{t('run.cp.noBridge', undefined, 'Köprü verisi yok.')}</div>)}
+      {activeTab === 'gunluk' && (claude ? <LogTab claude={claude} /> : <div className="text-xs text-ink3">{t('run.cp.noLogData', undefined, 'Günlük verisi yok.')}</div>)}
+      {activeTab === 'oturum' && (claude ? <MirrorTab claude={claude} /> : <div className="text-xs text-ink3">{t('run.cp.noTranscriptData', undefined, 'Transkript verisi yok.')}</div>)}
     </div>
   );
 };

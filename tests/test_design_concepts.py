@@ -62,3 +62,23 @@ async def test_konsept_secilmeden_onay_verilmez(hub, tmp_project):
     res = await hub.approve_step("PROCEED", token="x")
     assert res["status"] == "INVALID" and "konsept" in res["error"].lower()
     assert (await hub.approve_step("AUTO_ALL", token="x"))["status"] == "INVALID"
+
+
+def test_sifirlama_sonrasi_eski_notlar_ve_onceki_teslim_tasinmaz(tmp_path):
+    from server import pipeline as P
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "cart.html").write_text("<main>eski</main>", encoding="utf-8")
+    run = SimpleNamespace(project_dir=str(tmp_path), manager_notes=[
+        {"id": "N-1", "kind": "revise", "for_step": 40, "text": "eski istek", "delivered_step": 40, "prev_files": ["docs/cart.html"], "superseded": True},
+        {"id": "N-2", "kind": "revise", "for_step": 40, "text": "ADIM SIFIRLANDI yeni talimat", "delivered_step": None, "prev_files": [], "reset": True}])
+    rec = SimpleNamespace(order=40)
+    text = P.deliver_manager_notes(run, rec)
+    assert "yeni talimat" in text and "eski istek" not in text            # sıfırlanan notlar yeniden teslim edilmez
+    assert "eski" not in DC.previous_delivery_block(run, rec)             # önceki teslim sıfırlamada taşınmaz
+    assert [e["reset"] for e in DC.revision_entries(run, 40)] == [False, True]      # geçmişte ikisi de görünür
+
+
+async def test_sifirlama_onay_bekleyen_adim_yokken_reddedilir(hub, tmp_project):
+    from server import pipeline as P
+    run = SimpleNamespace(current_step=None, engine="mcp_client", status="ACTIVE", gate_kind="", manager_notes=[], steps=[], cursor=0)
+    assert (await P.reset_step(hub, run, "yeni"))["status"] == "INVALID"

@@ -360,7 +360,7 @@ export interface StepApprovalInfo {
   /** Onaydan önce okunması gereken eksikler (ör. tasarım teslimi eksik kaldı). */
   warnings?: string[];
   /** Bu adımın revize geçmişi: her istek, istendiği andaki önceki teslimin özeti ve dosyalarıyla. */
-  revisions?: Array<{ id: string; n: number; at?: string; comment: string; prev_summary?: string; prev_files?: string[]; prev_at?: string | null }>;
+  revisions?: Array<{ id: string; n: number; at?: string; comment: string; prev_summary?: string; prev_files?: string[]; prev_at?: string | null; reset?: boolean }>;
 }
 
 export interface AgentVersion {

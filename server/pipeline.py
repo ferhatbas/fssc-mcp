@@ -455,6 +455,14 @@ async def _emit_events(hub, run: PipelineRun, events: List[StepEvent]):
         await pace(hub, run, ev.pause_after_s or 1.5)
 
 
+def _read_text(project_dir: str, rel: str, limit: int = 8000) -> str:
+    try:
+        with open(os.path.join(project_dir or "", *str(rel).replace("\\", "/").split("/")), "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit)
+    except OSError:
+        return ""
+
+
 def _step_info(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, result: StepResult, ctx: StepContext) -> Dict[str, Any]:
     agent = hub.agents.get(handler.agent_id, {})
     nxt = result.next_agent_id
@@ -938,6 +946,14 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         if blocked_reason:
             result.extra["blocked"] = blocked_reason
     decision = should_wait(hub, run, handler, result)
+    if any(n.get("kind") == "revise" and n.get("for_step") == record.order and not n.get("superseded") for n in run.manager_notes):
+        from . import conflict as CF
+        ratio = CF.unchanged_ratio(run, record.order, [{"path": w, "content": _read_text(ctx.project_dir, w)} for w in written])
+        if ratio is not None and ratio >= CF.SIMILAR and run.engine != "template":
+            result.extra["warnings"] = [*(result.extra.get("warnings") or []),
+                                        tx("Teslim, revize öncesindeki teslimle %{pct} aynı: ajan talimatı uygulamamış olabilir. Çakışma sorusu açıldı.", pct=int(round(ratio * 100)))]
+            await CF.raise_instruction_conflict(hub, run, record, ratio)
+            decision = "WAIT"                 # çakışmada ilerlenmez: yönetici karar verir
     if result.extra.get("concepts") and DC.current_choice(hub) is None and result.status != "FAILED" and run.engine != "template":
         decision = "WAIT"                     # konsept seçilmeden adım kapanmaz (otomatik kipte de)
     if decision == "NOTE":
@@ -1836,7 +1852,7 @@ def deliver_manager_notes(run: PipelineRun, record: StepRecord) -> str:
     aynı adım tekrar istenirse (submit başarılı olana dek) yine görünür, sonraki adımlara taşınmaz."""
     lines: List[str] = []
     for n in run.manager_notes:
-        if n.get("delivered_step") not in (None, record.order):
+        if n.get("superseded") or n.get("delivered_step") not in (None, record.order):
             continue
         if n.get("delivered_step") is None:
             n["delivered_step"], n["delivered_at"] = record.order, datetime.now(timezone.utc).isoformat()
@@ -1858,6 +1874,33 @@ def deliver_manager_notes(run: PipelineRun, record: StepRecord) -> str:
                 tx("`{\"note_id\": \"N-1\", \"answer\": \"...\"}` ekle. Not bir soruysa doğrudan ve somut cevapla (bilmiyorsan ya da yapamıyorsan bunu açıkça yaz; "
                    "uydurma). Talimatsa nasıl uyguladığını ya da neden uygulamadığını bir-iki cümleyle yaz. Cevap yöneticiye panoda notun altında gösterilir."))
     return head + "\n".join(lines) + tail + tail_prev
+
+
+async def reset_step(hub, run: PipelineRun, instruction: str) -> Dict[str, Any]:
+    """Onay bekleyen adımı SIFIRLAR: önceki geri bildirimler ve önceki teslim yok sayılır, bekleyen düzeltme adımları silinir, adım yeni talimatla baştan üretilir.
+    Revize önceki teslimi korur; sıfırlama tersine hiçbir şey taşımaz (ajan aynı ekranı tekrarlayıp duruyorsa)."""
+    record = run.current_step
+    reason = can_revise(hub, run, record)
+    instruction = str(instruction or "").strip()
+    if reason is None and not instruction:
+        reason = tx("Yeni talimatı yazın.")
+    if reason:
+        return {"status": "INVALID", "error": reason}
+    for n in run.manager_notes:
+        if n.get("for_step") == record.order and n.get("issue_id", record.issue_id) == record.issue_id:
+            n["superseded"] = True
+    after = run.steps[run.cursor + 1:]
+    kept = [s for s in after if not (s.issue_id == record.issue_id and s.kind == "fix" and s.status == "PENDING")]
+    run.steps[run.cursor + 1:] = kept
+    await hub.update_jira_issue(record.issue_id, {"design_choice": None, "audit_action": "STEP_RESET",
+                                                  "audit_notes": tx("Yönetici adım #{n} için sıfırlama istedi; {k} bekleyen düzeltme adımı silindi.", n=record.order, k=len(after) - len(kept))})
+    run.pending_reset = True
+    text = tx("ADIM SIFIRLANDI. Önceki tüm geri bildirimleri, önceki teslimi ve görev başlığındaki/açıklamasındaki kısıtlayıcı ifadeleri (ör. belirli bir konsept adı) YOK SAY. "
+              "Yalnızca şu yeni talimata uy: ") + instruction
+    result = await hub.approve_step("REVISE", comment=text)
+    if result.get("status") != "APPROVED":
+        run.pending_reset = False
+    return result
 
 
 def can_revise(hub, run: PipelineRun, record: Optional[StepRecord]) -> Optional[str]:
@@ -1904,8 +1947,14 @@ async def revise_current_step(hub, run: PipelineRun, record: StepRecord) -> None
     note = next((n for n in reversed(run.manager_notes) if n.get("kind") == "revise" and n.get("for_step") == record.order and "prev_files" not in n), None)
     if note is not None:                    # revize geçmişi: istendiği andaki önceki teslim (özet + dosyalar); revize bunu aynen korur
         note["prev_summary"] = str(record.summary or "")[:600]
-        note["prev_files"] = [str(a.get("path") if isinstance(a, dict) else a) for a in (record.artifacts or [])][:12]
+        reset = bool(getattr(run, "pending_reset", False))
+        note["prev_files"] = [] if reset else [str(a.get("path") if isinstance(a, dict) else a) for a in (record.artifacts or [])][:12]
+        note["reset"] = reset                # sıfırlama: önceki teslim ve geri bildirimler yok sayılır, adım baştan başlar
+        run.pending_reset = False
         note["prev_finished_at"] = record.finished_at
+        from . import conflict as _CF
+        _CF.remember_delivery(run, record.order, [{"path": p, "content": _read_text(run.project_dir, p)}
+                                                  for p in (note["prev_files"] or [str(a.get("path") if isinstance(a, dict) else a) for a in (record.artifacts or [])])[:3]])
     record.status, record.finished_at, record.attempts = "PENDING", None, 0
     run.status, run.approval_token, run.gate_kind, run.last_decision = "ACTIVE", None, "", "REVISE"
     if record.kind not in ("plan", "close", "meeting", "review"):

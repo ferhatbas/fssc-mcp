@@ -65,6 +65,9 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
   const [conceptNote, setConceptNote] = useState<string>('');
   const [conceptErr, setConceptErr] = useState<string>('');
   const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+  const [resetOpen, setResetOpen] = useState<boolean>(false);
+  const [resetText, setResetText] = useState<string>('');
+  const [resetError, setResetError] = useState<string>('');
 
   if (!isOpen || !stepInfo) return null;
 
@@ -139,6 +142,32 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
     } catch (err) {
       console.error(err);
       setConceptErr(t('run.si.conceptErr', undefined, 'Seçim iletilirken hata oluştu.'));
+    } finally {
+      setIsApproving(false);
+    }
+  };
+
+  // Sıfırla: önceki geri bildirimler ve teslim yok sayılır, adım yeni talimatla baştan üretilir (revize ise önceki teslimi korur)
+  const handleReset = async () => {
+    const text = resetText.trim();
+    if (!text) { setResetError(t('run.si.resetEmpty', undefined, 'Yeni talimatı yazın.')); return; }
+    try {
+      setIsApproving(true);
+      setResetError('');
+      const res = await fetch(api('/api/pipeline/reset-step'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction: text }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status === 'INVALID' || data.status === 'NO_PENDING_STEP') {
+        setResetError(data.error || t('run.si.resetRejected', undefined, 'Sıfırlama kabul edilmedi.'));
+      } else {
+        setResetText('');
+        setResetOpen(false);
+        onClose();
+      }
+    } catch (err) {
+      console.error(err);
+      setResetError(t('run.si.resetErr', undefined, 'Sıfırlama iletilirken hata oluştu.'));
     } finally {
       setIsApproving(false);
     }
@@ -334,7 +363,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
                 <ol className="px-4 pb-3 space-y-3">
                   {revisions.map((r) => (
                     <li key={r.id} className="text-xs border-l-2 border-warn/60 pl-3 space-y-1">
-                      <div className="text-ink3 font-mono">#{r.n}{r.at ? ` · ${new Date(r.at).toLocaleString()}` : ''}</div>
+                      <div className="text-ink3 font-mono">#{r.n}{r.at ? ` · ${new Date(r.at).toLocaleString()}` : ''}{r.reset ? ` · ${t('run.si.historyReset', undefined, 'SIFIRLAMA')}` : ''}</div>
                       <div className="text-ink"><span className="font-semibold">{t('run.si.historyReq', undefined, 'İstek:')}</span> {r.comment}</div>
                       {r.prev_summary && <div className="text-ink2"><span className="font-semibold">{t('run.si.historyPrev', undefined, 'Önceki teslim:')}</span> {r.prev_summary}</div>}
                       {(r.prev_files || []).length > 0 && (
@@ -602,6 +631,23 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
           </div>
         )}
 
+        {/* SIFIRLA: önceki geri bildirimleri ve teslimi yok sayıp adımı yeni talimatla baştan başlatır */}
+        {isPendingApproval && onApprove && resetOpen && (
+          <div className="px-6 py-3 border-t border-line bg-errd/30 space-y-2">
+            <label className="block text-[11px] font-semibold text-err" htmlFor="reset-instruction">
+              {t('run.si.resetLabel', undefined, 'Adımı sıfırla: önceki geri bildirimler ve teslim yok sayılır, ajan yeni talimatla baştan başlar.')}
+            </label>
+            <textarea id="reset-instruction" value={resetText} onChange={(e) => { setResetText(e.target.value); if (resetError) setResetError(''); }} rows={3} maxLength={2000}
+              placeholder={t('run.si.resetPh', undefined, 'Örn. Sepet ekranı için 3 FARKLI konsept (A, B, C) üret; biri sıcak minimal, biri koyu modern, biri oyunlaştırılmış olsun.')}
+              className="w-full text-xs rounded-lg border border-line2 bg-sunk text-ink p-2 focus:outline-none focus:border-err" />
+            {resetError && <div role="alert" className="text-[11px] text-err">{resetError}</div>}
+            <div className="flex items-center justify-end gap-2">
+              <button disabled={isApproving} onClick={() => { setResetOpen(false); setResetError(''); }} className="px-3 py-1.5 rounded-lg text-xs text-ink2 hover:text-ink border border-line2">{t('run.si.giveUp', undefined, 'Vazgeç')}</button>
+              <button disabled={isApproving || !resetText.trim()} onClick={handleReset} className="px-4 py-1.5 rounded-lg bg-err text-onac font-bold text-xs disabled:opacity-50">{t('run.si.resetSend', undefined, 'Sıfırla ve baştan başlat')}</button>
+            </div>
+          </div>
+        )}
+
         {/* MODAL FOOTER & APPROVAL BUTTONS */}
         <div className="px-6 py-4 border-t border-line bg-sunk/90 flex flex-wrap items-center justify-between gap-4">
           <div className="text-xs text-ink3 max-w-md">
@@ -627,7 +673,17 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
               <>
                 <button
                   disabled={isApproving}
-                  onClick={() => setReviseOpen((o) => !o)}
+                  onClick={() => { setResetOpen((o) => !o); setReviseOpen(false); }}
+                  className="px-4 py-2.5 rounded-xl border border-err/50 hover:bg-errd/40 text-err font-semibold text-xs transition-all flex items-center space-x-1.5"
+                  title={t('run.si.resetTitle', undefined, 'Önceki geri bildirimleri ve teslimi yok say; adımı yeni talimatla baştan başlat')}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t('run.si.reset', undefined, 'Sıfırla')}</span>
+                </button>
+
+                <button
+                  disabled={isApproving}
+                  onClick={() => { setReviseOpen((o) => !o); setResetOpen(false); }}
                   className="px-4 py-2.5 rounded-xl border border-line2 hover:bg-panel2 text-ink2 font-semibold text-xs transition-all flex items-center space-x-1.5"
                   title={t('run.si.reviseTitle', undefined, 'Adımı geri bildirimle yeniden ürettir (aynı sıra numarası)')}
                 >

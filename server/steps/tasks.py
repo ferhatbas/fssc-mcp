@@ -277,7 +277,8 @@ class TaskHandler(StepHandler):
                     "Her konsept için tek dosyalık, dışa bağımlılıksız (JS yok, harici kaynak yok) HTML+CSS ver: `<docs>/design/concepts/<kimlik>.html` (anahtar ekran; dolu, boş ve hata durumları aynı dosyada, "
                     "'Durum: ...' başlıklı bölümlerle). Tam tasarım sistemini ve tüm ekranları ŞİMDİ üretme; yönetici birini seçince ona göre üretilecek. "
                     "`payload.design.concepts[]` listesine her konsept için {{\"id\": \"A\", \"title\": \"...\", \"summary\": \"1-2 cümle: ne farklı, kime uygun\", \"file\": \"<docs>/design/concepts/A.html\"}} yaz. "
-                    "Onaylı teknoloji yığınına uy.", n=n_concepts, ids=ids)
+                    "Görev başlığında ya da açıklamasında belirli bir konsept adı geçse bile (ör. 'Concept A') yönetici henüz seçim yapmadı: o ifadeyi YOK SAY ve {n} farklı konsept sun; "
+                    "tek bir konsepti ya da tek ekranı tekrar teslim etme. Onaylı teknoloji yığınına uy.", n=n_concepts, ids=ids)
             return base + self._claude_design_text(url) + "\n" + tx(
                            "Bu adım TASARIM adımıdır (kod değil). `files` içinde tek dosyalık, dışa bağımlılıksız (JS yok, harici kaynak yok) HTML+CSS ver: "
                            "`<docs>/design/design-system.html` (renk/tipografi/boşluk/yarıçap belirteçleri CSS değişkeni olarak, bileşen örnekleri: düğme, form alanı, kart, tablo, gezinme) ve "

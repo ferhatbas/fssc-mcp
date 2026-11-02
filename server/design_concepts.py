@@ -72,13 +72,13 @@ def revision_entries(run, order: int) -> List[Dict[str, Any]]:
     for n in getattr(run, "manager_notes", []) or []:
         if n.get("kind") == "revise" and n.get("for_step") == order:
             out.append({"id": n.get("id"), "n": len(out) + 1, "at": n.get("created_at"), "comment": n.get("text"), "prev_summary": n.get("prev_summary") or "",
-                        "prev_files": list(n.get("prev_files") or []), "prev_at": n.get("prev_finished_at")})
+                        "prev_files": list(n.get("prev_files") or []), "prev_at": n.get("prev_finished_at"), "reset": bool(n.get("reset"))})
     return out
 
 
 def previous_delivery_block(run, record) -> str:
     """Revizede ajana verilen önceki teslim: dosyaların tamamı aynen; yalnızca geri bildirim uygulanır, geri kalan değişmez."""
-    notes = [n for n in getattr(run, "manager_notes", []) or [] if n.get("kind") == "revise" and n.get("for_step") == record.order and n.get("prev_files")]
+    notes = [n for n in getattr(run, "manager_notes", []) or [] if n.get("kind") == "revise" and n.get("for_step") == record.order and n.get("prev_files") and not n.get("superseded")]
     if not notes:
         return ""
     project_dir = getattr(run, "project_dir", "") or ""

@@ -588,4 +588,38 @@ EN = {
         'This step is a DESIGN CONCEPT round (no code): present {n} DIFFERENT concepts ({ids}) for the manager to choose from; colors, layout and tone must differ clearly. For each concept give a single-file, dependency-free (no JS, no external resources) HTML+CSS file: `<docs>/design/concepts/<id>.html` (the key screen; filled, empty and error states in the same file, in sections titled \'State: ...\'). Do NOT produce the full design system and all screens now; they will be produced from the concept the manager picks. In `payload.design.concepts[]` list each concept as {{"id": "A", "title": "...", "summary": "1-2 sentences: what differs, who it suits", "file": "<docs>/design/concepts/A.html"}}. Follow the approved technology stack.',
     'Önce bir tasarım konsepti seçin (ya da revize isteyin); seçilmeden adım onaylanamaz.':
         'Choose a design concept first (or request a revision); the step cannot be approved before a concept is chosen.',
+    'Sıfırlanacak onay bekleyen adım yok.':
+        'There is no step waiting for approval to reset.',
+    'Yeni talimatı yazın.':
+        'Write the new instruction.',
+    'ADIM SIFIRLANDI. Önceki tüm geri bildirimleri, önceki teslimi ve görev başlığındaki/açıklamasındaki kısıtlayıcı ifadeleri (ör. belirli bir konsept adı) YOK SAY. Yalnızca şu yeni talimata uy: ':
+        'STEP RESET. IGNORE all earlier feedback, the previous delivery and any restrictive wording in the task title/description (e.g. a specific concept name). Follow only this new instruction: ',
+    'Yönetici adım #{n} için sıfırlama istedi; {k} bekleyen düzeltme adımı silindi.':
+        'The manager asked to reset step #{n}; {k} pending fix steps were removed.',
+    'Bu adım TASARIM KONSEPTİ turudur (kod değil): yönetici seçsin diye {n} FARKLI konsept sun ({ids}); renk, yerleşim ve ton belirgin farklı olsun. Her konsept için tek dosyalık, dışa bağımlılıksız (JS yok, harici kaynak yok) HTML+CSS ver: `<docs>/design/concepts/<kimlik>.html` (anahtar ekran; dolu, boş ve hata durumları aynı dosyada, \'Durum: ...\' başlıklı bölümlerle). Tam tasarım sistemini ve tüm ekranları ŞİMDİ üretme; yönetici birini seçince ona göre üretilecek. `payload.design.concepts[]` listesine her konsept için {{"id": "A", "title": "...", "summary": "1-2 cümle: ne farklı, kime uygun", "file": "<docs>/design/concepts/A.html"}} yaz. Görev başlığında ya da açıklamasında belirli bir konsept adı geçse bile (ör. \'Concept A\') yönetici henüz seçim yapmadı: o ifadeyi YOK SAY ve {n} farklı konsept sun; tek bir konsepti ya da tek ekranı tekrar teslim etme. Onaylı teknoloji yığınına uy.':
+        'This step is a DESIGN CONCEPT round (no code): present {n} DIFFERENT concepts ({ids}) for the manager to choose from; colors, layout and tone must differ clearly. For each concept give a single-file, dependency-free (no JS, no external resources) HTML+CSS file: `<docs>/design/concepts/<id>.html` (the key screen; filled, empty and error states in the same file, in sections titled \'State: ...\'). Do NOT produce the full design system and all screens now; they will be produced from the concept the manager picks. In `payload.design.concepts[]` list each concept as {{"id": "A", "title": "...", "summary": "1-2 sentences: what differs, who it suits", "file": "<docs>/design/concepts/A.html"}}. Even if the task title or description names a specific concept (e.g. \'Concept A\'), the manager has not chosen yet: IGNORE that wording and present {n} different concepts; do not deliver a single concept or a single screen again. Follow the approved technology stack.',
+    "Adım #{n} çakışıyor: revize sonrası teslim öncekiyle %{pct} aynı; ajan talimatınızı uygulamıyor ya da görev açıklamasıyla çelişiyor olabilir. Nasıl çözelim? (Yeni talimatı 'Diğer' ile yazabilirsiniz; adım o talimatla sıfırdan başlar.)":
+        "Step #{n} conflicts: after the revision the delivery is {pct}% identical to the previous one; the agent may not be applying your instruction or it may contradict the task description. How should we resolve it? (Write the new instruction with 'Other'; the step restarts from scratch with it.)",
+    "{issue} aynı noktada tekrar tekrar takılıyor: {why} Nasıl devam edelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz; not olarak eklenir ve koşu sürer.)":
+        "{issue} keeps getting stuck at the same point: {why} How should we proceed? (Write your own instruction with 'Other'; it is added as a note and the run continues.)",
+    'Yönetici işi atlamayı seçti ({id}); iş sprint kapanışında taşınacak.':
+        'The manager chose to skip the work ({id}); it will be carried over at sprint close.',
+    'Sıfırla: adımı baştan başlat (görev açıklamasındaki kısıtlayıcı ifadeler ve önceki teslim yok sayılır; son revize isteğiniz tek talimat olur)':
+        'Reset: restart the step from scratch (restrictive wording in the task description and the previous delivery are ignored; your last revision request becomes the only instruction)',
+    'Bu teslimi olduğu gibi kabul et (onay penceresinde onaylarsınız)':
+        'Accept this delivery as it is (you approve it in the approval window)',
+    'İşi atla ve koşuyu sürdür (bu işin bekleyen adımları silinir, iş sprint kapanışında taşınır)':
+        'Skip the work and continue the run (its pending steps are removed; it is carried over at sprint close)',
+    'Koşu duraklı kalsın: elle müdahale edeceğim':
+        'Keep the run paused: I will intervene manually',
+    'Aynı isteği tekrarlamak aynı sonucu verir ve token harcar; sıfırlama eski bağlamı atar. Karar yöneticidir.':
+        "Repeating the same request gives the same result and spends tokens; a reset discards the old context. The decision is the manager's.",
+    'Aynı işi bir kez daha denemek aynı sonucu verir; işi taşımak diğer işlerin ilerlemesini sağlar. Karar yöneticidir.':
+        "Trying the same work once more gives the same result; carrying it over lets the other work progress. The decision is the manager's.",
+    'Yönetici işi atlamayı seçti.':
+        'The manager chose to skip the work.',
+    'Teslim, revize öncesindeki teslimle %{pct} aynı: ajan talimatı uygulamamış olabilir. Çakışma sorusu açıldı.':
+        'The delivery is {pct}% identical to the one before the revision: the agent may not have applied the instruction. A conflict question was opened.',
+    "Aynı revize isteği daha önce verildi ve sonuç vermedi; tekrarlamak yerine 'Sıfırla' ile yeni bir talimat yazın.":
+        "The same revision request was already given and did not help; instead of repeating it, write a new instruction with 'Reset'.",
 }

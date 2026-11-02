@@ -2404,6 +2404,11 @@ class TelemetryHub:
             reason = P.can_revise(self, run, run.current_step)
             if reason is None and not str(comment or "").strip():
                 reason = tx("Revize için geri bildirim (ne düzeltilsin?) yazın.")
+            if reason is None and run.current_step is not None:
+                norm = lambda x: " ".join(str(x).lower().split())
+                if any(n.get("kind") == "revise" and n.get("for_step") == run.current_step.order and not n.get("superseded") and norm(n.get("text", "")) == norm(comment)
+                       for n in run.manager_notes):
+                    reason = tx("Aynı revize isteği daha önce verildi ve sonuç vermedi; tekrarlamak yerine 'Sıfırla' ile yeni bir talimat yazın.")
             if reason:
                 return {"status": "INVALID", "decision": decision, "token": target, "error": reason, "auto_proceed_all": self.auto_proceed_all}
             await P.add_manager_note(self, run, comment, kind="revise")

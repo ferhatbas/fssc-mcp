@@ -139,6 +139,7 @@ A rule of thumb for new gates: **trust files, git and processes — not the agen
 
 ## Conventions you must follow
 
+- **Conflict rule: ask, never loop.** When the server meets a conflict it cannot resolve itself (an agent repeating the same delivery after a revision, conflicting instructions, a task stuck at the same point), it must open a blocking question with options and a recommendation and wait for the manager. It must not retry the same work, pause silently or decide alone. See `server/conflict.py` and `server/stuck.py`; new loops need a hard cap plus such a question.
 - **No browser dialogs in the dashboard.** Never use `alert`/`confirm`/`prompt`; use `notify`, `await confirmDialog`, `await promptDialog` from `dashboard/src/lib/dialog.ts`.
 - **Every subprocess is started with `**hidden()`** (`server/proc.py`) so a console-less server never flashes terminal windows on Windows (`tests/test_no_console_windows.py` enforces it).
 - **Do not poll with processes.** Dashboard polling must not spawn processes (`_git_head` reads files).
