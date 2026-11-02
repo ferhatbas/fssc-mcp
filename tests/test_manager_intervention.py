@@ -1,4 +1,4 @@
-"""Yönetici müdahalesi: dashboard'dan not/acil not ve onay modalından 'Revize iste' (aynı adım geri bildirimle yeniden üretilir)."""
+"""Manager intervention: note/urgent note from the dashboard and 'Request revision' from the approval modal (the same step is regenerated with feedback)."""
 
 import json
 import time
@@ -41,7 +41,7 @@ def _wait_status(client, rid, status, timeout=8.0):
 
 
 # ---------------------------------------------------------------------------
-# Yönetici notları
+# Manager notes
 # ---------------------------------------------------------------------------
 def test_note_reaches_next_step_context_and_is_not_carried_over(client, hub):
     hub.step_by_step_mode = False
@@ -52,7 +52,7 @@ def test_note_reaches_next_step_context_and_is_not_carried_over(client, hub):
     step = _next(client, rid)
     assert step["status"] == "STEP" and step["order"] == 3
     assert "## Yönetici notları" in step["user_context"] and NOTE in step["user_context"]
-    # aynı adım tekrar istenirse (submit başarılı olana dek) not yine görünür
+    # if the same step is requested again (until submit succeeds) the note is still visible
     assert NOTE in _next(client, rid)["user_context"]
     note = hub.runs[rid].manager_notes[0]
     assert note["delivered_step"] == 3 and note["delivered_at"]
@@ -94,7 +94,7 @@ def test_notes_survive_persistence_roundtrip(client, hub):
 
 
 # ---------------------------------------------------------------------------
-# Revize iste
+# Request revision
 # ---------------------------------------------------------------------------
 def _deliver_and_wait(client, rid, order, env):
     _next(client, rid)
@@ -109,7 +109,7 @@ def test_revise_requires_comment_and_reopens_same_step_with_feedback(client, hub
     rid = _start(client, [3, 4])
     token = _deliver_and_wait(client, rid, 3, _backend_env("def add(a, b):\n    return a - b\n"))
 
-    # gerekçesiz revize reddedilir, bekleyen onay bozulmaz
+    # a revision without a reason is rejected, the pending approval is not disturbed
     bad = client.post("/api/pipeline/approve-step", json={"decision": "REVISE", "token": token, "comment": "  "})
     assert bad.status_code == 400 and bad.json()["status"] == "INVALID"
     assert hub.runs[rid].status == "WAITING_APPROVAL"
@@ -127,7 +127,7 @@ def test_revise_requires_comment_and_reopens_same_step_with_feedback(client, hub
     assert "REVİZE İSTEĞİ" in step["user_context"] and "Toplama yerine çıkarma yazılmış" in step["user_context"]
     assert any(e["action"] == "REVISE_REQUESTED" for e in hub.events)
 
-    # düzeltilmiş teslim aynı sıra numarasıyla kabul edilir ve yeniden onaya gider
+    # the corrected delivery is accepted with the same order number and goes to approval again
     again = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _backend_env()}).json()
     assert again["status"] == "WAITING_APPROVAL"
     client.post("/api/pipeline/approve-step", json={"decision": "PROCEED", "token": again["approval_token"]})
@@ -138,7 +138,7 @@ def test_revise_requires_comment_and_reopens_same_step_with_feedback(client, hub
 
 
 def test_revise_not_supported_for_meetings_and_template_runs(client, hub):
-    """Toplantı adımları yinelenen karar/soru üretir; şablon motoru içeriği yeniden üretmez → 400, onay bozulmaz."""
+    """Meeting steps produce repeated decisions/questions; the template engine does not regenerate content -> 400, the approval is not disturbed."""
     from server import pipeline as P
     from server.runs import PipelineRun, StepRecord
     run = PipelineRun(project_id=hub.active_project_id, mode="sprint", status="WAITING_APPROVAL",
@@ -152,7 +152,7 @@ def test_revise_not_supported_for_meetings_and_template_runs(client, hub):
 
 
 def test_revise_of_architect_step_does_not_duplicate_backlog(client, hub):
-    """Mimar adımı revize edilince önceki teslimin backlog görevleri geri alınır; yeniden teslimde çoğalmaz."""
+    """When the architect step is revised, the previous delivery's backlog tasks are rolled back; they do not multiply on redelivery."""
     hub.settings = {**hub.settings, "approval_mode": "every_step"}
     hub.step_by_step_mode = True
     rid = _start(client, [2])
@@ -164,14 +164,14 @@ def test_revise_of_architect_step_does_not_duplicate_backlog(client, hub):
 
     client.post("/api/pipeline/approve-step", json={"decision": "REVISE", "token": token, "comment": "Görev sayısını azalt."})
     _wait_status(client, rid, "ACTIVE")
-    assert tasks() == []                                     # önceki teslimin görevleri geri alındı
+    assert tasks() == []                                     # the previous delivery's tasks were rolled back
     _next(client, rid)
     again = client.post(f"/api/runs/{rid}/steps/2/result", json={"result_json": env()}).json()
-    assert again["status"] == "WAITING_APPROVAL" and len(tasks()) == 2   # çoğalmadı
+    assert again["status"] == "WAITING_APPROVAL" and len(tasks()) == 2   # did not multiply
 
 
 # ---------------------------------------------------------------------------
-# Notlara cevap kanalı: payload.manager_replies → notta `reply`, MANAGER_REPLY olayı; cevapsızsa uyarı
+# Reply channel for notes: payload.manager_replies -> `reply` on the note, MANAGER_REPLY event; a warning if unanswered
 # ---------------------------------------------------------------------------
 def test_agent_reply_is_recorded_under_the_note_and_unanswered_warns(client, hub):
     hub.step_by_step_mode = False
@@ -189,7 +189,7 @@ def test_agent_reply_is_recorded_under_the_note_and_unanswered_warns(client, hub
     replies = [e for e in hub.events if e["action"] == "MANAGER_REPLY"]
     assert len(replies) == 1 and replies[0]["to_agent"] == "MANAGER" and replies[0]["payload"]["note_id"] == "N-1"
 
-    client.post(f"/api/runs/{rid}/notes", json={"text": "Peki ya OTP?"})                     # N-2: ikinci adımda cevapsız kalır
+    client.post(f"/api/runs/{rid}/notes", json={"text": "Peki ya OTP?"})                     # N-2: stays unanswered in the second step
     _next(client, rid)
     client.post(f"/api/runs/{rid}/steps/4/result", json={"result_json": _env("FRONTEND_DEV", "QA", "UI_READY", [{"path": "src/ui.py", "content": "x = 1\n"}])})
     n2 = hub.runs[rid].manager_notes[1]

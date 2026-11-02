@@ -1,10 +1,10 @@
-"""Docker/compose dosyalarını `devops/` altına taşır (kalıcı kural: bkz. `server/layout.py` `docker_violations`).
+"""Moves Docker/compose files under `devops/` (permanent rule: see `docker_violations` in `server/layout.py`).
 
-Ajanlar dosya yazar ama taşıyamaz/silemez; kökte ya da uygulama klasöründe kalmış Docker dosyalarını taşımak sunucu eylemidir.
-- Kök `docker-compose*.yml`, `compose*.yml`, `Dockerfile*`, `.dockerignore` → `devops/<ad>`; `apps/<uygulama>/Dockerfile` ve `.dockerignore` → `devops/<uygulama>/<ad>`.
-- Taşınan compose dosyasındaki göreli yollar (`build.context`, `dockerfile`, `./x:` hacimleri) yeni konuma göre yeniden yazılır.
-- Belgelerdeki (`*.md`) ve spec'lerdeki alıntılanmış dosya adı başvuruları yeni yola çevrilir; çevrilemeyenler `remaining_refs` ile bildirilir.
-Hedef zaten varsa o dosya taşınmaz (`conflicts`); hiçbir dosyanın üzerine yazılmaz.
+Agents write files but cannot move/delete them; moving Docker files left at the root or in an application folder is a server action.
+- Root `docker-compose*.yml`, `compose*.yml`, `Dockerfile*`, `.dockerignore` → `devops/<name>`; `apps/<app>/Dockerfile` and `.dockerignore` → `devops/<app>/<name>`.
+- Relative paths in the moved compose file (`build.context`, `dockerfile`, `./x:` volumes) are rewritten for the new location.
+- Quoted file-name references in documents (`*.md`) and specs are converted to the new path; those that cannot be converted are reported in `remaining_refs`.
+If the target already exists that file is not moved (`conflicts`); no file is overwritten.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def plan(project_dir: str, layout: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def rewrite_compose(text: str, old_rel: str, new_rel: str, path_map: Dict[str, str]) -> str:
-    """Taşınan compose dosyasındaki göreli yolları yeni konuma göre yeniden yazar (servis blokları 2 boşluk girintili anahtarlardır)."""
+    """Rewrites the relative paths in the moved compose file for the new location (service blocks are keys indented by 2 spaces)."""
     old_dir, new_dir = posixpath.dirname(old_rel) or ".", posixpath.dirname(new_rel) or "."
 
     def norm(p: str) -> str:
@@ -91,7 +91,7 @@ def rewrite_compose(text: str, old_rel: str, new_rel: str, path_map: Dict[str, s
 
 
 def _update_references(project_dir: str, moves: List[Dict[str, str]]) -> Dict[str, Any]:
-    """`*.md` ve `*.spec.ts` içindeki eski yol başvurularını yeni yola çevirir; çevrilemeyen başvuruları döner."""
+    """Converts old path references in `*.md` and `*.spec.ts` to the new path; returns the references that could not be converted."""
     changed: List[str] = []
     base = os.path.abspath(project_dir)
     names = {os.path.basename(m["from"]): m for m in moves}
@@ -109,14 +109,14 @@ def _update_references(project_dir: str, moves: List[Dict[str, str]]) -> Dict[st
             new = text
             for mv in moves:
                 old, dest = mv["from"], mv["to"]
-                new = re.sub(rf"(?<![\w/.-]){re.escape(old)}", dest, new)            # tam yol (apps/backend/Dockerfile)
-                if "/" not in old:                                                      # kök dosya adı: yalnızca yolsuz kullanımlar
+                new = re.sub(rf"(?<![\w/.-]){re.escape(old)}", dest, new)            # full path (apps/backend/Dockerfile)
+                if "/" not in old:                                                      # root file name: only pathless usages
                     new = re.sub(rf"(?<![\w/.-]){re.escape(old)}(?![\w.-])", dest, new)
             if new != text:
                 with open(path, "w", encoding="utf-8", newline="") as f:
                     f.write(new)
                 changed.append(os.path.relpath(path, base).replace("\\", "/"))
-    # Çevrilemeyen başvurular: taşınan dosyanın adını anan ama yeni yolu içermeyen spec/md dosyaları
+    # Unconvertible references: spec/md files that mention the moved file's name but do not contain the new path
     remaining: List[str] = []
     for dp, dns, fns in os.walk(base):
         dns[:] = [d for d in dns if d not in SKIP_DIRS and d != "devops"]
@@ -145,7 +145,7 @@ def apply(project_dir: str, layout: Dict[str, Any]) -> Dict[str, Any]:
         src, dst = os.path.join(base, *mv["from"].split("/")), os.path.join(base, *mv["to"].split("/"))
         if not os.path.isfile(src):
             continue
-        # compose ise içeriği yeni konuma göre yeniden yaz; sonra taşı
+        # if it is a compose file rewrite the content for the new location; then move
         if re.match(r"^(docker-)?compose", os.path.basename(mv["from"]), re.IGNORECASE):
             with open(src, "r", encoding="utf-8") as f:
                 text = f.read()

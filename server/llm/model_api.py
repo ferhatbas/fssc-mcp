@@ -1,7 +1,7 @@
-"""OpenAI uyumlu sohbet tamamlama istemcisi (Meta Model API: `https://api.meta.ai/v1`, `Authorization: Bearer <MODEL_API_KEY>`).
+"""OpenAI-compatible chat completion client (Meta Model API: `https://api.meta.ai/v1`, `Authorization: Bearer <MODEL_API_KEY>`).
 
-Anahtar yalnızca ortam değişkeninden okunur (`MODEL_API_KEY`, yedek `META_API_KEY`); ayar dosyasına, günlüğe ya da panoya yazılmaz.
-Sunucu zaten bağımlılık olarak `httpx` kullanır; yeni paket gerekmez.
+The key is read only from the environment variable (`MODEL_API_KEY`, fallback `META_API_KEY`); it is not written to the settings file, the log or the dashboard.
+The server already uses `httpx` as a dependency; no new package is needed.
 """
 from __future__ import annotations
 
@@ -18,11 +18,11 @@ DEFAULT_BASE_URL = "https://api.meta.ai/v1"
 DEFAULT_MODEL = "muse-spark-1.3"
 KEY_ENVS = ("MODEL_API_KEY", "META_API_KEY")
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
-EFFORTS = ("minimal", "low", "medium", "high", "xhigh")      # Muse Spark akıl yürütme düzeyleri; boş = API varsayılanı (en pahalı)
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh")      # Muse Spark reasoning levels; empty = API default (most expensive)
 
 
 class ModelApiError(RuntimeError):
-    """`fatal=True`: yeniden denemenin anlamı yok (anahtar yok/geçersiz, model bilinmiyor)."""
+    """`fatal=True`: retrying is pointless (key missing/invalid, model unknown)."""
 
     def __init__(self, message: str, fatal: bool = False, status: Optional[int] = None):
         super().__init__(message)
@@ -35,8 +35,8 @@ class Completion:
     text: str
     tokens_in: int = 0
     tokens_out: int = 0
-    finish_reason: str = ""          # 'length' = çıktı max_tokens'ta kesildi
-    reasoning_tokens: int = 0        # görünmeyen akıl yürütme token'ları: çıkış bütçesinden (max_tokens) yer ve ücretlenir
+    finish_reason: str = ""          # 'length' = output was truncated at max_tokens
+    reasoning_tokens: int = 0        # hidden reasoning tokens: take room from the output budget (max_tokens) and are billed
 
 
 def api_key() -> str:
@@ -48,7 +48,7 @@ def api_key() -> str:
 
 
 def sanitize_base_url(value: Any) -> str:
-    """Yalnızca https adresi kabul edilir (anahtar düz metin gitmesin); geçersizse varsayılan."""
+    """Only https addresses are accepted (so the key is not sent in plain text); the default if invalid."""
     v = str(value or "").strip().rstrip("/")
     return v if v.startswith("https://") and len(v) > 10 else DEFAULT_BASE_URL
 
@@ -85,7 +85,7 @@ class ModelApiClient:
                         return self._parse(r.json())
                     last = f"HTTP {r.status_code}: {r.text[:200]}"
                     if r.status_code == 400 and "reasoning" in r.text.lower() and "reasoning_effort" in body:
-                        body.pop("reasoning_effort")           # bu uç noktada akıl yürütme düzeyi desteklenmiyor: bir kez parametresiz yeniden dene
+                        body.pop("reasoning_effort")           # the reasoning level is not supported at this endpoint: retry once without the parameter
                         continue
                     if r.status_code not in RETRY_STATUS:
                         raise ModelApiError(last, fatal=r.status_code in (400, 401, 403, 404), status=r.status_code)
@@ -102,7 +102,7 @@ class ModelApiClient:
             finish = str(choice.get("finish_reason") or "")
         except (KeyError, IndexError, TypeError, AttributeError):
             raise ModelApiError(tx("Model API yanıtı beklenen biçimde değil (choices[0].message)."))
-        if isinstance(content, list):          # içerik parçaları: metin olanları birleştir
+        if isinstance(content, list):          # content parts: join the ones that are text
             content = "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
         usage = data.get("usage") or {}
         return Completion(text=str(content or ""), tokens_in=int(usage.get("prompt_tokens") or 0), tokens_out=int(usage.get("completion_tokens") or 0), finish_reason=finish,

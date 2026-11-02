@@ -1,4 +1,4 @@
-"""Dökümanlara, test dosyalarına ve commit ayrıntısına salt-okunur erişim; test dosyalarında sözel senaryo listesi."""
+"""Read-only access to documents, test files and commit details; verbal scenario list in test files."""
 import os
 import subprocess
 
@@ -54,7 +54,7 @@ def project(hub, tmp_project):
     return root
 
 
-def test_js_senaryolari_ic_ice_describe_ile(project):
+def test_js_scenarios_with_nested_describe(project):
     doc = PF.read_document(__import__("types").SimpleNamespace(projects={"p": {"path": project}}, active_project_id="p", default_project_path=project), "apps/backend/src/auth/ac-07-otp.spec.ts")
     sc = [(s["suite"], s["name"]) for s in doc["scenarios"]]
     assert sc == [("OTP kilidi › hatalı denemeler", "üçüncü hatalı denemede hesabı 24 saat kilitler"),
@@ -63,16 +63,16 @@ def test_js_senaryolari_ic_ice_describe_ile(project):
     assert doc["is_test"] and doc["ac_refs"] == ["AC-7"] and "OTP denemesinden sonra" in doc["summary"]
 
 
-def test_python_senaryolari_docstring_ve_insanlastirma():
+def test_python_scenarios_docstring_and_humanization():
     sc = PF.extract_scenarios(PYTEST, "test_kayit.py")
     assert [(s["suite"], s["name"]) for s in sc] == [("Kayit", "18 yaş altı kayıt reddedilir ve gerekçe döner (AC-1)"), ("Kayit", "Parola en az 8 karakter")]
     assert PF.extract_scenarios("func TestLoginFails(t *testing.T) {}", "a_test.go")[0]["name"] == "Login Fails"
 
 
-def test_liste_ve_guvenlik(hub, project):
+def test_listing_and_security(hub, project):
     listing = PF.list_documents(hub)
     assert {d["path"] for d in listing["docs"]} == {"docs/PRD.md", "docs/adr/0001-x.md"}
-    assert {t["path"] for t in listing["tests"]} == {"apps/backend/src/auth/ac-07-otp.spec.ts", "apps/backend/test_kayit.py"}   # node_modules hariç
+    assert {t["path"] for t in listing["tests"]} == {"apps/backend/src/auth/ac-07-otp.spec.ts", "apps/backend/test_kayit.py"}   # except node_modules
     assert [d["category"] for d in listing["docs"] if "adr" in d["path"]] == ["ADR"]
     for bad in ("../etc/passwd", "/etc/passwd", ".env", "node_modules/x/a.spec.ts", ".git/config", "docs/../../x", "C:/Windows/win.ini"):
         with pytest.raises(PF.FileAccessError):
@@ -83,7 +83,7 @@ def test_liste_ve_guvenlik(hub, project):
     assert e.value.status_code == 404
 
 
-def test_commit_ayrintisi(hub, project):
+def test_commit_detail(hub, project):
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True).stdout.strip()
     c = PF.commit_detail(hub, sha[:7])
     assert c["short"] == sha[:7] and c["issue"] == "JIRA-72" and c["subject"].startswith("feat(JIRA-72)") and "OTP kilidi" in c["body"]
@@ -94,7 +94,7 @@ def test_commit_ayrintisi(hub, project):
             PF.commit_detail(hub, bad)
 
 
-def test_uclar_ve_kanit_zenginlestirme(client, hub, project):
+def test_endpoints_and_evidence_enrichment(client, hub, project):
     assert client.get("/api/project/docs").json()["docs"]
     r = client.get("/api/project/file", params={"path": "apps/backend/src/auth/ac-07-otp.spec.ts"}).json()
     assert len(r["scenarios"]) == 3
@@ -103,12 +103,12 @@ def test_uclar_ve_kanit_zenginlestirme(client, hub, project):
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True).stdout.strip()
     assert client.get(f"/api/project/commit/{sha}").json()["issue"] == "JIRA-72"
     assert client.get("/api/project/commit/zzzz").status_code == 400
-    # kanıt: AC-7'yi anan test dosyası → sözel senaryolar kanıt satırına gelir
+    # evidence: a test file mentioning AC-7 → the verbal scenarios go onto the evidence line
     from server import sprint as SP
     SP.ensure_state(hub)["acs"]["AC-7"] = {"text": "Üç hatalı denemeden sonra hesap 24 saat kilitlenir.", "story": None}
 
 
-async def test_kanit_satirina_sozel_senaryolar_gelir(hub, project):
+async def test_verbal_scenarios_appear_on_the_evidence_line(hub, project):
     from server import jira_plus as JP
     from server import sprint as SP
     SP.ensure_state(hub)["acs"]["AC-7"] = {"text": "Üç hatalı denemeden sonra hesap 24 saat kilitlenir.", "story": None}
@@ -120,12 +120,12 @@ async def test_kanit_satirina_sozel_senaryolar_gelir(hub, project):
     assert f["path"].endswith("ac-07-otp.spec.ts") and len(f["scenarios"]) == 3 and "OTP denemesinden" in f["summary"]
 
 
-def test_dosya_gezgini_tek_duzey_listeler(project, hub):
+def test_file_browser_lists_a_single_level(project, hub):
     top = PF.list_dir(hub, "")
     names = [e["name"] for e in top["entries"]]
     assert "apps" in names and "docs" in names
-    assert "node_modules" not in names and ".git" not in names and ".env" not in names     # yasaklı klasör ve gizli dosya listelenmez
-    assert top["entries"][0]["type"] == "dir"                                                # klasörler önce
+    assert "node_modules" not in names and ".git" not in names and ".env" not in names     # forbidden folders and hidden files are not listed
+    assert top["entries"][0]["type"] == "dir"                                                # folders first
     sub = PF.list_dir(hub, "apps/backend")
     assert {"src", "test_kayit.py"} <= {e["name"] for e in sub["entries"]}
     assert next(e for e in sub["entries"] if e["name"] == "test_kayit.py")["path"] == "apps/backend/test_kayit.py"

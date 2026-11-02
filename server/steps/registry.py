@@ -1,4 +1,4 @@
-"""StepHandler kayıt defteri: adım sırası (order) → işleyici."""
+"""StepHandler registry: step order (order) → handler."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ SERVER_SIDE_ORDERS: Set[int] = {h.order for h in ALL_HANDLERS if h.server_side}
 CRITICAL_ORDERS: Set[int] = {h.order for h in ALL_HANDLERS if h.critical}
 
 
-# (iş türü, rol) -> yeniden kullanılan faz işleyicisinin sırası (§7.2 tablosu)
+# (work type, role) -> order of the reused phase handler (§7.2 table)
 PHASE_TEMPLATE_FOR = {("SCAFFOLD", "BACKEND_DEV"): 3, ("SCAFFOLD", "FRONTEND_DEV"): 4, ("DEVOPS", "*"): 8, ("DOCS", "*"): 10}
 
 
 class GenericHandler(StepHandler):
-    """Kayıtlı olmayan (kullanıcı tanımlı) Jira maddeleri için genel işleyici."""
+    """Generic handler for unregistered (user-defined) Jira items."""
 
     def __init__(self, order: int, agent_id: str, title: str):
         self.order = order
@@ -48,13 +48,13 @@ class GenericHandler(StepHandler):
 
 def get_handler(order: int, issue: Optional[dict] = None, record: Optional[object] = None) -> StepHandler:
     """
-    Adım işleyicisini döner:
-    - kayıt (StepRecord) 'task'/'fix' türündeyse veya Jira maddesi backlog görevi ise → TaskHandler (dinamik),
-    - aksi halde order için kayıtlı faz işleyicisi (1-10), o da yoksa Jira maddesinden türetilen genel işleyici.
+    Returns the step handler:
+    - if the record (StepRecord) is of type 'task'/'fix' or the Jira item is a backlog task → TaskHandler (dynamic),
+    - otherwise the phase handler registered for order (1-10), and if there is none, the generic handler derived from the Jira item.
     """
     issue = issue or {}
     kind = str(getattr(record, "kind", "") or "").lower()
-    # Sprint kipi akış adımları (F3)
+    # Sprint-mode flow steps (F3)
     if kind == "plan":
         return SprintPlanHandler(int(order))
     if kind == "close":
@@ -69,7 +69,7 @@ def get_handler(order: int, issue: Optional[dict] = None, record: Optional[objec
         return MeetingHandler(int(order), str(getattr(record, "work_type", "") or "planning"))
     if kind == "structure":
         return StructureHandler(int(order))
-    # Faz işleyicileri iş türü şablonu olarak yeniden kullanılır (SCAFFOLD, DEVOPS, DOCS); düzeltme turları her zaman TaskHandler
+    # Phase handlers are reused as work-type templates (SCAFFOLD, DEVOPS, DOCS); fix rounds always use TaskHandler
     if kind == "task":
         wt = str(getattr(record, "work_type", "") or issue.get("work_type") or "").upper()
         role = str(issue.get("assignee") or "").upper()

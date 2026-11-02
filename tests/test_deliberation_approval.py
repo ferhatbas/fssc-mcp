@@ -1,4 +1,4 @@
-"""Müzakere: ajanlar ÖNERİ çıkarır, nihai karar yöneticinindir; revize turları ve geçmiş; onaylanan karar resmî kayda ve uygulama işine dönüşür."""
+"""Deliberation: agents produce PROPOSALS, the final decision belongs to the manager; revision rounds and history; an approved decision becomes an official record and an implementation task."""
 from server import sprint as SP
 from server.engine.api import LocalRunsApi
 
@@ -15,15 +15,15 @@ async def _opened(hub, title="Mimari"):
     return eng, sid
 
 
-async def test_ajan_konsensusu_oneridir_yonetici_onaylayana_kadar_nihai_degildir(hub):
+async def test_agent_consensus_is_a_proposal_not_final_until_manager_approves(hub):
     eng, sid = await _opened(hub)
     s = await eng.close(sid, {"chosen_plan_id": "A"})
     assert s["status"] == "AWAITING_APPROVAL" and s["chosen_plan_id"] is None and s["consensus_summary"]["decision"] == "PROPOSED_BY_CONSENSUS"
-    assert eng.history == []                                                         # nihai olmayan karar geçmişe "karar" diye girmez
+    assert eng.history == []                                                         # a non-final decision does not enter history as a "decision"
     assert s["approval_token"]
 
 
-async def test_revize_istegi_yeni_tur_acar_ve_bekleyen_istemciye_REVISE_doner(hub):
+async def test_revise_request_opens_new_round_and_pending_client_gets_REVISE(hub):
     eng, sid = await _opened(hub)
     await eng.close(sid, {"chosen_plan_id": "A"})
     api = LocalRunsApi(hub)
@@ -36,19 +36,19 @@ async def test_revize_istegi_yeni_tur_acar_ve_bekleyen_istemciye_REVISE_doner(hu
     assert rev["status"] == "REVISE" and "Mikroservis" in rev["feedback"]
     await eng.add_turn(sid, "ARCHITECT", "maliyet karşılaştırması", "PROPOSAL")
     again = await eng.close(sid, {"chosen_plan_id": "A"})
-    assert again["status"] == "AWAITING_APPROVAL" and again["round"] == 2                 # aynı oturumda yeniden öneri
+    assert again["status"] == "AWAITING_APPROVAL" and again["round"] == 2                 # re-proposal in the same session
 
 
-async def test_onay_nihai_karar_olur_resmi_kayit_ve_gecmis(hub):
+async def test_approval_becomes_final_decision_official_record_and_history(hub):
     eng, sid = await _opened(hub)
     await eng.close(sid, {"chosen_plan_id": "A"})
-    final = await eng.approve(sid, "B")                                                   # yönetici ajanların önerisinden farklı planı seçebilir
+    final = await eng.approve(sid, "B")                                                   # the manager may choose a plan different from the agents' proposal
     cs = final["consensus_summary"]
     assert final["status"] == "CONSENSUS_REACHED" and final["chosen_plan_id"] == "B" and cs["decision"] == "APPROVED_BY_USER" and cs["decision_ref"].startswith("DEC-")
     dec = next(d for d in SP.ensure_state(hub)["decisions"] if d["id"] == cs["decision_ref"])
     assert dec["human_approved"] is True and "Kafka" in dec["text"] and dec["alternatives"] == ["Plan A: Modüler Monolit"]
     assert [h["session_id"] for h in eng.history] == [sid]
-    # onaylanan karar sonradan yeniden tartışılabilir: revize geçmişten çıkarır, yeniden onaylanınca eklenir
+    # an approved decision can be debated again later: revise removes it from history, re-approval adds it back
     await eng.request_revision(sid, "Bütçe değişti, yeniden bakalım")
     assert eng.history == []
     await eng.close(sid, {"chosen_plan_id": "B"})
@@ -56,14 +56,14 @@ async def test_onay_nihai_karar_olur_resmi_kayit_ve_gecmis(hub):
     assert len(eng.history) == 1 and eng.history[0]["round"] == 2
 
 
-async def test_yeni_konu_acilinca_yarim_kalan_oturum_gecmiste_kalir(hub):
+async def test_new_topic_leaves_half_finished_session_in_history(hub):
     eng, sid = await _opened(hub, "Birinci konu")
     sid2 = eng.open({"title": "İkinci konu"})["session_id"]
     rows = {r["session_id"]: r for r in eng.history_list()}
     assert rows[sid]["status"] == "SUPERSEDED" and rows[sid2]["status"] == "ACTIVE" and len(rows) == 2
 
 
-async def test_onay_uygulama_isi_acar_acil_ise_calisan_sprinte_alir(hub):
+async def test_approval_opens_implementation_work_urgent_goes_into_running_sprint(hub):
     await hub.update_settings({"sprint": {"enabled": True}})
     eng, sid = await _opened(hub)
     await eng.close(sid, {"chosen_plan_id": "A"})
@@ -77,17 +77,17 @@ async def test_onay_uygulama_isi_acar_acil_ise_calisan_sprinte_alir(hub):
     assert (await LocalRunsApi(hub).choose_plan(sid2, "", apply="none"))["task"] is None
 
 
-def test_uclar_onay_revize_gecmis(client, hub):
+def test_endpoints_approve_revise_history(client, hub):
     eng = hub.deliberation_engine
     sid = eng.open({"title": "x"})["session_id"]
     r = client.post("/api/deliberation/revise", json={"session_id": sid, "feedback": ""})
-    assert r.status_code == 400                                                           # geri bildirim şart
+    assert r.status_code == 400                                                           # feedback is mandatory
     assert client.get("/api/deliberation/history").json()["sessions"][0]["session_id"] == sid
     assert client.get(f"/api/deliberation/session/{sid}").json()["session"]["session_id"] == sid
     assert client.get("/api/deliberation/session/YOK").status_code == 404
 
 
-def test_eski_otomatik_konsensus_yonetici_onayi_bekleyen_oneriye_doner(hub):
+def test_old_automatic_consensus_returns_to_proposal_awaiting_manager_approval(hub):
     eng = hub.deliberation_engine
     legacy = {"session_id": "DELIB-20260101000000", "title": "Eski", "spec_summary": "", "status": "CONSENSUS_REACHED", "messages": [], "chosen_plan_id": "A",
               "proposals": [{"id": "A", "title": "Plan A", "summary": "", "stack": [], "pros": [], "cons": [], "risk": "LOW", "recommended": True}],
@@ -96,10 +96,10 @@ def test_eski_otomatik_konsensus_yonetici_onayi_bekleyen_oneriye_doner(hub):
     eng.restore({"active": legacy, "history": [legacy, approved]})
     cur = eng.get_latest_session()
     assert cur["status"] == "AWAITING_APPROVAL" and cur["chosen_plan_id"] is None and cur["consensus_summary"]["proposed_plan_id"] == "A"
-    assert [h["session_id"] for h in eng.history] == ["DELIB-20260102000000"]                 # yalnızca insan onaylı karar nihai kalır
+    assert [h["session_id"] for h in eng.history] == ["DELIB-20260102000000"]                 # only a human-approved decision stays final
 
 
-async def test_sablon_muzakere_yigini_onayli_teknoloji_kararlarindan_turetir(hub):
+async def test_template_deliberation_stack_derives_from_approved_tech_decisions(hub):
     items = [{"id": "TR-1", "category": "backend", "value": "Node.js/NestJS", "status": "ONAYLANDI"},
              {"id": "TR-2", "category": "database", "value": "PostgreSQL (+PostGIS)", "status": "ONAYLANDI"},
              {"id": "TR-3", "category": "client", "value": "Web + mobile (both)", "status": "ONAYLANDI"}]
@@ -110,12 +110,12 @@ async def test_sablon_muzakere_yigini_onayli_teknoloji_kararlarindan_turetir(hub
     assert "FastAPI" not in text and "Pytest" not in text and "React 18" not in text
 
 
-async def test_onayli_karar_yoksa_sablon_eski_varsayilana_duser(hub):
+async def test_template_falls_back_to_old_default_without_approved_decision(hub):
     s = await hub.deliberation_engine.run_deliberation({"title": "X"}, None, delay_between_messages=0)
     assert "FastAPI" in s["consensus_summary"]["agreed_stack"][0]
 
 
-async def test_karar_plani_gorevleri_gecerli_adimin_arkasina_yonetici_onceligiyle_girer(hub, tmp_project):
+async def test_decision_plan_tasks_enter_behind_current_step_with_manager_priority(hub, tmp_project):
     from server import pipeline as P
     from server import sprint as SPR
     from server.runs import PipelineRun, StepRecord
@@ -132,14 +132,14 @@ async def test_karar_plani_gorevleri_gecerli_adimin_arkasina_yonetici_onceligiyl
     payload = {"backlog": [{"id": "T-1", "title": "Auth API", "role": "BACKEND_DEV", "acceptance_criteria": ["giriş çalışır"]},
                            {"id": "T-2", "title": "Giriş ekranı", "role": "FRONTEND_DEV", "depends_on": ["T-1"], "acceptance_criteria": ["form görünür"]}]}
     n = await P.expand_decision_plan(hub, run, plan, payload)
-    assert n == 2 and [s.role for s in run.steps[1:3]] == ["BACKEND_DEV", "FRONTEND_DEV"] and run.steps[3] is nxt              # bekleyen iş geriye kalır
+    assert n == 2 and [s.role for s in run.steps[1:3]] == ["BACKEND_DEV", "FRONTEND_DEV"] and run.steps[3] is nxt              # pending work remains
     ids = [s.issue_id for s in run.steps[1:3]]
     assert all(hub.jira_issues[i]["expedite"] == "now" and hub.jira_issues[i]["sprint"] == 1 and hub.jira_issues[i]["origin"] == "DECISION" for i in ids)
     assert set(ids) <= set(SPR.get_sprint(hub, 1)["committed_issue_ids"])
     assert await P.expand_decision_plan(hub, run, plan, {"backlog": []}) == 0
 
 
-async def test_sunucu_uretimli_oturumda_revize_turunu_sunucu_kendisi_uretir(hub):
+async def test_server_generated_session_generates_revision_round_itself(hub):
     import asyncio
     eng = hub.deliberation_engine
     eng.auto_round_delay = 0
@@ -154,8 +154,8 @@ async def test_sunucu_uretimli_oturumda_revize_turunu_sunucu_kendisi_uretir(hub)
         if eng.active_session.status == "AWAITING_APPROVAL":
             break
     cur = eng.get_session_dict(sid)
-    assert cur["status"] == "AWAITING_APPROVAL" and cur["approval_token"] and len(cur["messages"]) > before + 5      # yeni tur üretildi, yönetici onayına döndü
-    assert all("mobil" not in str(x).lower() for p in cur["proposals"] for x in p["stack"])                          # yığından mobil çıktı
+    assert cur["status"] == "AWAITING_APPROVAL" and cur["approval_token"] and len(cur["messages"]) > before + 5      # a new round was generated, back to manager approval
+    assert all("mobil" not in str(x).lower() for p in cur["proposals"] for x in p["stack"])                          # mobile came out of the stack
     assert any("test sunucu" in str(x).lower() for x in next(p for p in cur["proposals"] if p["id"] == "A")["stack"])
     final = await eng.approve(sid, "A")
     assert final["status"] == "CONSENSUS_REACHED"

@@ -1,8 +1,8 @@
-"""Toplantılar, soru kuyruğu ve karar kayıtları (F4, belge §3.3, §8, §10.4-§10.6).
+"""Meetings, the question queue and decision records (F4, document §3.3, §8, §10.4-§10.6).
 
-Toplantı, koşuya sunucunun eklediği `kind: meeting` adımıdır; istemci rollerin konuşma turlarını ve yapılandırılmış sonucu teslim eder
-(§10.5). Sunucu sonucu doğrular, kimlikleri (M-, DEC-, Q-, ADR) atar ve tutanağı, ADR'leri, soruları kendisi yazar — tutanağı LLM yazmaz.
-Turlar mevcut müzakere odası mekanizmasıyla (`server/deliberation.py`) yayınlanır; paralel bir toplantı motoru yoktur (A5).
+A meeting is a `kind: meeting` step the server adds to the run; the client delivers the roles' speaking turns and a structured result
+(§10.5). The server validates the result, assigns the ids (M-, DEC-, Q-, ADR) and writes the minutes, ADRs and questions itself — the LLM does not write the minutes.
+Turns are broadcast through the existing deliberation-room mechanism (`server/deliberation.py`); there is no parallel meeting engine (A5).
 """
 from __future__ import annotations
 
@@ -20,17 +20,17 @@ from .paths import hub_docs_path
 
 MEETING_TYPES = ("kickoff", "planning", "review-retro", "arch-review", "adhoc")
 QUESTION_CATEGORIES = ("TECHNOLOGY", "EXTERNAL_ACTION", "SCOPE", "DESIGN", "TASK_STUCK")
-BLOCKING_CATEGORIES = {"TECHNOLOGY", "EXTERNAL_ACTION", "TASK_STUCK"}      # ajan başka bir soruyu engelleyici yapamaz; sunucu kategoriden türetir
+BLOCKING_CATEGORIES = {"TECHNOLOGY", "EXTERNAL_ACTION", "TASK_STUCK"}      # the agent cannot make another question blocking; the server derives it from the category
 LEVELS = ("L0", "L1", "L2", "L3")
-# §3.5 bütçeleri; `question_timeout_s`: None = yöneticiyi bekler (L0-L1), N sn = süre dolunca varsayılan (L2), 0 = anında varsayılan (L3)
+# §3.5 budgets; `question_timeout_s`: None = waits for the manager (L0-L1), N s = default on timeout (L2), 0 = immediate default (L3)
 DEFAULT_BUDGET: Dict[str, int] = {"max_active_min_per_sprint": 900, "max_tokens_per_sprint": 8000000, "max_tokens_per_task": 400000,
                                   "max_steps_per_sprint": 100, "max_sprints": 20, "max_consecutive_failed_steps": 5, "stall_steps": 6, "warn_at_percent": 80}
-# G1: sıkı bitmişlik tanımı VARSAYILAN olarak açık (SKIPPED doğrulama ya da testsiz teslim bitmiş sayılmaz); L0/L1 ön ayarları bilinçli olarak kapatır
+# G1: strict definition of done is ON BY DEFAULT (SKIPPED verification or a delivery without tests does not count as done); the L0/L1 presets turn it off deliberately
 DEFAULT_AUTONOMY: Dict[str, Any] = {"question_timeout_s": None, "strict_dod": True, "budget": dict(DEFAULT_BUDGET),
                                     "retro": {"max_prompt_changes_per_sprint": 1}}
 PARTICIPANTS = ["SCRUM_MASTER", "PM", "ARCHITECT", "BACKEND_DEV", "FRONTEND_DEV", "QA", "DEVOPS", "PO"]
 RETRO_ACTION_TYPES = ("PROCESS", "PROMPT", "BACKLOG")
-# Seviye ön ayarları (§3.1): düğme anahtarları topluca yazar; doğruluk kaynağı anahtarların kendisidir
+# Level presets (§3.1): the switch writes the keys in bulk; the source of truth is the keys themselves
 PRESETS: Dict[str, Dict[str, Any]] = {
     "L0": {"approval_mode": "every_step", "commit_approval": "manual", "auto_chain": False, "question_timeout_s": None, "strict_dod": False},
     "L1": {"approval_mode": "critical_only", "commit_approval": "manual", "auto_chain": False, "question_timeout_s": None, "strict_dod": False},
@@ -44,10 +44,10 @@ def _now() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Otonomi ayarı ve soru deposu
+# Autonomy setting and question store
 # ---------------------------------------------------------------------------
 def sanitize_autonomy(raw: Any, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Geçersiz değer `fallback`te (yoksa varsayılanda) kalan değeri korur. `level` saklanmaz (ön ayar anahtarları yazar)."""
+    """An invalid value keeps the value in `fallback` (or the default). `level` is not stored (the preset writes the keys)."""
     raw = raw if isinstance(raw, dict) else {}
     base = fallback if isinstance(fallback, dict) else {}
     out: Dict[str, Any] = {
@@ -88,7 +88,7 @@ def autonomy(hub) -> Dict[str, Any]:
 
 
 def current_level(hub) -> str:
-    """Anahtarlardan türetilen seviye (L0-L3); ön ayara uymuyorsa CUSTOM."""
+    """Level (L0-L3) derived from the keys; CUSTOM if it matches no preset."""
     st = hub.get_settings() or {}
     a = sanitize_autonomy(st.get("autonomy"))
     sp = SP.cfg(hub)
@@ -100,7 +100,7 @@ def current_level(hub) -> str:
 
 
 def preset_updates(level: str) -> Dict[str, Any]:
-    """`update_settings` sözlüğü: seviye ön ayarının yazacağı anahtarlar."""
+    """`update_settings` dict: the keys the level preset will write."""
     p = PRESETS[level]
     return {"approval_mode": p["approval_mode"], "sprint": {"commit_approval": p["commit_approval"], "auto_chain": p["auto_chain"]},
             "autonomy": {"question_timeout_s": p["question_timeout_s"], "strict_dod": p["strict_dod"]}}
@@ -117,7 +117,7 @@ def store(hub) -> Dict[str, Any]:
 
 
 def all_questions(hub) -> List[Dict[str, Any]]:
-    """Toplantı soruları + teknoloji gereksinimlerinin soruları (F2) tek listede; Q kimlikleri proje genelinde tekildir."""
+    """Meeting questions + technology-requirement questions (F2) in a single list; Q ids are unique across the project."""
     out = list(store(hub)["questions"])
     req = hub.tech_requirements() if hasattr(hub, "tech_requirements") else None
     items = {it["id"]: it for it in (req or {}).get("items", [])}
@@ -150,7 +150,7 @@ def next_decision_id(hub) -> str:
 
 
 def deadline_for(hub, category: str, raised_at: str) -> Optional[str]:
-    """§3.3 madde 3-4: teknoloji/dış eylem sorusunda süre yoktur; diğerlerinde `question_timeout_s` None ise süresiz, N sn sonra, 0 hemen."""
+    """§3.3 items 3-4: no timeout for technology/external-action questions; for the others, if `question_timeout_s` is None indefinite, after N s, 0 immediate."""
     if category in BLOCKING_CATEGORIES:
         return None
     timeout = autonomy(hub)["question_timeout_s"]
@@ -160,7 +160,7 @@ def deadline_for(hub, category: str, raised_at: str) -> Optional[str]:
 
 
 # ---------------------------------------------------------------------------
-# Teslim zarfının doğrulanması (§10.5)
+# Validation of the delivery envelope (§10.5)
 # ---------------------------------------------------------------------------
 def normalize_payload(payload: Dict[str, Any], mtype: str, known_agents: List[str]) -> Dict[str, Any]:
     errors: List[str] = []
@@ -236,7 +236,7 @@ def normalize_payload(payload: Dict[str, Any], mtype: str, known_agents: List[st
 
 
 # ---------------------------------------------------------------------------
-# Teslim: tutanak, sorular, kararlar
+# Delivery: minutes, questions, decisions
 # ---------------------------------------------------------------------------
 def meeting_inputs(hub, mtype: str, n: int) -> List[str]:
     lines: List[str] = []
@@ -262,7 +262,7 @@ def meeting_inputs(hub, mtype: str, n: int) -> List[str]:
 
 
 async def deliver(hub, run, record, payload: Dict[str, Any], project_dir: str) -> Dict[str, Any]:
-    """Doğrulanmış toplantı çıktısını işler: oturum turları, sorular, kararlar, tutanak. Toplantı kaydını döner."""
+    """Processes the validated meeting output: session turns, questions, decisions, minutes. Returns the meeting record."""
     mtype = record.work_type or "planning"
     n = int(record.sprint or SP.last_sprint_number(hub) or 1)
     data = normalize_payload(payload, mtype, list(hub.agents.keys()))
@@ -312,7 +312,7 @@ async def deliver(hub, run, record, payload: Dict[str, Any], project_dir: str) -
 
 
 def _dump_jsonl(project_dir: str, m: Dict[str, Any]) -> None:
-    """`.fs-workspace/meetings/<id>.jsonl`: tur dökümü (git dışı, §5.4)."""
+    """`.fs-workspace/meetings/<id>.jsonl`: turn transcript (outside git, §5.4)."""
     try:
         base = os.path.join(project_dir, ".fs-workspace", "meetings")
         os.makedirs(base, exist_ok=True)
@@ -324,7 +324,7 @@ def _dump_jsonl(project_dir: str, m: Dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tutanak (§10.5)
+# Minutes (§10.5)
 # ---------------------------------------------------------------------------
 def render_minutes(hub, m: Dict[str, Any]) -> str:
     docs_rel = hub_docs_path(hub, "", m.get("project_dir"))
@@ -400,7 +400,7 @@ def render_minutes(hub, m: Dict[str, Any]) -> str:
               tx("Taahhüt kesinleşince görev adımları sunucu tarafından kuyruğa alınır.") if m["commitment"] else tx("Sprint kapanışı sunucu tarafından yapılır; taşınan işler sonraki planlamaya girer."),
               "", tx("_Bu tutanak sunucu tarafından yapılandırılmış sonuçtan üretildi ({docs})._", docs=docs_rel)]
     from . import guard as G
-    return G.redact("\n".join(lines)) + "\n"      # şartnamedeki/konuşmadaki gizli değerler tutanağa kopyalanmaz (§12 madde 4)
+    return G.redact("\n".join(lines)) + "\n"      # secret values in the spec/conversation are not copied into the minutes (§12 item 4)
 
 
 async def write_minutes(hub, m: Dict[str, Any]) -> None:
@@ -412,7 +412,7 @@ async def write_minutes(hub, m: Dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Soru yaşam döngüsü: cevap, varsayılan, değiştirme (§3.3)
+# Question lifecycle: answer, default, override (§3.3)
 # ---------------------------------------------------------------------------
 def open_blocking(hub) -> List[Dict[str, Any]]:
     return [q for q in store(hub)["questions"] if q["status"] == "OPEN" and q["blocking"]]
@@ -427,7 +427,7 @@ def _find(hub, qid: str) -> Dict[str, Any]:
 
 async def open_system_question(hub, *, category: str, raised_by: str, text: str, options: List[Dict[str, str]], recommended: str, rationale: str,
                                action: Optional[Dict[str, Any]] = None, sprint: Optional[int] = None, adr: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """Toplantı dışında sunucunun açtığı soru (ör. izin listesi dışı komut, §12 madde 1). Aynı eylem için açık soru varsa yenisini açmaz."""
+    """A question the server opens outside a meeting (e.g. a command outside the allow list, §12 item 1). If an open question exists for the same action no new one is opened."""
     if action and any(q["status"] == "OPEN" and q.get("action") == action for q in store(hub)["questions"]):
         return None
     raised = _now()
@@ -445,7 +445,7 @@ async def open_system_question(hub, *, category: str, raised_by: str, text: str,
 
 
 async def _apply_action(hub, q: Dict[str, Any]) -> None:
-    """Cevaba bağlı sunucu eylemi: `allow_command` A → komut öneki izin listesine eklenir ve doğrulama komutu ayarlara yazılır."""
+    """Server action tied to the answer: `allow_command` A → the command prefix is added to the allow list and the verification command is written to the settings."""
     act = q.get("action") or {}
     if act.get("type") == "stuck_task":
         from . import stuck
@@ -478,10 +478,10 @@ async def _apply_action(hub, q: Dict[str, Any]) -> None:
 
 
 async def _decide(hub, q: Dict[str, Any], key: str, by: str, status: str) -> None:
-    """Kararı ve ADR'yi üretir. TECHNOLOGY ADR'si hiçbir zaman VARSAYIM olmaz."""
+    """Produces the decision and the ADR. A TECHNOLOGY ADR is never an ASSUMPTION."""
     opt = next(o for o in q["options"] if o["key"] == key)
     dec = {"id": next_decision_id(hub), "text": f"{q['text']} → {opt['label']}", "meeting": q["meeting_id"], "sprint": q["sprint"], "adr": None, "question": q["id"],
-           # §12 madde 9: insan onayı olmadan verilen her karar neden ve alternatifleriyle kaydedilir
+           # §12 item 9: every decision made without human approval is recorded with its reason and alternatives
            "decided_by": by, "basis": q["rationale"], "alternatives": [o["label"] for o in q["options"] if o["key"] != key],
            "human_approved": status in ("ANSWERED", "OVERRIDDEN")}
     SP.ensure_state(hub)["decisions"].append(dec)
@@ -511,8 +511,8 @@ CUSTOM_MAX_CHARS = 500
 
 
 async def answer_question(hub, qid: str, key: str, by: str = "MANAGER", custom_text: Optional[str] = None) -> Dict[str, Any]:
-    """Yönetici cevabı. `DEFAULTED` bir soruya farklı cevap → OVERRIDDEN: eski ADR YERİNİ ALDI, değişiklik görevi açılır; aynı cevap VARSAYIM'ı onaylar.
-    `custom_text`: seçeneklerin dışında serbest metin cevap; 'Diğer' (key CUSTOM) seçeneği olarak kaydedilir ve karar/ADR'de metin aynen görünür."""
+    """Manager answer. A different answer to a `DEFAULTED` question → OVERRIDDEN: the old ADR is SUPERSEDED and a change task is opened; the same answer confirms the ASSUMPTION.
+        `custom_text`: a free-text answer outside the options; recorded as the 'Other' option (key CUSTOM) and the text appears verbatim in the decision/ADR."""
     q = _find(hub, qid)
     if custom_text is not None:
         text = str(custom_text).strip()
@@ -566,7 +566,7 @@ async def answer_question(hub, qid: str, key: str, by: str = "MANAGER", custom_t
 
 
 async def expire_questions(hub) -> List[str]:
-    """Süresi dolan teknoloji dışı soruları önerilen cevapla `DEFAULTED` yapar (VARSAYIM ADR'si). Teknoloji sorusu hiçbir zaman süreyle geçilmez."""
+    """Marks expired non-technology questions `DEFAULTED` with the recommended answer (ASSUMPTION ADR). A technology question is never passed by timeout."""
     out: List[str] = []
     now = datetime.now(timezone.utc)
     for q in store(hub)["questions"]:
@@ -585,12 +585,12 @@ async def expire_questions(hub) -> List[str]:
 
 
 async def _release_gate_if_clear(hub) -> None:
-    """Engelleyici soru kalmadıysa bekleyen 'questions' kapısını çöz."""
+    """If no blocking question remains, resolves the pending 'questions' gate."""
     pending = hub.pending_step_approval or {}
     if pending.get("kind") == "questions" and hub.approval_token and not open_blocking(hub):
         hub.gate.resolve(hub.approval_token, "PROCEED")
     if not open_blocking(hub):
-        # Sprint ortasında açılan engelleyici soru (koşu duraklatılmıştı): cevaplanınca sprint kendiliğinden sürer
+        # Blocking question opened mid-sprint (the run had been paused): once answered the sprint resumes by itself
         from . import driver as DRV
         for sp in SP.ensure_state(hub)["sprints"]:
             if sp["status"] == "BLOCKED" and (sp.get("blocked") or {}).get("reason") == "BLOCKING_QUESTION":

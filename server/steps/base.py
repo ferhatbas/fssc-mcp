@@ -1,13 +1,13 @@
 """
-StepHandler temel sınıfları.
+StepHandler base classes.
 
-Her adım işleyicisi üç şeyi bilir:
-1. Prompt üretimi (`build_user_prompt`, `output_contract`) — MCP istemcisine (Claude Desktop /
-   Antigravity) verilecek bağlam ve JSON çıktı sözleşmesi.
-2. Şablon çıktısı (`template_output`) — çevrimdışı/demo modunda LLM yerine geçen hazır A2A zarfı.
-3. Yorumlama (`render`) — doğrulanmış zarfı artefaktlara, olaylara ve özet bilgiye çevirir.
+Every step handler knows three things:
+1. Prompt generation (`build_user_prompt`, `output_contract`) — the context and JSON output contract given to the MCP client (Claude Desktop /
+   Antigravity).
+2. Template output (`template_output`) — the ready-made A2A envelope that stands in for the LLM in offline/demo mode.
+3. Interpretation (`render`) — turns the validated envelope into artifacts, events and summary information.
 
-Dosya yazımı, Jira/kanban güncellemesi ve onay kapısı `server/pipeline.py`'de motor bağımsız yapılır.
+File writing, Jira/kanban updates and the approval gate are done engine-independently in `server/pipeline.py`.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from ..runs import PipelineRun, StepRecord
 
 
 def openapi_digest(raw: str, limit: int = 7000) -> str:
-    """OpenAPI JSON'unun okunur özeti: her uç nokta (yöntem, yol, özet) ve şema adları. Geçersiz JSON ya da uç nokta yoksa boş döner (çağıran kısaltmaya düşer)."""
+    """A readable summary of the OpenAPI JSON: every endpoint (method, path, summary) and schema names. Returns empty for invalid JSON or no endpoints (the caller falls back to truncation)."""
     try:
         import json as _json
         doc = _json.loads(raw)
@@ -46,9 +46,9 @@ def openapi_digest(raw: str, limit: int = 7000) -> str:
 
 
 def spec_excerpt(spec: str, query: str, budget: int) -> str:
-    """Şartnamenin görevle ilgili kısmı. Şartname bütçeye sığıyorsa olduğu gibi döner; sığmıyorsa girişi (ilk ~1500 karakter) +
-    görev metniyle en çok örtüşen bölümleri bütçe dolana dek alır, kalan bölümlerin başlıklarını listeler (hiçbir şey sessizce kesilmez).
-    Her adımda yüzlerce KB şartnameyi taşımak hem istemci bağlamını doldurur hem de ajanın odağını dağıtır."""
+    """The part of the spec relevant to the task. If the spec fits the budget it is returned as is; otherwise it takes the intro (first ~1500 characters) +
+        the sections that overlap most with the task text until the budget is full, and lists the headings of the remaining sections (nothing is silently cut).
+        Carrying hundreds of KB of spec at every step both fills the client context and distracts the agent."""
     spec = str(spec or "")
     if budget <= 0 or len(spec) <= budget:
         return spec
@@ -100,7 +100,7 @@ class StepContext:
 
     @property
     def docs_root(self) -> str:
-        """Bu projenin belge klasörü (`FS-docs`, eski düzende `docs`); bkz. server/paths.py."""
+        """This project's documentation folder (`FS-docs`, `docs` in the old layout); see server/paths.py."""
         try:
             setting = _docs_setting(self.hub.get_settings())
         except Exception:
@@ -109,7 +109,7 @@ class StepContext:
 
     @property
     def reports_dir(self) -> str:
-        """E2E özeti gibi çıktıların klasörü: düz düzende `reports`, apps düzeninde `<docs>/reports`."""
+        """Folder for outputs such as the E2E summary: `reports` in the flat layout, `<docs>/reports` in the apps layout."""
         try:
             lay = _layout_of(self.hub)
         except Exception:
@@ -117,7 +117,7 @@ class StepContext:
         return _reports_dir(lay, self.docs_root)
 
     def r(self, value: Any) -> Any:
-        """`<docs>` ve `<reports>` belirteçlerini bu projenin klasörleriyle çözer (metin/liste/sözlük)."""
+        """Resolves the `<docs>` and `<reports>` placeholders with this project's folders (text/list/dict)."""
         return resolve_tokens(value, self.docs_root, {"<reports>": self.reports_dir})
 
     @property
@@ -132,7 +132,7 @@ class StepContext:
     def title(self) -> str:
         return self.issue.get("title", f"Task {self.order}")
     def read_artifact(self, relative_path: str, max_chars: int = 12000) -> Optional[str]:
-        """Önceki adımların proje diskine yazdığı bir dosyayı okur (yoksa None)."""
+        """Reads a file that earlier steps wrote to the project disk (None if missing)."""
         path = os.path.join(self.project_dir, self.r(relative_path))
         if not os.path.isfile(path):
             return None
@@ -142,7 +142,7 @@ class StepContext:
             if len(data) > max_chars and relative_path.endswith("openapi_spec.json"):
                 digest = openapi_digest(data)
                 if digest:
-                    return digest                      # sözleşmenin ortasından kesmek yerine tüm uç noktaların özeti (tam dosya projede)
+                    return digest                      # a summary of all endpoints instead of cutting in the middle of the contract (the full file is in the project)
             return data[:max_chars] + (tx("\n... (kısaltıldı)") if len(data) > max_chars else "")
         except Exception:
             return None
@@ -156,13 +156,13 @@ class StepContext:
         return out
 
     # ------------------------------------------------------------------
-    # Tam yaşam döngüsü yardımcıları: proje ağacı, bütçeli dosya okuma, koşu özeti
+    # Full lifecycle helpers: project tree, budgeted file reading, run summary
     # ------------------------------------------------------------------
     IGNORED_DIRS = {"node_modules", ".git", ".venv", "venv", "env", "__pycache__", "dist", "build", ".fs-workspace",
                     ".pytest_cache", ".mypy_cache", "coverage", ".next", "vendor", "target", ".idea", ".vscode", ".pytest_data"}
 
     def project_tree(self, max_entries: int = 220, max_depth: Optional[int] = None) -> List[str]:
-        """Proje klasörünün (gürültü dizinleri hariç) göreli dosya listesi; sınırlı sayıda. apps düzeninde `apps/<uygulama>/` iki seviye ekler."""
+        """Relative file list of the project folder (excluding noise directories); limited in number. In the apps layout `apps/<app>/` adds two levels."""
         if max_depth is None:
             try:
                 max_depth = 6 if _is_apps(_layout_of(self.hub)) else 4
@@ -187,7 +187,7 @@ class StepContext:
         return out
 
     def read_files_budget(self, relative_paths: List[str], total_budget: int = 24000, per_file: int = 9000) -> Dict[str, str]:
-        """Birden çok dosyayı toplam karakter bütçesine sadık kalarak okur (var olanlar)."""
+        """Reads several files (those that exist) staying within the total character budget."""
         out: Dict[str, str] = {}
         remaining = total_budget
         for rel in relative_paths:
@@ -201,7 +201,7 @@ class StepContext:
         return out
 
     def project_snapshot_md(self, max_entries: int = 160) -> str:
-        """Mevcut proje durumunun (var olan proje / önceki adımlar) Markdown özeti."""
+        """Markdown summary of the current project state (existing project / earlier steps)."""
         tree = self.project_tree(max_entries=max_entries)
         if not tree:
             return ""
@@ -218,8 +218,8 @@ class StepContext:
         return "\n".join(lines)
 
     def run_summary_md(self, recent: int = 15, max_failed: int = 20) -> str:
-        """Koşunun o ana kadarki adımlarının kısa tablosu. Uzun koşuda (yüzlerce adım) tamamı bağlamı doldurur: başarısız/reddedilen adımlar (en çok `max_failed`) ve
-        son `recent` adım satır satır, öncekiler tür/ajan sayımları olarak özetlenir (hiçbir şey sessizce atılmaz: sayım ve atlanan aralık yazılır)."""
+        """Short table of the run's steps so far. In a long run (hundreds of steps) all of it would fill the context: failed/rejected steps (at most `max_failed`) and
+                the last `recent` steps are listed line by line, earlier ones are summarized as kind/agent counts (nothing is silently dropped: the counts and the skipped range are written)."""
         done = [s for s in self.run.steps if s.status in ("DONE", "FAILED", "REJECTED")]
         if not done:
             return ""
@@ -310,7 +310,7 @@ Kurallar: `files[].path` yalnızca proje kökü altında göreli olmalı ('..' y
 
 
 class StepHandler:
-    """Bir Jira adımının davranışı. Alt sınıflar sınıf niteliklerini ve üç metodu doldurur."""
+    """Behavior of a Jira step. Subclasses fill in the class attributes and the three methods."""
 
     order: int = 0
     agent_id: str = "PM"
@@ -320,34 +320,34 @@ class StepHandler:
     server_side: bool = False
     estimated_tokens: int = 200
     title: str = ""
-    # (thinking, what_doing, what_next) — START_THINKING olayı için
+    # (thinking, what_doing, what_next) — for the START_THINKING event
     thinking: tuple = (N_("Görevi analiz ediyorum."), N_("Görev üzerinde çalışıyor"), N_("Sonraki adıma devredecek"))
 
     def thinking_for(self, ctx: "StepContext") -> tuple:
-        """START_THINKING olayının (düşünce, ne yapıyor, sırada) metni; sprint kipi gibi bağlama göre işleyici geçersiz kılabilir.
-        Sınıf düzeyindeki (N_ ile işaretli) demet çağrı anında çevrilir; örnekte (`__init__`) zaten çevrilmiş kurulan demet olduğu gibi döner."""
+        """Text of the START_THINKING event (thinking, what it is doing, what is next); a handler may override it depending on context, such as sprint mode.
+                The class-level tuple (marked with N_) is translated at call time; on an instance (`__init__`) the already-translated tuple that was set is returned as is."""
         own = self.__dict__.get("thinking")
         if own is not None:
             return own
         return tuple(tx(t) for t in self.thinking)
 
     def display_title(self, ctx: "StepContext") -> str:
-        """Canlı akışta ve olaylarda görünen görev başlığı (varsayılan: Jira maddesinin başlığı)."""
+        """Task title shown in the live stream and events (default: the Jira item's title)."""
         return ctx.title
-    # Rol için istenen ek payload alanları (dokümantasyon amaçlı JSON şeması metni)
+    # Extra payload fields requested for the role (JSON schema text for documentation purposes)
     payload_schema: Dict[str, Any] = {}
-    # Kullanıcı bağlamına eklenecek önceki artefakt dosyaları
+    # Earlier artifact files to add to the user context
     prior_files: List[str] = []
-    # Tam yaşam döngüsü: adımdan sonra sunucu doğrulaması (test/build) ve SCM commit'i koşsun mu
+    # Full lifecycle: should server verification (test/build) and the SCM commit run after the step
     verify_after: bool = False
     commit_after: bool = False
-    # Bu belgeler olmadan teslim kabul edilmez: (belirteçli yol, en az karakter). Boş/sahte teslim adımı bitirmesin (saha notu D1)
+    # A delivery is not accepted without these documents: (placeholder path, minimum characters). An empty/fake delivery must not finish the step (field note D1)
     required_files: tuple = ()
-    # Kullanıcı bağlamına girecek şartname bütçesi (karakter): aşılırsa görevle ilgili bölümler seçilir. None = tamamı (PM / Mimar şartnameyi bütünüyle okur)
+    # Spec budget (characters) that goes into the user context: if exceeded, task-relevant sections are selected. None = all (PM / Architect read the spec in full)
     spec_budget: Optional[int] = 6000
 
     # ------------------------------------------------------------------
-    # Prompt üretimi
+    # Prompt generation
     # ------------------------------------------------------------------
     def build_user_prompt(self, ctx: StepContext) -> str:
         parts = [
@@ -401,7 +401,7 @@ class StepHandler:
         )
 
     # ------------------------------------------------------------------
-    # Şablon (çevrimdışı) çıktısı
+    # Template (offline) output
     # ------------------------------------------------------------------
     def envelope(self, ctx: StepContext, payload: Dict[str, Any], tokens: Optional[int] = None,
                  current_file: Optional[str] = None, status: str = "SUCCESS") -> Dict[str, Any]:
@@ -425,16 +425,16 @@ class StepHandler:
         raise NotImplementedError
 
     # ------------------------------------------------------------------
-    # Yorumlama
+    # Interpretation
     # ------------------------------------------------------------------
     def missing_required_files(self, ctx: StepContext, files: List[Dict[str, Any]]) -> List[str]:
-        """`required_files` içinde teslimde bulunmayan, boş ya da (JSON ise) ayrıştırılamayan belgelerin hata iletileri."""
+        """Error messages for documents in `required_files` that are missing from the delivery, empty, or (if JSON) cannot be parsed."""
         if not self.required_files or getattr(ctx.record, "kind", "phase") != "phase":
-            return []                                             # yalnızca faz teslimi; devam (structure) ve düzeltme adımları belge yazmaz
+            return []                                             # phase delivery only; continuation (structure) and fix steps do not write documents
         def norm(p: Any) -> str:
             return str(p).replace("\\", "/").lstrip("./").lower()
         have = {norm(ctx.r(str(f["path"]))): str(f.get("content") or "") for f in (files or []) if isinstance(f, dict) and f.get("path")}
-        by_name = {p.rsplit("/", 1)[-1]: c for p, c in have.items()}           # belge klasörü adı farklı yazılmışsa (docs/ ~ FS-docs/) dosya adıyla eşleşir
+        by_name = {p.rsplit("/", 1)[-1]: c for p, c in have.items()}           # if the docs folder name is written differently (docs/ ~ FS-docs/) it is matched by file name
         problems: List[str] = []
         for token_path, min_chars in self.required_files:
             want = ctx.r(token_path)

@@ -1,5 +1,5 @@
 """
-Test profilleri CRUD ve yalnızca-test pipeline'ı (Playwright stub'lanır; CI'da Chromium yok).
+Test profiles CRUD and the tests-only pipeline (Playwright is stubbed; there is no Chromium in CI).
 """
 
 import pytest
@@ -32,7 +32,7 @@ async def test_profiles_crud(hub):
 
 
 def _write_passing_pytest_project(project_dir: str) -> None:
-    """Gerçek bir pytest projesi: boş requirements.txt + geçen bir test (doğrulama paketi bunu GERÇEKTEN koşar)."""
+    """A real pytest project: empty requirements.txt + a passing test (the verification suite REALLY runs this)."""
     import os
     os.makedirs(os.path.join(project_dir, "tests"), exist_ok=True)
     with open(os.path.join(project_dir, "requirements.txt"), "w", encoding="utf-8") as f:
@@ -42,17 +42,17 @@ def _write_passing_pytest_project(project_dir: str) -> None:
 
 
 @pytest.mark.parametrize("pw_status,with_tests,expected_jira7,expected_jira6,expected_task_state,expected_verification", [
-    # QA doğrulama paketi gerçekten geçti + E2E geçti → süit RELEASED
+    # QA verification suite really passed + E2E passed -> suite RELEASED
     ("PASSED", True, "DONE", "DONE", "RELEASED", "PASSED"),
-    # Doğrulama komutu yok → QA SKIPPED (hiçbir şey denetlenmedi): E2E geçse de süit RELEASED olmaz, JIRA-6 DONE sayılmaz (G0: sahte yeşil yok)
+    # No verification command -> QA SKIPPED (nothing was checked): even if E2E passes the suite is not RELEASED, JIRA-6 does not count as DONE (G0: no fake green)
     ("PASSED", False, "DONE", "IN_PROGRESS", "QA_TESTING", "SKIPPED"),
-    # E2E kaldı → JIRA-7 kapanmaz
+    # E2E failed -> JIRA-7 does not close
     ("FAILED", True, "IN_PROGRESS", "DONE", "QA_TESTING", "PASSED"),
 ])
 async def test_tests_only_pipeline_runs_real_verification_and_propagates_status(
     hub, tmp_project, monkeypatch, pw_status, with_tests, expected_jira7, expected_jira6, expected_task_state, expected_verification
 ):
-    """B3 + G0: QA kısmı projenin doğrulama paketini gerçekten koşar; Playwright başarısızsa JIRA-7 DONE olmamalı ve olay FAILED yayınlanmalı."""
+    """B3 + G0: the QA part really runs the project's verification suite; if Playwright fails JIRA-7 must not be DONE and the event must be published as FAILED."""
     if with_tests:
         _write_passing_pytest_project(tmp_project)
 
@@ -83,14 +83,14 @@ async def test_tests_only_pipeline_runs_real_verification_and_propagates_status(
     assert hub.jira_issues["JIRA-6"]["status"] == expected_jira6
     assert hub.tasks["TEST-SUITE-RUN"]["state"] == expected_task_state
 
-    # QA raporu gerçek sonuçtan yazılır; sabit "6/6 BAŞARILI" metni yoktur
+    # the QA report is written from the real result; there is no fixed "6/6 BAŞARILI" text
     import os
     from server.paths import hub_docs_path
     report_path = os.path.join(tmp_project, *hub_docs_path(hub, "QA_REPORT.md", tmp_project).split("/"))
     text = open(report_path, encoding="utf-8").read()
     assert "6/6" not in text and expected_verification in text
     if with_tests:
-        assert "pytest" in text   # koşan komut raporda
+        assert "pytest" in text   # the command that ran is in the report
 
     qa_events = [e for e in hub.events if e["from_agent"] == "QA" and e["action"] != "START_STANDALONE_QA_RUN"]
     assert qa_events and qa_events[-1]["status"] == ("SUCCESS" if expected_verification == "PASSED" else "IN_PROGRESS")
@@ -100,7 +100,7 @@ async def test_tests_only_pipeline_runs_real_verification_and_propagates_status(
 
 
 async def test_playwright_runner_reports_failure_when_engine_unavailable(monkeypatch, tmp_path):
-    """Gerçek Playwright motoru: import başarısızsa SKIPPED, çalışma hatası FAILED olmalı (asla PASSED değil)."""
+    """The real Playwright engine: SKIPPED if the import fails, FAILED on a runtime error (never PASSED)."""
     import builtins
     import server.playwright_tester as pw
 

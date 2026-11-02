@@ -1,6 +1,6 @@
 """
-G3 — Sürücü ve dayanıklılık: koşu kilidi, doğrulama kalp atışı, atlanan adımlar, proxy zaman aşımı, timeout_default taahhüt,
-acil girdi → adhoc toplantı ve kapsam değişikliği, bozuk kayıt dosyasından kurtarma, otomatik runner ve kurulum durumu.
+G3 — Driver and resilience: run lock, verification heartbeat, skipped steps, proxy timeout, timeout_default commitment,
+urgent input → adhoc meeting and scope change, recovery from a corrupt registry file, auto runner and setup status.
 """
 import asyncio
 import json
@@ -48,7 +48,7 @@ async def test_concurrent_submits_are_serialized_by_the_run_lock(hub, tmp_projec
     await api.next_step(rid, CLIENT)
     env = _env("PM", "ARCHITECT", "TASK_DISPATCH", [{"path": "FS-docs/PRD.md", "content": "# PRD\n"}])
     a, b = await asyncio.gather(api.submit_result(rid, 1, env, client=CLIENT), api.submit_result(rid, 1, env, client=CLIENT))
-    assert sorted([a["status"], b["status"]]) == ["NEXT", "REJECTED"]       # ikinci teslim 'sıra uyuşmuyor' alır, çift ilerleme yok
+    assert sorted([a["status"], b["status"]]) == ["NEXT", "REJECTED"]       # the second delivery gets 'order mismatch', no double progress
     assert hub.runs[rid].cursor == 1 and hub.runs[rid].steps[0].status == "DONE"
 
 
@@ -73,7 +73,7 @@ async def test_heartbeat_touches_the_run_during_long_verification(client, hub, t
     res = client.post(f"/api/runs/{run['run_id']}/steps/3/result",
                       json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_CODE", [{"path": "src/a.py", "content": "x = 1\n"}]), "client": CLIENT}).json()
     assert res["verification"]["status"] == "PASSED"
-    assert len(set(seen)) >= 3       # last_seen doğrulama sürerken birden çok kez güncellendi
+    assert len(set(seen)) >= 3       # last_seen was updated several times while verification was running
 
 
 async def test_proxy_read_timeout_covers_long_verifications():
@@ -86,7 +86,7 @@ async def test_proxy_read_timeout_covers_long_verifications():
 
 
 # ---------------------------------------------------------------------------
-# timeout_default taahhüt (§7.5)
+# timeout_default commitment (§7.5)
 # ---------------------------------------------------------------------------
 def test_timeout_default_commit_is_finalized_by_the_server_after_the_deadline(client, hub):
     _sprint_settings(client, commit_approval="timeout_default", max_tasks=50, auto_chain=False)
@@ -111,7 +111,7 @@ def test_timeout_default_with_zero_timeout_commits_immediately(client, hub):
 
 
 # ---------------------------------------------------------------------------
-# Acil girdi → adhoc toplantı → kapsam değişikliği (§8.4)
+# Urgent input → adhoc meeting → scope change (§8.4)
 # ---------------------------------------------------------------------------
 async def _sprint_fixture(hub):
     await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 3}})
@@ -140,11 +140,11 @@ async def test_urgent_input_schedules_adhoc_meeting_and_applies_scope_change(hub
     assert info and info["inserted"] is True and info["sprint"] == 1
     meeting = run.steps[2]
     assert meeting.kind == "meeting" and meeting.work_type == "adhoc" and meeting.sprint == 1
-    assert run.manager_notes[-1]["text"].startswith("ACİL GİRDİ:") and run.manager_notes[-1]["urgent"] is False     # koşu DURMAZ
+    assert run.manager_notes[-1]["text"].startswith("ACİL GİRDİ:") and run.manager_notes[-1]["urgent"] is False     # the run does NOT stop
     assert sp["scope_changes"][-1]["source"] == "urgent_input" and any(e["action"] == "URGENT_INPUT" for e in hub.events)
-    assert (await SPF.schedule_adhoc(hub, "ikinci acil not"))["inserted"] is False     # bekleyen adhoc varsa yenisi eklenmez
+    assert (await SPF.schedule_adhoc(hub, "ikinci acil not"))["inserted"] is False     # if an adhoc is pending, no new one is added
 
-    # Toplantı promptu acil girdiyi, başlamış/başlamamış işleri ve backlog adaylarını gösterir
+    # The meeting prompt shows the urgent input, started/unstarted work and backlog candidates
     from server import pipeline as P
     from server.steps.flow import MeetingHandler
     ctx = P.make_context(hub, run, meeting)
@@ -153,7 +153,7 @@ async def test_urgent_input_schedules_adhoc_meeting_and_applies_scope_change(hub
     assert "JIRA-12 · İş JIRA-12 · BACKEND_DEV · BAŞLADI" in prompt and "JIRA-13 · İş JIRA-13 · BACKEND_DEV · başlamadı" in prompt
     assert "JIRA-14" in prompt and "Backlog adayları" in prompt
 
-    # Toplantı sonucu: başlamamış JIRA-13 kapsam dışı, JIRA-14 taahhüde; başlamış JIRA-12'ye dokunulmaz
+    # Meeting result: unstarted JIRA-13 out of scope, JIRA-14 committed; started JIRA-12 is untouched
     run.cursor = 2
     out = await SPF.apply_adhoc(hub, run, meeting, {"commitment": {"out_of_scope": [{"issue_id": "JIRA-13", "reason": "webhook öne alındı"},
                                                                                      {"issue_id": "JIRA-12", "reason": "başlamış; reddedilmeli"}],
@@ -172,7 +172,7 @@ async def test_urgent_input_without_sprint_run_returns_none(hub):
 
 
 # ---------------------------------------------------------------------------
-# Bozuk kayıt dosyası: .corrupt kopyası + .bak'tan kurtarma
+# Corrupt registry file: .corrupt copy + recovery from .bak
 # ---------------------------------------------------------------------------
 async def test_corrupt_registry_is_backed_up_and_recovered_from_bak(tmp_path):
     reg = tmp_path / "history" / "registry.json"
@@ -207,7 +207,7 @@ async def test_corrupt_registry_without_backup_starts_empty_but_keeps_the_corrup
 
 
 # ---------------------------------------------------------------------------
-# Otomatik runner (Desktop zamanlanmış görevinin sunucu tarafı karşılığı) ve kurulum durumu
+# Auto runner (server-side counterpart of the Desktop scheduled task) and setup status
 # ---------------------------------------------------------------------------
 async def test_auto_runner_starts_a_session_only_when_work_is_claimable(client, hub, tmp_project, tmp_path, monkeypatch):
     script = tmp_path / "fake_claude.py"
@@ -229,12 +229,12 @@ async def test_auto_runner_starts_a_session_only_when_work_is_claimable(client, 
             break
         await asyncio.sleep(0.05)
     assert b.state["running"] is False and b.state["session_id"] == "fake-sess-1"
-    # İş yokken oturum açılmaz
+    # no session is opened when there is no work
     hub.runs[run["run_id"]].finish("CANCELLED")
     await hub.update_settings({"sprint": {"enabled": False}})
     st2 = await b.auto_tick()
     assert st2["last_reason"] == "NO_WORK" and st2["starts"] == 1
-    # Kapatınca döngü durur
+    # closing it stops the loop
     off = client.post("/api/settings/claude", json={"auto_runner": False}).json()
     assert off["auto_runner"]["enabled"] is False
     setup = client.get("/api/runner/setup").json()
@@ -264,13 +264,13 @@ async def test_urgent_manager_input_opens_a_task_and_expedites_it_into_the_runni
     task = out["task"]
     issue = hub.jira_issues[task["issue_id"]]
     assert task["role"] == "DEVOPS" and issue["kind"] == "task" and issue["origin"] == "MANAGER" and issue["work_type"] == "DEVOPS" and issue["priority"] == "P0"
-    assert issue["needs_grooming"] and issue["acceptance_criteria"]                                 # taslak kabul kriteri
+    assert issue["needs_grooming"] and issue["acceptance_criteria"]                                 # draft acceptance criterion
     assert task["expedite"]["mode"] == "now" and issue["sprint"] == 1 and task["issue_id"] in sp["committed_issue_ids"]
     ids = [s.issue_id for s in run.steps]
-    assert task["issue_id"] in ids and ids.index(task["issue_id"]) < ids.index("JIRA-6")           # geçerli adımdan sonra, faz adımlarından önce
+    assert task["issue_id"] in ids and ids.index(task["issue_id"]) < ids.index("JIRA-6")           # after the current step, before the phase steps
     assert "Backlog'a iş açıldı" in out["message"] and out["adhoc"]
     again = await LocalRunsApi(hub).add_manager_input("Backend projeyi docker container içine alalım dev olarak, port 5050 olsun", urgent=False)
-    assert again["task"]["existing"] is True                                                         # aynı girdi ikinci iş açmaz
+    assert again["task"]["existing"] is True                                                         # the same input does not open a second task
 
 
 async def test_non_urgent_manager_input_is_visible_on_the_board_immediately_and_long_notes_are_specs(hub, tmp_project):
@@ -280,13 +280,13 @@ async def test_non_urgent_manager_input_is_visible_on_the_board_immediately_and_
     issue = hub.jira_issues[out["task"]["issue_id"]]
     assert out["task"]["role"] == "FRONTEND_DEV" and issue["status"] == "BACKLOG" and issue["priority"] == "P1" and out["task"]["expedite"]["mode"] == "next_sprint"
     long = await LocalRunsApi(hub).add_manager_input("Şartname. " + "kapsam " * 120, urgent=False)
-    assert long["task"] is None and long["pending_intake"]                                           # uzun not şartname: yalnızca değerlendirmeye girer
+    assert long["task"] is None and long["pending_intake"]                                           # a long note is a spec: it only enters the assessment
 
 
-async def test_oncelik_yurutme_sirasini_belirler_ve_kuyruktaki_is_one_alinabilir(hub, tmp_project):
+async def test_priority_determines_execution_order_and_queued_work_can_be_expedited(hub, tmp_project):
     from server import sprint as SP2
     run, sp = await _sprint_fixture(hub)
-    # yürütme sırası: öne alınan iş, toplantı listesinde sonda olsa da başa gelir; bağımlı iş bağımlılığından sonra
+    # execution order: expedited work comes first even if it is last in the meeting list; dependent work after its dependency
     items = [hub.jira_issues["JIRA-14"]]
     for iid, order in (("JIRA-30", 30), ("JIRA-31", 31), ("JIRA-32", 32)):
         await hub.update_jira_issue(iid, {"order": order, "title": iid, "kind": "task", "work_type": "FEATURE", "status": "BACKLOG", "assignee": "BACKEND_DEV", "priority": "P1", "depends_on": []})
@@ -296,8 +296,8 @@ async def test_oncelik_yurutme_sirasini_belirler_ve_kuyruktaki_is_one_alinabilir
     ids = [i["id"] for i in SP2.execution_order(items)]
     assert ids[0] == "JIRA-32" and ids.index("JIRA-32") < ids.index("JIRA-30")
 
-    # planlanmış sprintin kuyruğundaki iş "Önce yap" ile geçerli adımın hemen arkasına taşınır
-    at = [s.issue_id for s in run.steps].index("JIRA-6")                                       # faz adımından önce: sprintin sonundaki işler
+    # work in a planned sprint's queue is moved right behind the current step with "Do first"
+    at = [s.issue_id for s in run.steps].index("JIRA-6")                                       # before a phase step: the work at the end of the sprint
     run.steps[at:at] = [StepRecord(order=int(hub.jira_issues[i]["order"]), issue_id=i, role="BACKEND_DEV", kind="task", sprint=1, title=i) for i in ("JIRA-30", "JIRA-31", "JIRA-32")]
     before = [s.issue_id for s in run.steps]
     assert before.index("JIRA-31") > before.index("JIRA-13")
@@ -306,8 +306,8 @@ async def test_oncelik_yurutme_sirasini_belirler_ve_kuyruktaki_is_one_alinabilir
     out = await SPF.expedite_issue(hub, "JIRA-31", "now")
     assert out["mode"] == "now" and out["moved"] is True
     after = [s.issue_id for s in run.steps]
-    assert after[run.cursor + 1] == "JIRA-31" and after.count("JIRA-31") == 1                 # geçerli adımın hemen arkasında, kopya yok
+    assert after[run.cursor + 1] == "JIRA-31" and after.count("JIRA-31") == 1                 # right behind the current step, no duplicate
     assert hub.jira_issues["JIRA-31"]["expedite"] == "now"
     import pytest
     with pytest.raises(PermissionError):
-        await SPF.expedite_issue(hub, "JIRA-30", "next_sprint")                                  # zaten kuyrukta: sıradaki sprint seçeneği anlamsız
+        await SPF.expedite_issue(hub, "JIRA-30", "next_sprint")                                  # already in the queue: the next-sprint option is meaningless

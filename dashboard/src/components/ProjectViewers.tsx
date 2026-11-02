@@ -13,12 +13,12 @@ async function getJson<T>(url: string): Promise<T> {
   return j as T;
 }
 
-/** Görüntüleyici yazı ölçeği (A−/A+): tarayıcı yakınlaştırması büyükse küçültülebilir; seçim saklanır. */
+/** Viewer font scale (A−/A+): can be reduced if browser zoom is large; the choice is saved. */
 const SCALE_KEY = 'fssc_viewer_scale';
 const SCALE_EVT = 'fssc:viewer-scale';
 const SCALES = [0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3];
 const readScale = (): number => {
-  try { const v = Number(localStorage.getItem(SCALE_KEY)); if (SCALES.includes(v)) return v; } catch { /* depolama yok */ }
+  try { const v = Number(localStorage.getItem(SCALE_KEY)); if (SCALES.includes(v)) return v; } catch { /* no storage */ }
   return 0.8;
 };
 const useScale = (): [number, (dir: -1 | 1) => void] => {
@@ -30,7 +30,7 @@ const useScale = (): [number, (dir: -1 | 1) => void] => {
   }, []);
   const step = (dir: -1 | 1) => {
     const i = Math.max(0, Math.min(SCALES.length - 1, SCALES.indexOf(scale) + dir));
-    try { localStorage.setItem(SCALE_KEY, String(SCALES[i])); } catch { /* yoksay */ }
+    try { localStorage.setItem(SCALE_KEY, String(SCALES[i])); } catch { /* ignore */ }
     window.dispatchEvent(new Event(SCALE_EVT));
   };
   return [scale, step];
@@ -82,7 +82,7 @@ const Header: React.FC<{ icon: React.ReactNode; title: React.ReactNode; sub?: Re
   );
 };
 
-/** Dosya içeriği: test dosyalarında önce sözel senaryo listesi (kod okumadan ne denendiği), ayrıca ham içerik. */
+/** File content: for test files, first a verbal scenario list (what is tried, without reading code), plus the raw content. */
 export const FileContent: React.FC<{ path: string; line?: number }> = ({ path, line }) => {
   const { t } = useI18n();
   const [doc, setDoc] = useState<ProjectFileDoc | null>(null);
@@ -274,8 +274,8 @@ const DocsBrowser: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   );
 };
 
-/** App'te bir kez bağlanır: `openFile / openCommit / openDocs` olaylarını dinleyip ilgili pencereyi açar. */
-/** Dosya gezgini: sol tarafta tembel açılan klasör ağacı, sağda seçilen dosyanın içeriği (salt okunur). */
+/** Connected once in App: listens to the `openFile / openCommit / openDocs` events and opens the relevant window. */
+/** File explorer: lazily expanded folder tree on the left, content of the selected file on the right (read-only). */
 const TreeNode: React.FC<{ entry: TreeEntry; depth: number; sel: string; onSelect: (p: string) => void }> = ({ entry, depth, sel, onSelect }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);

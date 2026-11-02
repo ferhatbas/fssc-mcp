@@ -1,6 +1,6 @@
 """
-Çevrimdışı şablon sağlayıcısı: LLM yerine adım işleyicisinin hazır A2A zarfını döner.
-Demo / test modunda ve MCP istemcisi üst üste geçersiz çıktı verdiğinde yedek olarak kullanılır.
+Offline template provider: returns the step handler's ready-made A2A envelope instead of an LLM.
+Used in demo / test mode and as a fallback when the MCP client gives invalid output repeatedly.
 """
 
 from __future__ import annotations

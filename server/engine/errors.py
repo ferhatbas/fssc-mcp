@@ -1,4 +1,4 @@
-"""Koşu API'sinin hafif hata sınıfı (ağır modülleri yüklemeden içe aktarılabilsin diye ayrı dosyada)."""
+"""Light error class of the Runs API (in its own file so it can be imported without loading heavy modules)."""
 
 from typing import Any, Dict
 

@@ -49,15 +49,15 @@ interface JiraBoardProps {
   onOpenSpecVault?: () => void;
   projectName?: string;
   projectPath?: string;
-  /** D5: yalnızca bu adımı koş (tek adımlık koşu) */
+  /** D5: run only this step (single-step run) */
   onRunSingle?: (order: number) => void;
-  /** D5: son koşu durumu çipi için koşu geçmişi */
+  /** D5: run history for the last-run status chip */
   runs?: PipelineRun[];
-  /** G5 Jira+: madde işlemleri, sorgu, sprint panosu */
+  /** G5 Jira+: item operations, query, sprint board */
   jira?: JiraApi;
   sprintVersion?: number;
   attachmentSources?: { name: string; path?: string; url?: string }[];
-  /** Sprint kipi: koşuyu Claude oturumu çeker; sabit adım listesiyle koşu düğmeleri gizlenir */
+  /** Sprint mode: a Claude session pulls the run; the run buttons for the fixed step list are hidden */
   sprintMode?: boolean;
 }
 
@@ -84,14 +84,14 @@ const STEP_LABEL: Record<string, string> = {
   FAILED: 'Başarısız', SKIPPED: 'Atlandı', PENDING: 'Sırada',
 };
 
-/** Verilen adımı içeren en son koşunun adım kaydını döner. */
+/** Returns the step record of the latest run that contains the given step. */
 function lastStepRecord(runs: PipelineRun[] | undefined, order: number) {
   if (!runs) return null;
-  // Aktif (bitmemiş) koşu önce, sonra en yeni koşu: iptal edilmiş eski koşunun SKIPPED adımı güncel durumu gölgelemesin
+  // Active (unfinished) run first, then the newest run: the SKIPPED step of an old cancelled run must not shadow the current status
   const ordered = [...runs].sort((a, b) =>
     Number(!!a.is_terminal) - Number(!!b.is_terminal) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
   for (const run of ordered) {
-    // Aynı order birden çok kez geçebilir (düzeltme turları, UAT yeniden koşusu): sonuncusu geçerli
+    // The same order can occur several times (fix rounds, UAT re-run): the last one wins
     const matches = run.steps.filter(s => s.order === order);
     const step = matches[matches.length - 1];
     if (step) return { run, step };
@@ -107,7 +107,7 @@ const COLUMNS: { key: JiraIssueStatus; title: string; color: string }[] = [
   { key: 'DONE', title: 'Done (Tamamlandı)', color: 'border-ok/60' }
 ];
 
-/** Sprint engel nedeni → okunur başlık ve ne yapılacağı (sunucu `blocked.reason` kodunu verir; kullanıcı kodu çözemiyordu). */
+/** Sprint block reason → readable title and what to do (the server returns the `blocked.reason` code; users could not decode the code). */
 const BLOCK_INFO: Record<string, { title: string; hint: string }> = {
   PRECONDITION_LOST: { title: 'Kapanış koşulu eksik', hint: 'İşler bitti ama sıkı DoD kapanış koşulu sağlanmadı (örn. mimar gözden geçirmesi yapılmadı). Eksik adım tamamlanınca sprint kapanır; yeni sprintlerde sunucu bu adımı kapanıştan önce kendisi planlar.' },
   CARRY_OVER_LIMIT: { title: 'Taşıma sınırı aşıldı', hint: 'Aynı iş sprintten sprinte çok kez taşındı. İşi bölün/yeniden kapsamlayın ya da sınırı artırın.' },
@@ -116,8 +116,8 @@ const BLOCK_INFO: Record<string, { title: string; hint: string }> = {
   NO_PROGRESS: { title: 'İlerleme yok', hint: 'Art arda adımlar ilerleme kaydetmedi; nedeni inceleyip engeli kaldırın.' },
 };
 
-/** Alt görevi olmayan hikâye (örn. PO ret sonrası "AC-n için test yaz" işi): işin kendisi hikâyedir; kabul kriteri kanıtını (test dosyaları, commit) gösterir. */
-// Kanıt, madde değişmedikçe (durum/güncelleme zamanı aynı) yeniden istenmez; aynı madde için eşzamanlı tek istek.
+/** Story without sub-tasks (e.g. the "write a test for AC-n" job after a PO rejection): the story itself is the work; it shows the acceptance-criteria evidence (test files, commit). */
+// Evidence is not re-requested unless the item changes (same status/update time); only one concurrent request per item.
 const evidenceCache = new Map<string, { key: string; ev: IssueEvidence }>();
 const evidenceInflight = new Map<string, Promise<IssueEvidence>>();
 
@@ -130,11 +130,11 @@ const StoryEvidence: React.FC<{ story: JiraIssue; done: boolean; jira?: JiraApi 
   });
   const [failed, setFailed] = useState(false);
   const jiraRef = React.useRef(jira);
-  jiraRef.current = jira;                                   // `jira` nesnesinin kimliği her güncellemede değişebilir: efekt buna bağlanmaz
+  jiraRef.current = jira;                                   // The identity of the `jira` object may change on every update: the effect does not depend on it
   React.useEffect(() => {
     let alive = true;
     const api = jiraRef.current;
-    if (!api || !done || !(story.ac_refs || []).length) return;   // tamamlanmamış hikâye kanıt göstermez: istek atma
+    if (!api || !done || !(story.ac_refs || []).length) return;   // an incomplete story shows no evidence: do not send the request
     const hit = evidenceCache.get(story.id);
     if (hit && hit.key === cacheKey) { setEv(hit.ev); return; }
     let req = evidenceInflight.get(story.id);
@@ -212,7 +212,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   const { t } = useI18n();
   const colTitle = (key: JiraIssueStatus) => t(`board.jira.col.${key}`, undefined, COLUMNS.find(c => c.key === key)?.title || key);
   const colShort = (key: JiraIssueStatus) => colTitle(key).split(' (')[0];
-  // G5: silinmiş maddeler varsayılan gizli; detay çekmecesi; JQL sorgu sonuçları; kayıtlı süzgeçler; toplu işlem; sürükle-bırak
+  // G5: deleted items hidden by default; detail drawer; JQL query results; saved filters; bulk operations; drag and drop
   const [showDeleted, setShowDeleted] = useState(false);
   const issues = useMemo(() => allIssues.filter(i => showDeleted || !i.deleted), [allIssues, showDeleted]);
   const deletedCount = allIssues.filter(i => !!i.deleted).length;
@@ -234,7 +234,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     if (!id || !jira) return;
     try { await jira.move(id, status, index); } catch (err) { notify((err as Error).message); }
   };
-  // Epik/hikâye anahtarı: tıklayınca sağ çekmece açılır (satırın aç/kapa tıklamasını tetiklemez); sanal epiklerde düz metin
+  // Epic/story key: clicking opens the right drawer (does not trigger the row's expand/collapse click); plain text for virtual epics
   const keyLink = (it: JiraIssue, cls: string) => {
     const real = !!jira && !(it as { virtual?: boolean }).virtual && it.id !== 'EPIC-ROOT' && allIssues.some(i => i.id === it.id);
     const label = it.key || it.id;
@@ -243,7 +243,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         className={`${cls} cursor-pointer hover:underline`} title={t('board.jira.detailTitle', undefined, 'Madde detayı: alanlar, yorumlar, bağlar, ekler, geçmiş, kanıt')}>{label}</span>
     ) : <span className={cls}>{label}</span>;
   };
-  // #ID rozeti: tıklayınca sağda çekmece açılır; koşu adımı çalışmış görevde doğrudan "İşlemler" sekmesi (yapılanlar + dosyalar), yoksa Detay sekmesi
+  // #ID badge: clicking opens the drawer on the right; for a task whose run step has run, it goes straight to the "Actions" tab (what was done + files), otherwise the Detail tab
   const idBadge = (task: JiraIssue) => (
     <button type="button" onClick={() => jira && setDetailId(task.id, lastStepRecord(runs, task.order) ? 'work' : 'detail')} disabled={!jira}
       className="text-[10px] bg-acd text-ac border border-ac/40 font-bold px-1.5 py-0.5 rounded shrink-0 hover:bg-ac/20 hover:underline"
@@ -304,17 +304,17 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       </>
     );
   };
-  // Görünüm Seçimi: Ağaç Hiyerarşisi (Tree) vs Kanban Sütunları
+  // View selection: Tree hierarchy vs Kanban columns
   const [viewMode, setViewMode] = useState<'TREE' | 'LIST' | 'COMPLETED' | 'SPRINT' | 'KANBAN'>('TREE');
 
-  // Görev seçimleri: 'dışlananlar' tutulur (boş küme = tüm görevler seçili),
-  // böylece WS'ten sonradan gelen veya proje değişiminde yenilenen görevler otomatik seçili olur
+  // Task selections: the 'excluded' ones are kept (empty set = all tasks selected),
+  // so tasks that arrive later via WS or are refreshed on a project change are selected automatically
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const selectedIds = useMemo(
     () => new Set(issues.filter(i => !excludedIds.has(i.id)).map(i => i.id)),
     [issues, excludedIds]
   );
-  /** Yalnızca verilen kimlikler seçili kalsın. */
+  /** Keep only the given ids selected. */
   const selectOnly = (ids: string[]) => {
     const keep = new Set(ids);
     setExcludedIds(new Set(issues.filter(i => !keep.has(i.id)).map(i => i.id)));
@@ -322,18 +322,18 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   const [filterAssignee, setFilterAssignee] = useState<string>('ALL');
   const [stepByStep, setStepByStep] = useState<boolean>(stepByStepMode);
 
-  // Ağaç/sprint düğümleri İLK AÇILIŞTA KAPALIDIR. Kullanıcı açarsa açık kalır (yenilemede de); elle kapatırsa kapalı kalır.
-  // Filtre/arama etkinken varsayılan "açık"tır (sonuçlar görünsün), elle kapatma yine geçerlidir.
+  // Tree/sprint nodes are COLLAPSED ON FIRST OPEN. If the user opens one it stays open (also on refresh); if closed manually it stays closed.
+  // While a filter/search is active the default is "open" (so results are visible); manual closing still applies.
   const treeKey = `fssc_jira_tree:${projectName || 'default'}`;
   const [treeState, setTreeState] = useState<{ open: string[]; shut: string[] }>(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(treeKey) || 'null');
       if (raw && Array.isArray(raw.open) && Array.isArray(raw.shut)) return { open: raw.open, shut: raw.shut };
-    } catch { /* depolama yoksa boş başla */ }
+    } catch { /* start empty if storage is unavailable */ }
     return { open: [], shut: [] };
   });
 
-  // Yeni Görev / Bug Ekleme Modalı
+  // New Task / Bug modal
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
   const [newTitle, setNewTitle] = useState('');
   const [newType, setNewType] = useState<JiraIssueType>('TASK');
@@ -390,7 +390,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     await onExecuteBatch([6, 7], stepByStep);
   };
 
-  // `collapsedNodes.has(id)`: düğüm kapalı mı? (eski kullanım yerleri aynen çalışır)
+  // `collapsedNodes.has(id)`: is the node collapsed? (old call sites keep working as is)
   const collapsedNodes = {
     has: (id: string): boolean => {
       if (treeState.open.includes(id)) return false;
@@ -405,14 +405,14 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       shut: wasCollapsed ? treeState.shut.filter(x => x !== nodeId) : [...treeState.shut.filter(x => x !== nodeId), nodeId],
     };
     setTreeState(next);
-    try { localStorage.setItem(treeKey, JSON.stringify(next)); } catch { /* yoksay */ }
+    try { localStorage.setItem(treeKey, JSON.stringify(next)); } catch { /* ignore */ }
   };
 
-  // Yeni Görev veya Bug Ekleme İşleyicisi
+  // New Task or Bug creation handler
   const [creating, setCreating] = useState(false);
   const handleCreateIssue = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (creating) return;                       // çift tıklama/Enter ikinci iş açmasın
+    if (creating) return;                       // a double click/Enter must not open a second job
     if (!newTitle.trim()) {
       notify(t('board.jira.enterTitle', undefined, 'Lütfen görev başlığı girin.'));
       return;
@@ -436,7 +436,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       parent_id: newParentId || undefined,
       acceptance_criteria: newCriteria.split('\n').map(s => s.trim()).filter(Boolean),
       attachments: [],
-      // Panodan girilen iş sprint kipinde de yapılabilsin (sunucu yalnızca kind=task işleri sprint adımına çevirir)
+      // Work entered from the board can also be done in sprint mode (the server turns only kind=task items into sprint steps)
       ...(newType === 'BUG' || newType === 'TASK' ? { kind: 'task', origin: 'MANAGER', ...(newType === 'BUG' ? { work_type: 'BUG' } : {}) } : {}),
     } as Partial<JiraIssue>;
 
@@ -444,10 +444,10 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     if (onAddIssue) {
       await onAddIssue(newIssue);
     } else {
-      // Fallback updateStatus ile tetikle
+      // Trigger with the fallback updateStatus
       await onUpdateStatus(newId, 'BACKLOG');
     }
-    // Pencere hemen kapanır (öncelik şeridi uygulanırken ya da uyarı beklenirken açık kalıp tekrar gönderilmesin)
+    // The window closes immediately (so it does not stay open and get resubmitted while the priority lane is applied or a warning is awaited)
     const expedite = newExpedite;
     setExcludedIds(prev => { const next = new Set(prev); next.delete(newId); return next; });
     setNewTitle('');
@@ -470,14 +470,14 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
   const [filterSprint, setFilterSprint] = useState<'ALL' | 'BACKLOG' | number>('ALL');
   const [filterStatus, setFilterStatus] = useState<JiraIssueStatus | 'ALL'>('ALL');
-  // Bitenleri gizle / iş türü (Tasarım, Frontend...) / yalnızca çalışan koşudaki işler; tercih proje başına saklanır
+  // Hide finished / work type (Design, Frontend...) / only work in the running run; the preference is stored per project
   const prefKey = `fssc_jira_pref:${projectName || 'default'}`;
   const [prefs, setPrefs] = useState<{ hideDone: boolean; inRun: boolean; desc: boolean }>(() => {
     try { return { hideDone: false, inRun: false, desc: false, ...JSON.parse(localStorage.getItem(prefKey) || '{}') }; } catch { return { hideDone: false, inRun: false, desc: false }; }
   });
   const setPref = (p: Partial<typeof prefs>) => setPrefs(prev => {
     const next = { ...prev, ...p };
-    try { localStorage.setItem(prefKey, JSON.stringify(next)); } catch { /* yoksay */ }
+    try { localStorage.setItem(prefKey, JSON.stringify(next)); } catch { /* ignore */ }
     return next;
   });
   const [filterWork, setFilterWork] = useState<string>('ALL');
@@ -493,7 +493,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   }, []);
   const selVis = selectedIds.size < issues.length ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity';
   const filterActive = filterSprint !== 'ALL' || filterAssignee !== 'ALL' || filterStatus !== 'ALL' || filterQuery.trim() !== '' || filterWork !== 'ALL' || prefs.hideDone || prefs.inRun;
-  // G5: operatör içeren metin JQL benzeri sorgudur (sunucuda çalışır); düz metin anahtar/başlık/etiket araması
+  // G5: text containing an operator is a JQL-like query (runs on the server); plain text is a key/title/label search
   const isJql = (q: string) => /(=|!=|~|\sin\s|\border by\b|\sand\s|\sor\s|\bis (not )?empty\b)/i.test(q);
   React.useEffect(() => {
     if (!jira || !isJql(filterQuery)) { setQueryIds(null); setQueryErr(''); return; }
@@ -514,7 +514,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   const runBulk = async (action: string, value?: unknown) => {
     if (!jira) return;
     const ids = Array.from(selectedIds);
-    // Toplu değişiklik seçim menüsünden tek tıkla uygulanıyordu: tüm maddeler seçiliyken yanlışlıkla seçilen bir değer herkesi değiştirir
+    // Bulk change was applied with one click from the selection menu: with all items selected, a mistakenly chosen value would change everyone
     if (ids.length > 5 && !await confirmDialog(`${t('board.jira.bulkConfirm', { n: ids.length, action, value: value === null || value === undefined ? t('board.jira.empty', undefined, 'boş') : String(value) }, '{n} madde için "{action}" = {value} uygulanacak. Emin misin?')}${ids.length === issues.length ? `\n\n${t('board.jira.bulkAllWarn', undefined, 'UYARI: tüm maddeler seçili.')}` : ''}`)) return;
     try {
       const r = await jira.bulk(ids, action, value);
@@ -536,7 +536,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   };
   const filteredIssues = issues.filter(matchesFilter);
 
-  // İlerleme: yalnızca iş maddeleri (TASK/BUG) sayılır; Epic/Story bunların kapsayıcısıdır
+  // Progress: only work items (TASK/BUG) count; Epic/Story are their containers
   const workItems = issues.filter(i => i.issue_type === 'TASK' || i.issue_type === 'BUG');
   const statusCounts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -544,17 +544,17 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     return c;
   }, [issues]);
   const isDone = (i: JiraIssue) => i.status === 'DONE' || lastStepRecord(runs, i.order)?.step.status === 'DONE';
-  // Durum tonu: tamamlananlar pasif (soluk, üzerine gelince açılır), süren işler aktif (sıcak renk vurgusu)
+  // Status tone: completed ones are passive (faded, revealed on hover), in-progress ones are active (warm color accent)
   const isActive = (i: JiraIssue) => i.status === 'IN_PROGRESS' && !isDone(i);
   const passiveCls = (i: JiraIssue) => (isDone(i) ? 'opacity-70 saturate-75 hover:opacity-90' : '');
   const doneCount = workItems.filter(isDone).length;
   const donePct = workItems.length ? Math.round((doneCount / workItems.length) * 100) : 0;
 
-  // Hiyerarşik Ağaç Yapısı (Epic -> Story/Feature -> Tasks & Bugs)
+  // Hierarchical tree structure (Epic -> Story/Feature -> Tasks & Bugs)
   const hierarchicalTree = useMemo(() => {
     // 1. Epics
     const epics = issues.filter(i => i.issue_type === 'EPIC');
-    // Eğer hiç Epic yoksa sanal bir Epic oluştur
+    // If there is no Epic at all, create a virtual Epic
     const primaryEpic = epics[0] || {
       id: 'EPIC-ROOT',
       key: 'EPIC-1',
@@ -578,18 +578,18 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     // 3. Tasks & Bugs
     const tasksAndBugs = issues.filter(i => (i.issue_type === 'TASK' || i.issue_type === 'BUG') && matchesFilter(i));
 
-    // Her madde ağaçta TEK yere konur: hikâyesi olan hikâyenin altına, epik'e bağlı olan epik'in,
-    // hiçbir ebeveyni olmayan ise ilk epik'in "Genel Proje Görevleri" altına.
+    // Each item is placed in the tree in ONE place: under its story if it has one, under its epic if it is linked to an epic,
+    // and under the first epic's "General Project Tasks" group if it has no parent at all.
     const epicIds = new Set(actualEpics.map(e => e.id));
     const storyIds = new Set(stories.map(st => st.id));
     const hasRealEpics = epics.length > 0;
     const firstEpicId = actualEpics[0].id;
-    // Gerçek epik varsa epiğe bağlı olmayan iş ilk epiğe DEĞİL ayrı 'Genel' bölüme girer (aksi halde ilgisiz yüzlerce iş yanlış epiğin altında görünürdü)
+    // If real epics exist, work not linked to an epic goes into a separate "General" section, NOT the first epic (otherwise hundreds of unrelated items would appear under the wrong epic)
     const NONE = '__GENERAL__';
     const epicOfStory = (st: JiraIssue) => (st.parent_id && epicIds.has(st.parent_id) ? st.parent_id : (hasRealEpics ? NONE : firstEpicId));
     const storyOfTask = (t: JiraIssue): string | null => {
       if (t.parent_id && storyIds.has(t.parent_id)) return t.parent_id;
-      // Fallback mantık: 3,4,5 -> JIRA-2, 6,7,8 -> JIRA-1
+      // Fallback logic: 3,4,5 -> JIRA-2, 6,7,8 -> JIRA-1
       if (!t.parent_id && storyIds.has('JIRA-2') && [3, 4, 5].includes(t.order)) return 'JIRA-2';
       if (!t.parent_id && storyIds.has('JIRA-1') && [6, 7, 8].includes(t.order)) return 'JIRA-1';
       return null;
@@ -618,7 +618,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     return rows;
   }, [issues, filterAssignee, filterStatus, filterQuery, filterSprint, filterWork, prefs, runIssueIds, runs, queryIds, t]);
 
-  // ŞİMDİ / SIRADA: koşunun çalışan adımı ve sıradaki adımları. Ağaçta rozetle işaretlenir; üstteki şeritten ilgili maddeye gidilir.
+  // NOW / NEXT: the run's running step and the upcoming steps. Marked with a badge in the tree; the strip above jumps to the relevant item.
   const queueInfo = useMemo(() => {
     const run = [...(runs || [])].filter(r => !r.is_terminal).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
     if (!run) return null;
@@ -638,7 +638,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   };
   const holdsBadge = (ids: string[]) => (holdsNow(ids)
     ? <span className="shrink-0 px-1.5 py-0.5 rounded border border-warn/60 bg-warnd text-warn text-[9px] font-bold whitespace-nowrap" title={t('board.jira.runningInsideTitle', undefined, 'Şu an bu başlığın altındaki iş çalışıyor')}>● {t('board.jira.runningInside', undefined, 'içinde çalışıyor')}</span> : null);
-  // Şerit/rozet tıklaması: ağaçta ilgili maddeyi bul (süzgeç gizliyorsa süzgeçleri temizle), kaydır ve kısa süre vurgula
+  // Strip/badge click: find the item in the tree (clear the filters if a filter hides it), scroll to it and highlight it briefly
   const [revealTarget, setRevealTarget] = useState<string | null>(null);
   const revealIssue = (issueId: string) => {
     if (!filteredIssues.some(i => i.id === issueId)) {
@@ -646,7 +646,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     }
     setRevealTarget(issueId);
   };
-  // Sprint adımları (SPRINT-n: plan, toplantı, kapanış, inceleme) Jira maddesi değildir: ağaçta karşılığı yoktur, sprint görünümüne gidilir
+  // Sprint steps (SPRINT-n: plan, meeting, closing, review) are not Jira items: they have no counterpart in the tree, so go to the sprint view
   const revealStep = (stepIssueId: string, issue?: JiraIssue) => {
     if (issue) { revealIssue(issue.id); return; }
     if (/^SPRINT-\d+$/.test(stepIssueId)) setViewMode('SPRINT');
@@ -658,14 +658,14 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     for (const t of hierarchicalTree) {
       for (const sc of t.stories) if (sc.story.id === revealTarget || sc.children.some(c => c.id === revealTarget)) { open.push(t.epic.id, sc.story.id); found = true; }
       if (t.epic.id === revealTarget) { open.push(t.epic.id); found = true; }
-      if (t.orphanTasks.some(o => o.id === revealTarget)) { open.push(t.epic.id, `orphans:${t.epic.id}`); found = true; }      // "Genel proje görevleri" grubu epikten ayrı anahtarla daralır
+      if (t.orphanTasks.some(o => o.id === revealTarget)) { open.push(t.epic.id, `orphans:${t.epic.id}`); found = true; }      // The "General project tasks" group collapses with a key separate from the epic
     }
-    if (!found) return;                                    // süzgeç temizlenip ağaç yenilenince tekrar denenir
+    if (!found) return;                                    // retried once the filter is cleared and the tree is refreshed
     setViewMode('TREE');
     if (open.length) {
       const next = { open: Array.from(new Set([...treeState.open, ...open])), shut: treeState.shut.filter(x => !open.includes(x)) };
       setTreeState(next);
-      try { localStorage.setItem(treeKey, JSON.stringify(next)); } catch { /* yoksay */ }
+      try { localStorage.setItem(treeKey, JSON.stringify(next)); } catch { /* ignore */ }
     }
     const id = revealTarget;
     setRevealTarget(null);
@@ -677,7 +677,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         if (el) {
           el.scrollIntoView({ block: 'center', behavior: 'smooth' });
           el.classList.remove('fssc-flash');
-          void (el as HTMLElement).offsetWidth;            // animasyonu yeniden başlat
+          void (el as HTMLElement).offsetWidth;            // restart the animation
           el.classList.add('fssc-flash');
           setTimeout(() => el.classList.remove('fssc-flash'), 2600);
         }
@@ -685,7 +685,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     }, 80);
   }, [revealTarget, hierarchicalTree]);
 
-  // --- Sprint görünümü ve yönetici düzenlemesi ---
+  // --- Sprint view and manager editing ---
   type SprintInfo = { sprint_number: number; status: string; goal?: string; committed_issue_ids?: string[]; completed_issue_ids?: string[]; blocked?: { reason: string; since?: string; detail?: string } | null };
   const [sprints, setSprints] = useState<SprintInfo[]>([]);
   const [editing, setEditing] = useState<JiraIssue | null>(null);
@@ -695,7 +695,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       const r = await fetch('/api/sprints');
       const j = await r.json();
       setSprints(j?.state?.sprints || []);
-    } catch { /* sprint kipi kapalı olabilir */ }
+    } catch { /* sprint mode may be off */ }
   };
   React.useEffect(() => { loadSprints(); }, [issues]);
   const sprintOf = (i: JiraIssue): number | null => i.sprint || null;
@@ -711,7 +711,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     try { await postPlan(task.id, { move: dir }); } catch (e) { notify((e as Error).message); }
   };
   const canPlan = (t: JiraIssue) => t.status === 'BACKLOG' && !t.sprint;
-  // Sprinte alınmış ama başlamamış iş de öne alınabilir ("Önce yap": kuyrukta geçerli adımın arkasına taşınır)
+  // An item taken into the sprint but not started can also be moved forward ("Do first": moved behind the current step in the queue)
   const canExpedite = (t: JiraIssue) => t.status === 'BACKLOG' && !t.deleted && t.expedite !== 'now';
   const expediteNow = async (tk: JiraIssue) => {
     try {
@@ -755,7 +755,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     <span className="inline-flex items-center gap-1 shrink-0">{renderPlanBadge(task)}{renderPlanActions(task)}</span>
   );
 
-  // --- Sprint hiyerarşisi: Sprint -> Hikâye (epik yolu) -> Görev ---
+  // --- Sprint hierarchy: Sprint -> Story (epic path) -> Task ---
   const renderSprintRow = (task: JiraIssue) => (
     <div key={task.id} data-issue-id={task.id} className={`flex items-center justify-between gap-3 p-1.5 rounded transition ${isActive(task) ? 'bg-warnd/60 border border-warn/60 ring-1 ring-warn/30' : 'hover:bg-panel/80'} ${passiveCls(task)}`}>
       <div className="flex items-center gap-2 min-w-0">
@@ -786,7 +786,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     const done = items.filter(isDone).length;
     const pct = items.length ? Math.round((done / items.length) * 100) : 0;
     const collapsed = collapsedNodes.has(key);
-    // Görevleri hikâyelerine göre kümele; epik yolu başlıkta
+    // Group tasks by their stories; the epic path is in the heading
     const groups = new Map<string, JiraIssue[]>();
     items.forEach(t => {
       const story = t.parent_id ? byId.get(t.parent_id) : undefined;
@@ -863,7 +863,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     );
   };
 
-  // Tamamlanma sırası: ŞİMDİ en üstte, altında en son biten adımlar (en yeni üstte); her satırda bitiş saati, süre ve durum
+  // Completion order: NOW at the top, below it the most recently finished steps (newest first); each row shows finish time, duration and status
   const renderCompletionView = () => {
     const nowMs = Date.now();
     const issueOf = (id: string) => issues.find(i => i.id === id);
@@ -981,7 +981,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     IN_REVIEW: { label: t('board.jira.pill.IN_REVIEW', undefined, 'İncelemede'), cls: 'bg-acd text-ac border-ac/40' },
     DONE: { label: t('board.jira.pill.DONE', undefined, 'Tamamlandı'), cls: 'bg-okd text-ok border-ok/40' },
   };
-  /** Durum: renkli hap görünümlü seçici (sabit genişlik: satırlarda aynı hizada) */
+  /** Status: colored pill-style selector (fixed width: aligned across rows) */
   const renderStatusSelect = (item: JiraIssue) => (
     <select
       value={item.status}
@@ -1031,7 +1031,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 bg-panel text-ink rounded-xl border border-line overflow-hidden">
-      {/* Üst Yönetim Çubuğu: başlık, görünüm sekmeleri, arama ve tek birincil eylem */}
+      {/* Top management bar: title, view tabs, search and a single primary action */}
       <div className="px-4 py-2.5 bg-panel/90 border-b border-line flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-sm font-bold text-ink whitespace-nowrap">Jira Board</h2>
@@ -1185,7 +1185,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         </div>
       </div>
 
-      {/* Toplu işlem çubuğu: yalnızca seçim daraltılınca ya da panel açılınca görünür */}
+      {/* Bulk action bar: visible only when the selection is narrowed or the panel is opened */}
       {jira && (bulkOpen || (selectedIds.size > 0 && selectedIds.size < issues.length)) && (
         <div className="px-4 py-2 border-b border-line bg-acd/30 flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-semibold text-ac whitespace-nowrap">{t('board.jira.bulk', undefined, 'Toplu işlem')}</span>
@@ -1238,7 +1238,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         </div>
       )}
 
-      {/* İLERLEME + FİLTRE ÇUBUĞU */}
+      {/* PROGRESS + FILTER BAR */}
       <div className="px-4 py-2 border-b border-line bg-panel/60 flex items-center gap-2 text-[11px] overflow-x-auto whitespace-nowrap">
         <div className="flex items-center gap-2 shrink-0" title={t('board.jira.progressTitle', { done: doneCount, total: workItems.length, pct: donePct }, 'İlerleme: {done}/{total} iş tamamlandı (%{pct})')}>
           <div className="w-20 h-1.5 bg-sunk rounded-full overflow-hidden border border-line">
@@ -1314,7 +1314,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         )}
       </div>
 
-      {/* ŞİMDİ / SIRADA şeridi: hangi iş çalışıyor, sırada hangileri var; tıklayınca ağaçta açılır */}
+      {/* NOW / NEXT strip: which job is running, which ones are next; clicking opens it in the tree */}
       {queueInfo && (queueInfo.cur || queueInfo.upcoming.length > 0) && (
         <div className="shrink-0 px-5 py-2 border-b border-line bg-panel2/50 flex items-center gap-3 text-[11px] min-w-0 whitespace-nowrap">
           {queueInfo.cur && (
@@ -1339,7 +1339,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         </div>
       )}
 
-      {/* İÇERİK ALANI: 1. Hiyerarşik Ağaç (Tree) VEYA 2. Kanban Sütunları */}
+      {/* CONTENT AREA: 1. Hierarchical Tree (Tree) OR 2. Kanban Columns */}
       {viewMode === 'LIST' ? (
         <div className="flex-1 px-4 py-3 overflow-y-auto space-y-1">
           <div className="flex items-center justify-between text-[11px] text-ink3 pb-1">
@@ -1352,9 +1352,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
             .sort((a, b) => (prefs.desc ? b.order - a.order : a.order - b.order)).map(renderSprintRow)}
         </div>
       ) : viewMode === 'COMPLETED' ? renderCompletionView() : viewMode === 'SPRINT' ? renderSprintView() : viewMode === 'TREE' ? (
-        /* =========================================================================
-           1. JIRA HİYERARŞİK AĞAÇ GÖRÜNÜMÜ (EPIC -> STORY -> TASK / BUG)
-           ========================================================================= */
+        /* =========================================================================\n           1. JIRA HIERARCHICAL TREE VIEW (EPIC -> STORY -> TASK / BUG)\n           ========================================================================= */
         <div className="flex-1 px-4 py-3 overflow-y-auto space-y-2">
           {hierarchicalTree.filter(t => !filterActive || t.stories.length > 0 || t.orphanTasks.length > 0).map(({ epic, stories, orphanTasks }) => {
             const isEpicCollapsed = collapsedNodes.has(epic.id);
@@ -1363,7 +1361,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
             return (
               <div key={epic.id} data-issue-id={epic.id} className={`border-b border-line transition-colors ${isActive(epic) ? 'bg-warnd/30' : ''}`}>
-                {/* EPIC BAŞLIK ÇUBUĞU */}
+                {/* EPIC HEADER BAR */}
                 <div className={`group px-4 py-2 flex items-center justify-between gap-3 ${isActive(epic) ? 'bg-warnd/70' : ''} ${passiveCls(epic)}`}>
                   <div className="flex items-center gap-3">
                     <button
@@ -1405,16 +1403,16 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                   </div>
                 </div>
 
-                {/* EPIC İÇERİĞİ (STORIES & TASKS) */}
+                {/* EPIC CONTENT (STORIES & TASKS) */}
                 {!isEpicCollapsed && (
                   <div className="divide-y divide-line/50 border-t border-line/50">
-                    {/* Story / Feature'lar */}
+                    {/* Stories / Features */}
                     {stories.map(({ story, children }) => {
                       const isStoryCollapsed = collapsedNodes.has(story.id);
 
                       return (
                         <div key={story.id} data-issue-id={story.id} className={`ml-8 transition-colors ${isActive(story) ? 'bg-warnd/40' : ''}`}>
-                          {/* STORY BAŞLIK ÇUBUĞU */}
+                          {/* STORY HEADER BAR */}
                           <div className={`group px-2.5 py-1.5 flex items-center justify-between gap-3 ${passiveCls(story)}`}>
                             <div className="flex items-center gap-2.5">
                               <button
@@ -1453,7 +1451,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                             </div>
                           </div>
 
-                          {/* STORY ALTINDAKİ TASK VE BUGLAR */}
+                          {/* TASKS AND BUGS UNDER THE STORY */}
                           {!isStoryCollapsed && (
                             <div className="pl-8 divide-y divide-line/40">
                               {children.length === 0 ? (
@@ -1544,7 +1542,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                                       </div>
                                     </div>
 
-                                    {/* Sağ Eylemler iki satırda: üstte onay/plan rozetleri ve eylem bağlantıları, altta sorumlu ve durum */}
+                                    {/* Right-side actions in two rows: approval/plan badges and action links on top, assignee and status below */}
                                     <div className="flex flex-col items-end gap-1 shrink-0 w-[330px]">
                                       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 w-full">
                                       {pendingStepOrder === task.order && (
@@ -1598,7 +1596,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                       );
                     })}
 
-                    {/* Doğrudan Epic Altındaki Görevler */}
+                    {/* Tasks Directly Under the Epic */}
                     {orphanTasks.length > 0 && (
                       <div className={isVirtual ? '' : 'ml-4 p-3 bg-panel/60 rounded-xl border border-line space-y-2'}>
                         {!isVirtual && (                        <button
@@ -1646,9 +1644,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
           })}
         </div>
       ) : (
-        /* =========================================================================
-           2. KLASİK JIRA KANBAN SÜTUNLARI GÖRÜNÜMÜ
-           ========================================================================= */
+        /* =========================================================================\n           2. CLASSIC JIRA KANBAN COLUMNS VIEW\n           ========================================================================= */
         <div className="flex-1 p-4 grid grid-cols-1 md:grid-cols-5 gap-3.5 overflow-x-auto overflow-y-hidden">
           {COLUMNS.map(col => {
             const colIssues = filteredIssues.filter(i => i.status === col.key)
@@ -1661,7 +1657,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                 onDragOver={e => { if (jira) e.preventDefault(); }}
                 onDrop={e => dropOn(e, col.key)}
               >
-                {/* Sütun Başlığı */}
+                {/* Column Header */}
                 <div className="px-3 py-2 bg-panel/90 border-b border-line/80 flex items-center justify-between">
                   <span className="text-xs font-semibold text-ink2 tracking-wide uppercase">
                     {colTitle(col.key)}
@@ -1671,7 +1667,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                   </span>
                 </div>
 
-                {/* Sütun İçi Kart Listesi */}
+                {/* Card List Inside the Column */}
                 <div className="flex-1 p-2.5 overflow-y-auto space-y-2.5">
                   {colIssues.length === 0 ? (
                     <div className="h-24 flex items-center justify-center border border-dashed border-line/60 rounded-lg text-ink3 text-xs italic">
@@ -1788,7 +1784,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         </div>
       )}
 
-      {/* YENİ GÖREV / BUG EKLEME MODALI */}
+      {/* NEW TASK / BUG MODAL */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
           <div className="bg-panel border border-line2 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in duration-200">
@@ -2007,7 +2003,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         </div>
       )}
 
-      {/* G5: madde detayı çekmecesi */}
+      {/* G5: item detail drawer */}
       {jira && detailId && (
         <IssueDetailDrawer
           issue={allIssues.find(i => i.id === detailId) || null}

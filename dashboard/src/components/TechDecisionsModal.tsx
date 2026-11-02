@@ -11,7 +11,7 @@ interface TechDecisionsModalProps {
   onClose: () => void;
   questions: TechQuestion[];
   decisions: TechDecisions | null;
-  /** Bir koşu bu kararları bekliyor (karar kapısı açık) */
+  /** A run is waiting for these decisions (the decision gate is open) */
   pending: boolean;
   onSave: (answers: Record<string, string>, notes: string) => Promise<any>;
   onReset?: () => Promise<any>;
@@ -19,10 +19,7 @@ interface TechDecisionsModalProps {
 
 const OTHER = '__other__';
 
-/**
- * Teknoloji ve mimari kararları: pipeline tasarım adımına (2) geçmeden kullanıcıya sorulur.
- * Önerilen seçenek ön-seçilidir; "Diğer" ile serbest metin girilebilir; notlar tüm adımlara aktarılır.
- */
+/**\n * Technology and architecture decisions: asked of the user before the pipeline moves to the design step (2).\n * The recommended option is pre-selected; free text can be entered via "Other"; notes are passed on to all steps.\n */
 export const TechDecisionsModal: React.FC<TechDecisionsModalProps> = ({ isOpen, onClose, questions, decisions, pending, onSave, onReset }) => {
   const { t } = useI18n();
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -30,7 +27,7 @@ export const TechDecisionsModal: React.FC<TechDecisionsModalProps> = ({ isOpen, 
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Ek bağımlılık izni soruları (ajan onaylı yığında olmayan bir kütüphane ekledi): kapı bunlar cevaplanana kadar açık kalır
+  // Extra dependency permission questions (the agent added a library that is not in the approved stack): the gate stays open until these are answered
   const [deps, setDeps] = useState<DepQuestion[]>([]);
   const [depBusy, setDepBusy] = useState<string | null>(null);
   const loadDeps = () => fetch(api('/api/tech-requirements')).then(r => r.json())
@@ -46,7 +43,7 @@ export const TechDecisionsModal: React.FC<TechDecisionsModalProps> = ({ isOpen, 
     } catch (e) { setError(e instanceof Error ? e.message : t('sprint.tech.answerFailed', undefined, 'Cevaplanamadı')); } finally { setDepBusy(null); }
   };
 
-  // Açılışta: kayıtlı cevaplar, yoksa önerilenler
+  // On open: saved answers, otherwise the recommended ones
   useEffect(() => {
     if (!isOpen) return;
     const init: Record<string, string> = {};

@@ -3,7 +3,7 @@ import { ArrowUp, Folder, FolderGit2, FolderCheck, HardDrive, Home, RefreshCw, S
 import { api } from '../config';
 import { useI18n } from '../i18n';
 
-/** Sunucu tarafı klasör gözatıcısı: tarayıcı yerel tam yolu veremediği için dizinler /api/fs/browse ile listelenir. */
+/** Server-side folder browser: since the browser cannot give the full local path, directories are listed via /api/fs/browse. */
 interface BrowseDir { name: string; path: string; has_workspace?: boolean; is_git?: boolean }
 interface BrowseResult {
   path: string;
@@ -64,7 +64,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-fadeIn" onMouseDown={onClose}>
       <div className="bg-panel border border-line rounded-panel shadow-panel w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden" onMouseDown={e => e.stopPropagation()}>
-        {/* Başlık */}
+        {/* Title */}
         <div className="px-4 py-3 bg-panel2 border-b border-line flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-ink font-mono uppercase tracking-wider">
             <Folder className="w-4 h-4 text-ac" />
@@ -73,7 +73,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
           <button onClick={onClose} className="text-ink3 hover:text-ink p-1 rounded-md hover:bg-sunk transition"><X className="w-4 h-4" /></button>
         </div>
 
-        {/* Yol satırı */}
+        {/* Path row */}
         <div className="px-4 py-2 border-b border-line flex items-center gap-2">
           <button
             onClick={() => data?.parent ? load(data.parent) : load('')}
@@ -97,7 +97,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
           </form>
         </div>
 
-        {/* Kısayollar: sürücüler + öneriler */}
+        {/* Shortcuts: drives + suggestions */}
         <div className="px-4 py-2 border-b border-line flex flex-wrap items-center gap-1.5">
           {(data?.roots || []).map(r => (
             <button key={r.path} onClick={() => load(r.path)} className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-sunk border border-line text-ink2 hover:text-ink hover:border-line2 transition">
@@ -121,7 +121,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
           </div>
         </div>
 
-        {/* Klasör listesi */}
+        {/* Folder list */}
         <div className="flex-1 overflow-y-auto p-2 min-h-[220px]">
           {error && <div className="m-2 p-2 rounded-md bg-errd border border-err/40 text-err text-[11px] font-mono">{error}</div>}
           {!error && data && dirs.length === 0 && !loading && (
@@ -146,7 +146,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
           {data?.truncated && <div className="p-2 text-[10px] text-ink3 font-mono">{t('project.folder.truncated', undefined, 'Liste kısaltıldı; süzgeci kullanın.')}</div>}
         </div>
 
-        {/* Alt bar */}
+        {/* Bottom bar */}
         <div className="px-4 py-3 bg-panel2 border-t border-line flex items-center justify-between gap-3">
           <div className="min-w-0 text-[11px] font-mono text-ink2 truncate" title={data?.path || ''}>
             {canSelect ? (<><span className="text-ink3">{t('project.folder.selected', undefined, 'Seçili:')} </span><span className="text-ink">{data?.path}</span>{data?.has_workspace ? <span className="ml-1 text-ok">· {t('project.folder.fsscProject', undefined, 'FS-SC projesi')}</span> : data?.is_git ? <span className="ml-1 text-info">· {t('project.folder.gitRepo', undefined, 'git deposu')}</span> : null}</>) : t('project.folder.none', undefined, 'Henüz klasör seçilmedi')}

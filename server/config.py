@@ -1,6 +1,6 @@
 """
-Görsel MCP Sunucusu Yapılandırması.
-Genişletilmiş Yazılım Şirketi Ajan Takımı.
+Visual MCP Server Configuration.
+Extended Software Company Agent Team.
 """
 import os
 
@@ -8,7 +8,7 @@ from .i18n import N_, translate as tx
 
 SERVER_HOST = os.getenv("OBSERVER_HOST", "127.0.0.1")
 SERVER_PORT = int(os.getenv("OBSERVER_PORT", "8099"))
-# Yalnızca yerel geliştirme kökenleri; "*" + allow_credentials birlikte kullanılamaz (tarayıcı reddeder, güvenlik açığı)
+# Local development origins only; "*" + allow_credentials cannot be used together (the browser rejects it, a security hole)
 _PORT = os.getenv("OBSERVER_PORT", "8099")
 CORS_ORIGINS = sorted({
     "http://localhost:5173",
@@ -21,7 +21,7 @@ CORS_ORIGINS = sorted({
     "http://127.0.0.1:8099",
 } | {o.strip() for o in os.getenv("OBSERVER_EXTRA_ORIGINS", "").split(",") if o.strip()})
 
-# Bellekte tutulacak maksimum olay sayısı
+# Maximum number of events kept in memory
 MAX_HISTORY_EVENTS = 500
 
 DEFAULT_AGENTS = [
@@ -132,8 +132,8 @@ DEFAULT_AGENTS = [
 ]
 
 
-# Varsayılan ama isteğe bağlı çekirdek ajanlar: her projede hazır gelir (etkin), projeden kaldırılabilir/pasifleştirilebilir ve "varsayılanları geri yükle" ile döner.
-# Özel ajan mekanizmasıyla çalışırlar: `role_base` temel rolün istemini/ipucunu verir, `focus` sözcükleri rolü belirtilmemiş görevi bu ajana yönlendirir.
+# Default but optional core agents: they come ready in every project (enabled), can be removed/deactivated from a project and return with "restore defaults".
+# They work through the custom-agent mechanism: `role_base` supplies the base role's prompt/hint, `focus` words route a task with no stated role to this agent.
 OPTIONAL_AGENTS = [
     {
         "id": "MOBILE_DESIGNER", "name": "Mobile UI/UX Designer", "role": "Mobile Designer", "role_base": "DESIGNER", "status": "IDLE", "active": True, "default_optional": True,
@@ -163,10 +163,10 @@ OPTIONAL_AGENTS = [
 
 
 def localized_description(description: str, lang=None) -> str:
-    """Varsayılan (çekirdek/isteğe bağlı) ajan açıklamasını verilen (ya da aktif) proje diline çevirir; katalogda olmayan metin olduğu gibi döner."""
+    """Translates the default (core/optional) agent description into the given (or active) project language; text not in the catalog is returned as is."""
     return tx(description, lang=lang)
 
 
 def default_agent_descriptions() -> dict:
-    """{ajan kimliği: Türkçe kaynak açıklama} (çekirdek ve isteğe bağlı varsayılan ajanlar): dil değişiminde 'hâlâ varsayılan mı' denetimi için."""
+    """{agent id: Turkish source description} (core and optional default agents): for the 'is it still the default' check when the language changes."""
     return {a["id"]: a["description"] for a in list(DEFAULT_AGENTS) + list(OPTIONAL_AGENTS)}

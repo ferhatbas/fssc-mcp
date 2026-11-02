@@ -199,7 +199,7 @@ async def test_truncated_output_is_not_submitted_and_limit_is_doubled(hub, tmp_p
     assert await AD.drive(api, rid, llm) == "RUN_COMPLETE"
     assert llm.max_tokens[0] == AD.MIN_OUTPUT_TOKENS and llm.max_tokens[1] == AD.MIN_OUTPUT_TOKENS * 2     # the limit was doubled
     assert AD.usage[rid]["rejected"] == 1 and hub.runs[rid].steps[0].attempts == 0                          # the truncated output was not sent to the server
-    assert all("yarım" not in m["content"] for m in llm.calls[1])                                          # kesik metin geri beslenmedi
+    assert all("yarım" not in m["content"] for m in llm.calls[1])                                          # the truncated text was not fed back
 
 
 async def test_constant_truncation_pauses_at_the_upper_limit(hub, tmp_project, monkeypatch):

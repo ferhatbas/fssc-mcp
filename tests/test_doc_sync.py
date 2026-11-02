@@ -1,4 +1,4 @@
-"""ARCHITECTURE.md: ajanın yazdığı bayat "Onaysız konular"/olmayan yollar yanında, sunucunun ürettiği güncel karar durumu bölümü."""
+"""ARCHITECTURE.md: next to the stale "Unapproved topics" section and nonexistent paths written by the agent, a current decision-status section produced by the server."""
 import os
 
 from server import doc_sync as DS
@@ -30,22 +30,22 @@ def _arch(hub, tmp_project):
     return path
 
 
-def test_yol_denetimi_yer_tutucu_ve_desenleri_atlar():
+def test_path_check_skips_placeholders_and_patterns():
     assert DS.structure_paths(ARCH) == ["apps/backend/package.json", "db/schema.sql", "test/e2e/", "docs/"]
 
 
-async def test_guncel_karar_bolumu_yazilir_ve_tekrarsiz(hub, tmp_project):
+async def test_current_decision_section_is_written_without_duplicates(hub, tmp_project):
     path = _arch(hub, tmp_project)
     SP.ensure_state(hub)["decisions"] = [{"id": "DEC-4", "text": "Dağıtım için Docker kullanılsın mı? → Evet", "adr": "docs/adr/0002-docker.md", "sprint": 1}]
     assert DS.sync_architecture(hub, tmp_project)
     text = open(path, encoding="utf-8").read()
-    assert "Onaysız konular (yönetici kararı bekliyor)" in text                       # ajanın metni silinmez
+    assert "Onaysız konular (yönetici kararı bekliyor)" in text                       # the agent's text is not deleted
     assert "Güncel karar durumu (FS-SC otomatik)" in text and "bu bölüm geçerlidir" in text
     assert "DEC-4" in text and "docs/adr/0002-docker.md" in text
     assert "- `db/schema.sql`" in text and "- `test/e2e/`" in text and "- `apps/backend/package.json`" not in text.split(DS.BEGIN)[1]
-    assert "Açık yönetici sorusu yok" in text                                             # hub fixture'ında teknoloji kapısı onaylı
+    assert "Açık yönetici sorusu yok" in text                                             # the technology gate is approved in the hub fixture
     assert DS.sync_architecture(hub, tmp_project) is None and open(path, encoding="utf-8").read().count(DS.BEGIN) == 1
 
 
-async def test_belge_yoksa_dokunmaz(hub, tmp_project):
+async def test_leaves_it_alone_if_the_document_is_missing(hub, tmp_project):
     assert DS.sync_architecture(hub, tmp_project) is None

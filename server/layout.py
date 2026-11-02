@@ -1,16 +1,16 @@
 """
-Hedef proje klasör düzeni (talimat: `medi-gate/meta-repo-setup.md`; yönetici kararı 2026-10-12: tek repo, `apps/ devops/ docs/`).
-Kalıcı başvuru belgesi: `docs/klasor-duzeni.md`.
+Target project folder layout (instruction: `medi-gate/meta-repo-setup.md`; manager decision 2026-10-12: single repo, `apps/ devops/ docs/`).
+Permanent reference document: `docs/klasor-duzeni.md`.
 
-Düzen proje ayarında tanımlanır (`settings.project_layout`); adlar ve rol eşlemesi koda gömülü değildir.
+The layout is defined in the project settings (`settings.project_layout`); the names and the role mapping are not embedded in the code.
 
-  mode "apps"  Yeni projeler. Kökte yalnızca `apps/<rol>/` (uygulama kodu, her uygulama kendi manifesti ve testleriyle),
-               `devops/` (Dockerfile, compose, CI betikleri), `docs/` (insan okur belgeler) ve README/CHANGELOG gibi depo dosyaları bulunur.
-  mode "flat"  Eski projeler ve ayar yokken varsayılan: ürün kodu kökte, belge klasörü `docs_root` ayarına göre (FS-docs / docs).
-               `sprint.enabled=false` akışı, kuru koşu ve mevcut testler bu kipte aynen çalışır.
+  mode "apps"  New projects. The root holds only `apps/<role>/` (application code, each app with its own manifest and tests),
+               `devops/` (Dockerfile, compose, CI scripts), `docs/` (human-readable docs) and repo files such as README/CHANGELOG.
+  mode "flat"  Old projects and the default when there is no setting: product code at the root, docs folder per the `docs_root` setting (FS-docs / docs).
+               The `sprint.enabled=false` flow, the dry run and the existing tests work unchanged in this mode.
 
-Ajan teslimleri iki yoldan düzene sokulur: LLM motorunda teslim DOĞRULANIR (uymayan yol REJECTED, öneri yolla birlikte);
-şablon motoru ve sunucu tarafı adımların (E2E, el sıkışma) çıktısı düzene TAŞINIR (uyumlu bir LLM'i taklit eder).
+Agent deliveries are brought into the layout in two ways: in the LLM engine the delivery is VALIDATED (a non-conforming path is REJECTED, with a suggested path);
+the output of the template engine and of server-side steps (E2E, handshake) is MOVED into the layout (imitates a conforming LLM).
 """
 
 from __future__ import annotations
@@ -30,18 +30,18 @@ DEFAULT_LAYOUT: Dict[str, Any] = {
 }
 LAYOUT_SETTING = "project_layout"
 
-# Kökte durabilen depo dosyaları ve platformun kökte aradığı klasörler
+# Repo files that may stay at the root and folders the platform looks for at the root
 ROOT_FILES = ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".gitignore", ".gitattributes",
               ".editorconfig", ".gitlab-ci.yml", ".mcp.json", "LICENSE", "LICENSE.md", "LICENSE.txt")
-ROOT_DIRS = (".github", "e2e")        # e2e/screens/*.json ekran sözleşmeleri proje kökünde okunur (server/ui_screens.py); uygulama klasörüne taşınmaz
+ROOT_DIRS = (".github", "e2e")        # e2e/screens/*.json screen contracts are read at the project root (server/ui_screens.py); not moved into an app folder
 
-# Eski (düz) düzende bilinen klasör adları → mantıksal rol
+# Folder names known in the old (flat) layout -> logical role
 LEGACY_APP_DIRS = {"frontend": "web", "web": "web", "client": "web", "mobile": "mobile", "admin": "admin",
                    "backend": "backend", "server": "backend", "api": "backend"}
 DEVOPS_NAMES = ("dockerfile", "docker-compose.yml", "docker-compose.yaml", ".dockerignore", "jenkinsfile")
 DEVOPS_DIRS = ("k8s", "deploy", "terraform", "helm", "ansible", "infra")
-# KALICI KURAL (yönetici kararı 2026-10-16): Docker/compose dosyaları düzen kipinden bağımsız YALNIZCA `devops/` altında olur (kökte ya da uygulama klasöründe değil;
-# aynı makinedeki başka projelerle çakışmasın, tek yerde toplansın). Varyantlar dahil: Dockerfile.dev, docker-compose.dev.yml, compose.yaml, .dockerignore.
+# PERMANENT RULE (manager decision 2026-10-16): Docker/compose files live ONLY under `devops/`, regardless of layout mode (not at the root or in an app folder;
+# so they do not clash with other projects on the same machine and are gathered in one place). Variants included: Dockerfile.dev, docker-compose.dev.yml, compose.yaml, .dockerignore.
 _DOCKER_RX = re.compile(r"^(dockerfile(\..+)?|.+\.dockerfile|\.dockerignore|docker-compose(\..+)?\.ya?ml|compose(\..+)?\.ya?ml|docker-bake(\..+)?\.(hcl|json))$", re.IGNORECASE)
 
 
@@ -50,7 +50,7 @@ def is_docker_file(p: str) -> bool:
 
 
 def docker_suggestion(layout: Dict[str, Any], p: str) -> str:
-    """Docker dosyası için `devops/` altındaki yol: uygulama klasöründeki Dockerfile `devops/<uygulama>/Dockerfile` olur, diğerleri `devops/<ad>`."""
+    """The path under `devops/` for a Docker file: a Dockerfile in an app folder becomes `devops/<app>/Dockerfile`, the others `devops/<name>`."""
     p = _norm(p)
     devops = layout.get("devops_dir") or "devops"
     parts = p.split("/")
@@ -58,13 +58,13 @@ def docker_suggestion(layout: Dict[str, Any], p: str) -> str:
     dockerish = base.lower().startswith("dockerfile") or base.lower().endswith(".dockerfile") or base.lower() == ".dockerignore"
     if len(parts) >= 3 and parts[0] == (layout.get("apps_dir") or "apps") and dockerish:
         return f"{devops}/{parts[1]}/{base}"
-    if len(parts) == 2 and dockerish and parts[0] != devops:                          # eski düz düzen: backend/Dockerfile → devops/backend/Dockerfile
+    if len(parts) == 2 and dockerish and parts[0] != devops:                          # old flat layout: backend/Dockerfile -> devops/backend/Dockerfile
         return f"{devops}/{parts[0]}/{base}"
     return f"{devops}/{base}"
 
 
 def docker_violations(layout: Dict[str, Any], paths: Iterable[str]) -> List[str]:
-    """`devops/` dışına yazılmak istenen Docker/compose dosyaları için okunur hata iletileri (her düzen kipinde geçerli)."""
+    """Readable error messages for Docker/compose files that are to be written outside `devops/` (valid in every layout mode)."""
     devops = (layout.get("devops_dir") or "devops").strip("/")
     out: List[str] = []
     for raw in paths:
@@ -77,7 +77,7 @@ def docker_violations(layout: Dict[str, Any], paths: Iterable[str]) -> List[str]
 
 
 def devops_rule_section(layout: Dict[str, Any], project_id: str = "") -> str:
-    """Her kod/belge adımının bağlamına eklenen kalıcı Docker/dağıtım kuralı (düzen kipinden bağımsız)."""
+    """The permanent Docker/deployment rule added to the context of every code/doc step (independent of the layout mode)."""
     devops = layout.get("devops_dir") or "devops"
     pid = project_id or "<proje_id>"
     return (
@@ -94,10 +94,10 @@ def devops_rule_section(layout: Dict[str, Any], project_id: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Ayar modeli
+# Settings model
 # ---------------------------------------------------------------------------
 def _segment(value: Any, default: str) -> str:
-    """Tek klasör adı: harf/rakam/`._-`; boşluk, eğik çizgi, `..`, `.git` ve `.fs-workspace` geçersizdir."""
+    """A single folder name: letters/digits/`._-`; spaces, slashes, `..`, `.git` and `.fs-workspace` are invalid."""
     if isinstance(value, str):
         v = value.strip()
         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}", v) and v.lower() not in {".git", WORKSPACE_DIR.lower()} and not v.endswith("."):
@@ -106,7 +106,7 @@ def _segment(value: Any, default: str) -> str:
 
 
 def sanitize_layout(raw: Any, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Ayar değerini doğrular; geçersiz alan `fallback`te (yoksa varsayılanda) kalır, bilinmeyen anahtarlar atılır."""
+    """Validates the setting value; an invalid field stays at `fallback` (else at the default), unknown keys are dropped."""
     raw = raw if isinstance(raw, dict) else {}
     base = {**DEFAULT_LAYOUT, **{k: v for k, v in (fallback or {}).items() if k in DEFAULT_LAYOUT}}
     out: Dict[str, Any] = {"mode": base["mode"] if raw.get("mode") not in MODES else raw["mode"],
@@ -121,7 +121,7 @@ def sanitize_layout(raw: Any, fallback: Optional[Dict[str, Any]] = None) -> Dict
         if re.fullmatch(r"[a-z][a-z0-9_]{0,23}", k):
             roles[k] = _segment(folder, k)
     out["roles"] = roles or dict(DEFAULT_ROLES)
-    # Üç kök klasör birbirinden farklı olmalı (büyük/küçük harf duyarsız); çakışan varsayılana döner
+    # The three root folders must differ from each other (case-insensitive); falls back to the default on a clash
     seen: Dict[str, str] = {}
     for key in ("apps_dir", "devops_dir", "docs_dir"):
         top = out[key].split("/")[0].lower()
@@ -137,7 +137,7 @@ def flat_layout() -> Dict[str, Any]:
 
 
 def layout_of(source: Any = None) -> Dict[str, Any]:
-    """`source`: hub (`get_settings`), ayar sözlüğü ya da None. Ayar yoksa FLAT (eski projeler aynen çalışır)."""
+    """`source`: hub (`get_settings`), a settings dict or None. FLAT when there is no setting (old projects work unchanged)."""
     settings: Any = None
     if source is not None:
         try:
@@ -153,13 +153,13 @@ def is_apps(layout: Optional[Dict[str, Any]]) -> bool:
 
 
 def docs_setting(settings: Optional[Dict[str, Any]]) -> Any:
-    """`paths.docs_root`a verilecek ayar: apps düzeninde düzenin belge klasörü, düz düzende `docs_root` ayarı."""
+    """The setting to give `paths.docs_root`: the layout's docs folder in the apps layout, the `docs_root` setting in the flat layout."""
     lay = layout_of(settings or {})
     return lay["docs_dir"] if is_apps(lay) else (settings or {}).get("docs_root")
 
 
 def default_layout_for(project_dir: str) -> Dict[str, Any]:
-    """Yeni (boş) klasör → apps düzeni; içinde FS-SC durumu ya da ürün dosyaları olan klasör → düz (dayatılmaz, göçle geçilir)."""
+    """New (empty) folder -> apps layout; a folder containing FS-SC state or product files -> flat (not imposed, migrated to via migration)."""
     markers = (WORKSPACE_DIR, "package.json", "src", "pyproject.toml", "requirements.txt", "composer.json", "go.mod", "pom.xml",
                "frontend", "backend", "Dockerfile")
     try:
@@ -171,24 +171,24 @@ def default_layout_for(project_dir: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Yol kuralları
+# Path rules
 # ---------------------------------------------------------------------------
 def _norm(rel: str) -> str:
     return str(rel or "").replace("\\", "/").strip().lstrip("/")
 
 
 def app_folder(layout: Dict[str, Any], role_key: str) -> str:
-    """`apps/backend`: mantıksal rolün (backend, web, mobile ...) deponun kökünden göreli klasörü."""
+    """`apps/backend`: the folder, relative to the repo root, of a logical role (backend, web, mobile ...)."""
     return f"{layout['apps_dir']}/{layout['roles'].get(role_key, role_key)}"
 
 
 def app_roots(layout: Optional[Dict[str, Any]]) -> Tuple[str, ...]:
-    """Doğrulama komutlarının manifest arayacağı uygulama kök klasörleri (`apps`)."""
+    """The application root folders in which verification commands look for a manifest (`apps`)."""
     return (layout["apps_dir"],) if is_apps(layout) else ()
 
 
 def role_key_for(agent_role: str) -> str:
-    """Teslimi yazan ajanın hangi uygulama klasörüne yazdığı (mantıksal rol): FRONTEND_DEV → web, mobil/özel roller adından, varsayılan backend."""
+    """Which app folder the agent that wrote the delivery writes to (logical role): FRONTEND_DEV -> web, mobile/custom roles from their name, default backend."""
     r = (agent_role or "").upper()
     if r == "DEVOPS":
         return "devops"
@@ -202,7 +202,7 @@ def role_key_for(agent_role: str) -> str:
 
 
 def reports_dir(layout: Optional[Dict[str, Any]], docs_root: str) -> str:
-    """E2E özeti gibi çıktıların klasörü: düz düzende `reports`, apps düzeninde `<docs>/reports`."""
+    """Folder for outputs such as the E2E summary: `reports` in the flat layout, `<docs>/reports` in the apps layout."""
     return f"{docs_root}/reports" if is_apps(layout) else "reports"
 
 
@@ -227,7 +227,7 @@ def _is_devops_file(p: str) -> bool:
 
 
 def relocate(layout: Dict[str, Any], rel: str, agent_role: str, docs_root: str) -> str:
-    """Düzene uymayan yolu düzene taşır (şablon motoru / sunucu çıktısı ve hata mesajındaki öneri). Zaten uyumluysa aynen döner."""
+    """Moves a path that does not conform to the layout into the layout (template engine / server output and the suggestion in the error message). Returned unchanged if already conforming."""
     p = _norm(rel)
     if not is_apps(layout) or not p:
         return p
@@ -249,7 +249,7 @@ def relocate(layout: Dict[str, Any], rel: str, agent_role: str, docs_root: str) 
 
 
 def violations(layout: Dict[str, Any], paths: Iterable[str], docs_root: str, agent_role: str = "") -> List[str]:
-    """Düzene uymayan yollar için okunur hata iletileri (öneri yoluyla); düzen düzse ya da her şey uyumluysa boş."""
+    """Readable error messages (with a suggested path) for paths that do not conform to the layout; empty if the layout is flat or everything conforms."""
     if not is_apps(layout):
         return []
     role_dirs = set(layout["roles"].values())
@@ -277,7 +277,7 @@ def violations(layout: Dict[str, Any], paths: Iterable[str], docs_root: str, age
 
 
 def relocate_envelope(layout: Dict[str, Any], envelope: Dict[str, Any], agent_role: str, docs_root: str, resolve=None) -> int:
-    """Zarftaki `payload.files[].path` ve `metadata.current_file` yollarını düzene taşır (yerinde); taşınan dosya sayısını döner."""
+    """Moves the `payload.files[].path` and `metadata.current_file` paths in the envelope into the layout (in place); returns the number of files moved."""
     if not is_apps(layout) or not isinstance(envelope, dict):
         return 0
     resolve = resolve or (lambda v: v)
@@ -296,17 +296,17 @@ def relocate_envelope(layout: Dict[str, Any], envelope: Dict[str, Any], agent_ro
 
 
 def relocate_hints(layout: Dict[str, Any], hints: List[str], agent_role: str, docs_root: str) -> List[str]:
-    """Mimarın dosya ipuçlarını düzene uydurur (kökteki `src/x.ts` → `apps/backend/src/x.ts`)."""
+    """Fits the architect's file hints to the layout (`src/x.ts` at the root -> `apps/backend/src/x.ts`)."""
     if not is_apps(layout):
         return list(hints)
     return [relocate(layout, h, agent_role, docs_root) for h in hints]
 
 
 # ---------------------------------------------------------------------------
-# Ajan istemi
+# Agent prompt
 # ---------------------------------------------------------------------------
 def prompt_section(layout: Dict[str, Any], docs_root: str) -> str:
-    """Kod ve belge üreten adımların bağlamına eklenen düzen kuralı (rol promptlarındaki örnek yolların önüne geçer)."""
+    """The layout rule added to the context of code- and doc-producing steps (takes precedence over the example paths in the role prompts)."""
     if not is_apps(layout):
         return ""
     apps, devops = layout["apps_dir"], layout["devops_dir"]
@@ -330,14 +330,14 @@ def prompt_section(layout: Dict[str, Any], docs_root: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Mevcut durum ve taşıma planı (düz → apps)
+# Current state and move plan (flat -> apps)
 # ---------------------------------------------------------------------------
 _KEEP_ROOT = {".git", WORKSPACE_DIR}
 _PRODUCT_NOISE = {"node_modules", "dist", "build", "coverage", ".next", "vendor", "target", "__pycache__", ".venv", "venv", ".pytest_cache"}
 
 
 def _is_placeholder_dir(path: str) -> bool:
-    """İçinde yalnızca `.gitkeep` (ya da hiçbir şey) bulunan klasör: yer tutucu; planda "boş" diye işaretlenir (yine de mimarın yapısını korumak için taşınır)."""
+    """A folder containing only `.gitkeep` (or nothing): a placeholder; marked "empty" in the plan (still moved, to preserve the architect's structure)."""
     if not os.path.isdir(path):
         return False
     for _cur, _dirs, files in os.walk(path):
@@ -347,7 +347,7 @@ def _is_placeholder_dir(path: str) -> bool:
 
 
 def detect_app_role(project_dir: str, base: str = "") -> str:
-    """Kökteki (ya da klasördeki) manifestten uygulamanın rolünü çıkarır: react/vite/next/vue → web, react-native/expo → mobile, aksi backend."""
+    """Infers the app's role from the manifest at the root (or in the folder): react/vite/next/vue -> web, react-native/expo -> mobile, otherwise backend."""
     path = os.path.join(project_dir, base, "package.json") if base else os.path.join(project_dir, "package.json")
     try:
         import json
@@ -366,8 +366,8 @@ def detect_app_role(project_dir: str, base: str = "") -> str:
 
 
 def plan_migration(project_dir: str, layout: Dict[str, Any]) -> Dict[str, Any]:
-    """Düz düzendeki projeyi `layout`a taşıma planı (hiçbir şeyi değiştirmez).
-    Dönüş: {moves: [{from, to, kind}], skipped: [...], conflicts: [...], root_role}. `to` mevcutsa çakışmadır (taşınmaz)."""
+    """Plan for moving a flat-layout project into `layout` (changes nothing).
+    Returns: {moves: [{from, to, kind}], skipped: [...], conflicts: [...], root_role}. If `to` exists it is a conflict (not moved)."""
     moves: List[Dict[str, str]] = []
     skipped: List[str] = []
     conflicts: List[str] = []
@@ -382,11 +382,11 @@ def plan_migration(project_dir: str, layout: Dict[str, Any]) -> Dict[str, Any]:
         if name in _KEEP_ROOT or name in ROOT_FILES or name in ROOT_DIRS or _is_license(name):
             continue
         if low in (layout["apps_dir"].lower(), layout["devops_dir"].lower()):
-            skipped.append(name)                  # hedef klasör zaten var (yarım kalmış göç ya da elle kurulmuş): içeriğine dokunulmaz
+            skipped.append(name)                  # target folder already exists (half-finished migration or set up by hand): its content is left untouched
             continue
         if name in ("FS-docs", "docs"):
             if name == docs_dir:
-                continue                          # belge klasörü zaten hedef adında
+                continue                          # docs folder already has the target name
             kind, dest = "docs", docs_dir
         elif name == "reports":
             kind, dest = "reports", f"{docs_dir}/reports"
@@ -404,7 +404,7 @@ def plan_migration(project_dir: str, layout: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def path_rewrites(plan: Dict[str, Any]) -> List[Tuple[str, str]]:
-    """Taşıma planından yol öneki yeniden yazım tablosu (eski önek, yeni önek): kayıtlı Jira ipuçları, artefakt yolları ve belge bağlantıları için."""
+    """Path-prefix rewrite table from the move plan (old prefix, new prefix): for stored Jira hints, artifact paths and doc links."""
     pairs: List[Tuple[str, str]] = []
     for m in plan.get("moves") or []:
         pairs.append((m["from"].replace("\\", "/"), m["to"].replace("\\", "/")))
@@ -413,7 +413,7 @@ def path_rewrites(plan: Dict[str, Any]) -> List[Tuple[str, str]]:
 
 
 def rewrite_path(path: str, pairs: List[Tuple[str, str]]) -> str:
-    """`src/main.ts` → `apps/backend/src/main.ts` (öneke göre; tam eşleşme ya da `önek/` ile başlayan yollar)."""
+    """`src/main.ts` -> `apps/backend/src/main.ts` (by prefix; exact matches or paths starting with `prefix/`)."""
     p = _norm(path)
     for old, new in pairs:
         if p == old or p.startswith(old + "/"):
@@ -422,7 +422,7 @@ def rewrite_path(path: str, pairs: List[Tuple[str, str]]) -> str:
 
 
 def prefix_verification(verification: Dict[str, Any], folder: str) -> Dict[str, Any]:
-    """Kayıtlı doğrulama komutlarının başına `cd <klasör> && ` ekler (manifest klasöre taşındı); zaten `cd` ile başlayanlar ve adresler değişmez."""
+    """Prepends `cd <folder> && ` to stored verification commands (the manifest moved into a folder); those already starting with `cd` and addresses do not change."""
     out: Dict[str, Any] = {}
     for key, val in (verification or {}).items():
         if key in ("health_url", "app_url") or not isinstance(val, str) or not val.strip() or val.strip().lower().startswith("cd "):
@@ -433,7 +433,7 @@ def prefix_verification(verification: Dict[str, Any], folder: str) -> Dict[str, 
 
 
 def describe(layout: Dict[str, Any], project_dir: str) -> Dict[str, Any]:
-    """Ayar kartı için: düzen, kökteki girdilerin düzene uyumu ve (düz düzende) taşıma planı özeti."""
+    """For the settings card: the layout, how well the root entries conform to the layout, and (in the flat layout) a summary of the move plan."""
     info: Dict[str, Any] = {"layout": layout, "docs_root": layout["docs_dir"] if is_apps(layout) else None, "project_dir": project_dir}
     try:
         root_entries = sorted(n for n in os.listdir(project_dir) if n not in _KEEP_ROOT)

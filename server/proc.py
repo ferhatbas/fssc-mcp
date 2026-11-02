@@ -1,10 +1,10 @@
 """
-Alt süreç yardımcıları.
+Subprocess helpers.
 
-Windows'ta konsolu olmayan bir süreç (bağımsız başlatılan sunucu, pythonw ...) bir konsol uygulaması (git, cmd, npm, docker ...) açtığında Windows
-her biri için YENİ bir konsol penceresi açar; varsayılan terminal Windows Terminal ise o da açılıp kapanır ("birçok cmd ekranı açılıp kapanıyor",
-saha: pano her yoklamada `git rev-parse` pencere açıyordu). `CREATE_NO_WINDOW` alt süreci pencere açmadan koşturur ve onun alt süreçleri de
-aynı gizli konsolu devralır. Sunucudan açılan her alt süreç `**hidden()` ile başlatılır; `tests/test_no_console_windows.py` bunu denetler.
+When a process without a console on Windows (a standalone-started server, pythonw ...) launches a console application (git, cmd, npm, docker ...), Windows
+opens a NEW console window for each one; if the default terminal is Windows Terminal, it opens and closes too ("many cmd screens open and close",
+field: the dashboard opened a `git rev-parse` window on every poll). `CREATE_NO_WINDOW` runs the subprocess without opening a window and its subprocesses also
+inherit the same hidden console. Every subprocess started from the server is launched with `**hidden()`; `tests/test_no_console_windows.py` checks this.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 
 def hidden(**extra: Any) -> Dict[str, Any]:
-    """`subprocess.run/Popen` ve `asyncio.create_subprocess_*` için anahtar sözcükler: Windows'ta pencere açmaz, diğer sistemlerde yalnızca `extra`.
-    `extra["creationflags"]` verilirse `CREATE_NO_WINDOW` ile birleştirilir."""
+    """Keyword arguments for `subprocess.run/Popen` and `asyncio.create_subprocess_*`: on Windows it opens no window, on other systems only `extra`.
+    `extra["creationflags"]` is combined with `CREATE_NO_WINDOW` if given."""
     if not IS_WINDOWS:
         return dict(extra)
     flags = int(extra.pop("creationflags", 0) or 0) | CREATE_NO_WINDOW

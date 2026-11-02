@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 
 interface Toast { id: number; message: string; kind: ToastKind }
 
-/** Uygulama içi bildirimler (toast) ve onay / metin girişi kutuları: tarayıcı penceresi (alert, confirm, prompt) kullanılmaz. main.tsx bir kez bağlar. */
+/** In-app notifications (toasts) and confirm / text-input boxes: browser dialogs (alert, confirm, prompt) are not used. main.tsx connects it once. */
 export const DialogHost: React.FC = () => {
   const { t } = useI18n();
   const [toasts, setToasts] = useState<Toast[]>([]);

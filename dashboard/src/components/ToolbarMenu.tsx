@@ -5,9 +5,9 @@ export interface ToolbarMenuItem {
   key: string;
   label: string;
   icon?: React.ReactNode;
-  /** Sağda küçük sayı/etiket */
+  /** Small count/label on the right */
   badge?: React.ReactNode;
-  /** Dikkat gerektiriyor (cevap bekleyen soru, bekleyen karar...) */
+  /** Needs attention (a question awaiting an answer, a pending decision...) */
   alert?: boolean;
   disabled?: boolean;
   title?: string;
@@ -19,14 +19,14 @@ interface ToolbarMenuProps {
   icon?: React.ReactNode;
   items: ToolbarMenuItem[];
   title?: string;
-  /** Sol ray düğmesi: dikey simge+etiket, menü sağa açılır */
+  /** Left rail button: vertical icon+label, menu opens to the right */
   rail?: boolean;
 }
 
-/** Üst araç çubuğunda ilişkili düğmeleri tek açılır menüde toplar; menüdeki bir öğe dikkat istiyorsa tetikleyici de işaretlenir. */
+/** Groups related buttons of the top toolbar into a single dropdown menu; if an item in the menu needs attention the trigger is also marked. */
 export const ToolbarMenu: React.FC<ToolbarMenuProps> = ({ label, icon, items, title, rail }) => {
   const [open, setOpen] = useState(false);
-  const [up, setUp] = useState(false);           // ray menüsü ekranın alt yarısındaysa yukarı açılır (taşmaz)
+  const [up, setUp] = useState(false);           // if the rail menu is in the lower half of the screen it opens upward (does not overflow)
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

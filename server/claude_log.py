@@ -1,16 +1,16 @@
 """
-Claude ↔ FS-SC tam etkileşim günlüğü (G2 / K2).
+Claude ↔ FS-SC full interaction log (G2 / K2).
 
-`mcp_activity.py` yalnızca "hangi araç, hangi sonuç" özetini bellekte tutar. Bu modül her etkileşimi İKİ YÖNLÜ ve TAM kaydeder:
-- `to_claude`  : sunucunun Claude'a verdiği şey (adım promptu, bağlam, çıktı sözleşmesi, display_md, onay/bekleme yanıtları)
-- `to_server`  : Claude'un sunucuya gönderdiği şey (ham `result_json`, düşünce metni, çağrı argümanları)
-- `manager`    : yöneticinin panodan yaptıkları (onay, revize, not, soru cevabı, karar)
-- `client`     : istemci tarafı kancaları/transkriptinden gelen olaylar (Claude Code hooks, oturum aynası)
-- `server`     : sunucunun kendi eylemleri (koşu başlatma, doğrulama, commit) — isteğe bağlı
+`mcp_activity.py` keeps only the "which tool, which result" summary in memory. This module records every interaction TWO-WAY and in FULL:
+- `to_claude`  : what the server gives Claude (step prompt, context, output contract, display_md, approval/wait responses)
+- `to_server`  : what Claude sends the server (raw `result_json`, thinking text, call arguments)
+- `manager`    : what the manager does from the dashboard (approval, revise, note, question answer, decision)
+- `client`     : events from client-side hooks/transcript (Claude Code hooks, session mirror)
+- `server`     : the server's own actions (run start, verification, commit) — optional
 
-Kayıt kalıcıdır: aktif projenin `.fs-workspace/claude_log.jsonl` dosyasına satır satır eklenir (sunucu yeniden başlasa da kaybolmaz);
-bellekte son `MAX_MEM` kayıt tutulur. Panoya her kayıt `CLAUDE_LOG` olayıyla "hafif" (kırpılmış) biçimde yayınlanır; tam gövde REST ile okunur.
-Sır değerleri (`guard.redact`) maskelenir; alan boyutu `MAX_FIELD` ile sınırlıdır.
+The record is persistent: appended line by line to the active project's `.fs-workspace/claude_log.jsonl` (not lost when the server restarts);
+the last `MAX_MEM` records are kept in memory. Every record is broadcast to the dashboard as a "light" (truncated) `CLAUDE_LOG` event; the full body is read via REST.
+Secret values (`guard.redact`) are masked; field size is limited by `MAX_FIELD`.
 """
 from __future__ import annotations
 
@@ -23,8 +23,8 @@ from typing import Any, Deque, Dict, Iterable, List, Optional
 
 LOG_FILE = os.path.join(".fs-workspace", "claude_log.jsonl")
 MAX_MEM = 500
-MAX_FIELD = 120_000      # alan başına en çok karakter (prompt + bağlam bundan küçüktür)
-LITE_FIELD = 1_500       # WS yayınındaki kırpılmış gövde
+MAX_FIELD = 120_000      # max characters per field (prompt + context is smaller than this)
+LITE_FIELD = 1_500       # truncated body in the WS broadcast
 DIRECTIONS = ("to_claude", "to_server", "manager", "client", "server")
 
 
@@ -64,7 +64,7 @@ def _redact_text(text: str) -> str:
 
 
 def _serialize(value: Any, limit: int = MAX_FIELD) -> Any:
-    """JSON'a çevrilebilir, maskelenmiş ve boyutu sınırlı kopya. Dizeler ve iç içe yapılar tek seferde dize olarak kırpılır."""
+    """A JSON-serializable, masked, size-limited copy. Strings and nested structures are truncated in one pass as a string."""
     if value is None:
         return None
     if isinstance(value, (bool, int, float)):
@@ -113,7 +113,7 @@ async def record(hub, *, direction: str, tool: str, run_id: Optional[str] = None
                  kind: Optional[str] = None, client: Optional[Dict[str, str]] = None, args: Any = None, result: Any = None,
                  status: Optional[str] = None, duration_ms: Optional[int] = None, text: Optional[str] = None, error: Optional[str] = None,
                  session_id: Optional[str] = None, collapse: bool = False) -> Dict[str, Any]:
-    """Bir etkileşimi kaydeder. `collapse=True`: aynı araç+koşu+sonuçla art arda gelen yoklama (STILL_WAITING) tek kayıtta sayılır."""
+    """Records an interaction. `collapse=True`: consecutive polling (STILL_WAITING) with the same tool + run + result counts in a single record."""
     direction = direction if direction in DIRECTIONS else "server"
     mem = _mem(hub)
     if collapse and mem:
@@ -177,7 +177,7 @@ def _matches(e: Dict[str, Any], run_id: Optional[str], tool: Optional[str], dire
 
 def query(hub, run_id: Optional[str] = None, tool: Optional[str] = None, direction: Optional[str] = None, since: Optional[str] = None,
           q: Optional[str] = None, limit: int = 200, offset: int = 0, lite: bool = True) -> Dict[str, Any]:
-    """Yeniden eskiye: dosya + bellek birleşimi (kimlikle tekilleştirilmiş). `lite`: gövdeler kırpılmış döner (liste görünümü)."""
+    """Newest to oldest: file + memory union (deduplicated by id). `lite`: bodies are returned truncated (list view)."""
     seen = set()
     rows: List[Dict[str, Any]] = []
     for src in (list(_mem(hub)), list(_iter_file(project_path(hub)))):
@@ -205,7 +205,7 @@ def get_entry(hub, entry_id: str) -> Optional[Dict[str, Any]]:
 
 
 def export_markdown(entries: List[Dict[str, Any]]) -> str:
-    """Yeniden eskiye gelen listeyi kronolojik Markdown'a çevirir (yöneticinin okuyacağı tam döküm)."""
+    """Converts the newest-to-oldest list into chronological Markdown (the full transcript the manager will read)."""
     arrow = {"to_claude": "FS-SC → Claude", "to_server": "Claude → FS-SC", "manager": tx("Yönetici → FS-SC"), "client": tx("Claude oturumu"), "server": "FS-SC"}
     lines = [tx("# Claude ↔ FS-SC etkileşim günlüğü"), ""]
     for e in sorted(entries, key=lambda x: (str(x.get("ts") or ""), str(x.get("id") or ""))):

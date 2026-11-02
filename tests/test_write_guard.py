@@ -1,4 +1,4 @@
-"""F1 / A7: ajan teslimi `.fs-workspace/` ve `.git/` altına yazamaz (her yazım biçimiyle)."""
+"""F1 / A7: an agent delivery cannot write under `.fs-workspace/` and `.git/` (in any write form)."""
 
 import os
 
@@ -21,7 +21,7 @@ def test_protected_paths_rejected(tmp_path, rel):
 
 
 def test_rejection_is_atomic_per_call_prefix(tmp_path):
-    """Geçerli dosyadan sonra gelen korunan yol hata verir; hata öncesi yazılanlar yerinde kalır (mevcut davranış), korunan yol yazılmaz."""
+    """A protected path after a valid file raises an error; what was written before the error stays (current behaviour), the protected path is not written."""
     with pytest.raises(StepOutputError):
         write_files(str(tmp_path), [{"path": "src/a.py", "content": "1"}, {"path": ".git/HEAD", "content": "x"}])
     assert not os.path.exists(tmp_path / ".git")
@@ -48,7 +48,7 @@ def test_symlink_into_protected_dir_rejected(tmp_path):
 
 
 def test_envelope_with_protected_path_is_rejected_via_api(client, hub, tmp_project):
-    """Uçtan uca: LLM zarfı .fs-workspace'e yazmaya çalışırsa adım REJECTED döner ve dosya oluşmaz."""
+    """End to end: if the LLM envelope tries to write to .fs-workspace the step returns REJECTED and no file is created."""
     import json
     hub.step_by_step_mode = False
     res = client.post("/api/runs", json={"steps": [1], "engine": "mcp_client", "client": {"name": "curl", "version": "1"}})

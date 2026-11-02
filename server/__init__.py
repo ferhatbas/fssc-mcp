@@ -1,9 +1,9 @@
 """
 Server package initialization.
 
-`app`, `mcp`, `hub` ve `TelemetryHub` tembel (lazy) dışa aktarılır: `python -m server.main` ile başlatıldığında paketin
-`server.main`'i erkenden içe aktarması modülün iki kez çalışmasına (iki FastAPI/MCP örneği, RuntimeWarning) yol açıyordu;
-hub'ı erkenden yüklemek de hafif stdio proxy'nin (`server.stdio_proxy`) başlangıcını ~6 sn geciktiriyordu.
+`app`, `mcp`, `hub` and `TelemetryHub` are imported lazily: when started with `python -m server.main`, the package importing
+`server.main` early caused the module to run twice (two FastAPI/MCP instances, RuntimeWarning);
+loading the hub early also delayed the startup of the light stdio proxy (`server.stdio_proxy`) by ~6 s.
 """
 
 __all__ = ["TelemetryHub", "hub", "app", "mcp"]

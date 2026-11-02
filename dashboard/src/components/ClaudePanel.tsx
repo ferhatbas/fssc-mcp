@@ -76,7 +76,7 @@ function ago(t: TFn, iso: string | null | undefined, nowMs: number): string {
   return t('run.cp.agoHourMin', { h: Math.floor(sec / 3600), m: Math.floor((sec % 3600) / 60) }, `${Math.floor(sec / 3600)} sa ${Math.floor((sec % 3600) / 60)} dk önce`);
 }
 
-/** Etiket sözlükleri Türkçe yedektir; görünen metin run.cp.<grup>.<kod> anahtarıyla çevrilir. */
+/** Label dictionaries are the Turkish fallback; the displayed text is translated via the run.cp.<group>.<code> key. */
 const toolLabel = (t: TFn, tool: string): string => (TOOL_LABEL[tool] ? t(`run.cp.tool.${tool}`, undefined, TOOL_LABEL[tool]) : '');
 const kindLabel = (t: TFn, kind: string): string => {
   const k = EVENT_KIND_META[kind] ? kind : 'raw';
@@ -109,14 +109,14 @@ type Tab = 'durum' | 'baslat' | 'gunluk' | 'oturum';
 interface ClaudePanelProps {
   activity: McpActivity | null;
   projectName?: string;
-  /** Ayrı sekmede açma düğmesi (sayfa modunda gösterilmez). */
+  /** Button to open in a separate tab (not shown in page mode). */
   onOpenNewTab?: () => void;
-  /** G2: köprü/günlük/transkript verileri ve eylemleri (useTelemetryWS.claudePanelData) */
+  /** G2: bridge/log/transcript data and actions (useTelemetryWS.claudePanelData) */
   claude?: ClaudePanelData;
 }
 
 // ---------------------------------------------------------------------------
-// Sekme: Durum (şimdi sıra kimde, bağlantı, prompt, son çağrılar)
+// Tab: Status (whose turn it is now, connection, prompt, latest calls)
 // ---------------------------------------------------------------------------
 interface ApiDriverStatus {
   enabled: boolean; base_url: string; model: string; key_present: boolean; token_budget: number; running: string[];
@@ -135,7 +135,7 @@ const StatusTab: React.FC<{ activity: McpActivity; projectName?: string; nowMs: 
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* panoya erişim engellenmiş olabilir */
+      /* clipboard access may be blocked */
     }
   };
   return (
@@ -252,7 +252,7 @@ const StatusTab: React.FC<{ activity: McpActivity; projectName?: string; nowMs: 
 };
 
 // ---------------------------------------------------------------------------
-// Sekme: Başlat & Bağlan (başsız Claude Code köprüsü)
+// Tab: Start & Connect (headless Claude Code bridge)
 // ---------------------------------------------------------------------------
 const SessionEventRow: React.FC<{ e: ClaudeSessionEvent | TranscriptEvent }> = ({ e }) => {
   const { t } = useI18n();
@@ -290,7 +290,7 @@ const SessionEventRow: React.FC<{ e: ClaudeSessionEvent | TranscriptEvent }> = (
 };
 
 // ---------------------------------------------------------------------------
-// Runner kurulum kartı (G3): Desktop kaydı, CLI, otomatik runner, zamanlanmış görev
+// Runner setup card (G3): Desktop registration, CLI, automatic runner, scheduled task
 // ---------------------------------------------------------------------------
 const RunnerCard: React.FC<{ claude: ClaudePanelData; nowMs: number }> = ({ claude, nowMs }) => {
   const { t } = useI18n();
@@ -359,7 +359,7 @@ const RunnerCard: React.FC<{ claude: ClaudePanelData; nowMs: number }> = ({ clau
 };
 
 // ---------------------------------------------------------------------------
-// Koşu bekçisi ayarları: kopan koşuyu belirli aralıkla yoklayıp ilerletme (aralıklar yapay zekâ talimatlarınca get_runner_schedule ile okunur)
+// Run watchdog settings: poll a stalled run at a set interval and advance it (the AI instructions read the intervals via get_runner_schedule)
 // ---------------------------------------------------------------------------
 interface RunnerSchedule {
   enabled: boolean; paused: boolean; interval_minutes: number; active_interval_min: number; paused_interval_min: number; abandon_after_min: number; suggested_cron: string;
@@ -566,7 +566,7 @@ const BridgeTab: React.FC<{ claude: ClaudePanelData; nowMs: number }> = ({ claud
 };
 
 // ---------------------------------------------------------------------------
-// Sekme: Etkileşim günlüğü (iki yönlü, tam)
+// Tab: Interaction log (two-way, full)
 // ---------------------------------------------------------------------------
 const LogRow: React.FC<{ e: ClaudeLogEntry; fetchFull: (id: string) => Promise<ClaudeLogEntry> }> = ({ e, fetchFull }) => {
   const { t } = useI18n();
@@ -582,7 +582,7 @@ const LogRow: React.FC<{ e: ClaudeLogEntry; fetchFull: (id: string) => Promise<C
       try {
         setFull(await fetchFull(e.id));
       } catch {
-        /* tam gövde okunamadı; kırpılmış hâli gösterilir */
+        /* the full body could not be read; the truncated version is shown */
       } finally {
         setLoading(false);
       }
@@ -672,7 +672,7 @@ const LogTab: React.FC<{ claude: ClaudePanelData }> = ({ claude }) => {
 };
 
 // ---------------------------------------------------------------------------
-// Sekme: Oturum aynası (Claude Code transkriptleri)
+// Tab: Session mirror (Claude Code transcripts)
 // ---------------------------------------------------------------------------
 const MirrorTab: React.FC<{ claude: ClaudePanelData }> = ({ claude }) => {
   const { t } = useI18n();
@@ -779,7 +779,7 @@ export const ClaudePanel: React.FC<ClaudePanelProps> = ({ activity, projectName,
     const iv = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
-  // API kipinde (sunucu içi sürücü) pano Claude istemcisini değil model bağlantısını gösterir
+  // In API mode (in-server driver) the panel shows the model connection, not the Claude client
   useEffect(() => {
     let alive = true;
     const load = () => fetch(api('/api/api-driver/status')).then(r => (r.ok ? r.json() : null)).then(j => { if (alive) setApiStatus(j && j.enabled ? j : null); }).catch(() => { if (alive) setApiStatus(null); });
@@ -800,7 +800,7 @@ export const ClaudePanel: React.FC<ClaudePanelProps> = ({ activity, projectName,
     { id: 'gunluk', label: t('run.cp.tab.gunluk', undefined, 'Etkileşim günlüğü'), badge: claude ? String(claude.claudeLog.length) : undefined },
     { id: 'oturum', label: t('run.cp.tab.oturum', undefined, 'Oturum aynası'), badge: claude && claude.transcriptEvents.length > 0 ? String(claude.transcriptEvents.length) : undefined },
   ];
-  const tabs = apiStatus ? allTabs.filter(tb => tb.id === 'durum' || tb.id === 'gunluk') : allTabs;      // API kipinde Claude Code köprüsü ve oturum aynası yok
+  const tabs = apiStatus ? allTabs.filter(tb => tb.id === 'durum' || tb.id === 'gunluk') : allTabs;      // In API mode there is no Claude Code bridge or session mirror
   const activeTab: Tab = tabs.some(tb => tb.id === tab) ? tab : 'durum';
 
   return (

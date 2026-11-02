@@ -5,8 +5,8 @@ import { BudgetSettings } from './BudgetSettings';
 import { useI18n } from '../i18n';
 
 /**
- * G5 sprint panosu: mevcut sprint (hedef düzenleme yalnızca PLANNING), taahhüt önerisi + onay/geri sayım, kapasite, engel çözme,
- * iptal, sonraki sprint, taşınanlar, burndown (iş sayısı), velocity, WIP uyarısı. Veri: GET /api/sprints/board.
+ * G5 sprint board: current sprint (goal editing only in PLANNING), commitment proposal + approval/countdown, capacity, blocker resolution,
+ * cancel, next sprint, carried-over items, burndown (item count), velocity, WIP warning. Data: GET /api/sprints/board.
  */
 interface Props {
   jira: JiraApi;

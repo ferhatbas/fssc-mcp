@@ -1,9 +1,9 @@
-"""Sunucunun ürettiği/yönettiği belge bölümleri: mimar belgesindeki bayat "Onaysız konular" ve olmayan dosya yolları.
+"""Document sections the server produces/manages: the stale "Unapproved topics" and non-existent file paths in the architect document.
 
-Saha (demo_project, 2026-10-14): ARCHITECT, `ARCHITECTURE.md`'yi bir kez yazar. Sonradan verilen kararlar (ADR 0002 Docker, ADR 0003 istemci çatısı) belgeye yansımadığından
-"Onaysız konular" bölümü yanlış kalıyor; "Çözüm yapısı" ise hiç yazılmamış yolları (db/schema.sql, test/e2e/) sayıyordu.
-Çözüm: belgenin sonuna işaretli, sunucunun güncel kayıtlardan (onaylı teknolojiler, ADR'li kararlar, açık sorular, gerçek klasör ağacı) ürettiği bir bölüm yazılır;
-ajanın yazdığı metin silinmez, çelişkide bu bölümün geçerli olduğu söylenir. Bölüm her yazımda yenilenir (idempotent).
+Field (demo_project, 2026-10-14): ARCHITECT writes `ARCHITECTURE.md` once. Decisions made later (ADR 0002 Docker, ADR 0003 client framework) were not reflected in the document, so
+the "Unapproved topics" section stayed wrong; the "Solution structure" section listed paths that were never written (db/schema.sql, test/e2e/).
+Solution: a marked section the server produces from current records (approved technologies, decisions with ADRs, open questions, the real folder tree) is written to the end of the document;
+the text the agent wrote is not deleted, in case of conflict this section is said to prevail. The section is refreshed on every write (idempotent).
 """
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ _PATH_RX = re.compile(r"`([^`\n]+)`")
 
 
 def _section_rx() -> "re.Pattern[str]":
-    """Ajanın yazdığı "Çözüm yapısı" bölümünün başlığı proje diline göre değişir (tr/en): her dildeki biçimi kabul eder (eşleştirme tuzağı)."""
+    """The heading of the "Solution structure" section the agent wrote varies with the project language (tr/en): the form in every language is accepted (matching trap)."""
     names = "|".join(re.escape(v) for v in variants("Çözüm yapısı"))
     return re.compile(r"(?ms)^##\s+(?:" + names + r")[^\n]*\n(.*?)(?=^##\s|\Z)")
 
 
 def structure_paths(text: str) -> List[str]:
-    """`## Çözüm yapısı` bölümündeki madde başı yolları (yer tutucu/genel desen içerenler hariç)."""
+    """Leading-item paths in the `## Çözüm yapısı` section (excluding those with placeholders/generic patterns)."""
     m = _section_rx().search(text)
     out: List[str] = []
     if not m:
@@ -48,7 +48,7 @@ def missing_paths(text: str, project_dir: str) -> List[str]:
 
 
 def render_status(hub, text: str, project_dir: str) -> str:
-    """Güncel karar durumu bölümü (işaretli)."""
+    """Current decision status section (marked)."""
     from . import meetings as M
     from . import sprint as SP
     lines = [BEGIN, tx("## Güncel karar durumu (FS-SC otomatik)"),
@@ -87,7 +87,7 @@ def render_status(hub, text: str, project_dir: str) -> str:
 
 
 def sync_architecture(hub, project_dir: str) -> Optional[str]:
-    """`<docs>/ARCHITECTURE.md` sonuna güncel karar durumu bölümünü yazar/yeniler; belge yoksa dokunmaz. Yazılan göreli yolu (ya da None) döner."""
+    """Writes/refreshes the current decision status section at the end of `<docs>/ARCHITECTURE.md`; does nothing if the document is missing. Returns the relative path written (or None)."""
     try:
         from .paths import hub_docs_path
         rel = hub_docs_path(hub, "ARCHITECTURE.md", project_dir)

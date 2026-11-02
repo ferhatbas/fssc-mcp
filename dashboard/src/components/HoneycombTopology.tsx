@@ -16,13 +16,13 @@ interface HoneycombTopologyProps {
   gathering: Gathering;
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string | null) => void;
-  /** TEAMS_UPDATED / proje değişimi gibi durumlarda yeniden çekmek için değiştirin */
+  /** Change this to re-fetch on events like TEAMS_UPDATED / project change */
   refreshKey?: string | number;
 }
 
 const nodeTypes = { teamHex: TeamHexNode, deptHex: DeptHexNode, meetingHex: MeetingHexNode, agentHex: HexAgentNode };
 
-/** Takımlar asenkron geldiği için ilk fitView boş tuvale uygulanır; düğüm kümesi değişince yeniden sığdır. */
+/** Teams arrive asynchronously, so the first fitView is applied to an empty canvas; refit when the node set changes. */
 const FitOnNodes: React.FC<{ layoutKey: string }> = ({ layoutKey }) => {
   const { fitView } = useReactFlow();
   useEffect(() => {
@@ -59,7 +59,7 @@ export const HoneycombTopology: React.FC<HoneycombTopologyProps> = ({ agents, re
     };
   }, [refreshKey, tick]);
 
-  // Ajan kimlik kümesi değişince (özel ajan eklendi) partnerler değil, aktif takım güncellenmeli → yeniden çek
+  // When the agent id set changes (a custom agent was added) the active team, not the partners, must be updated -> re-fetch
   const agentIdsKey = useMemo(() => agents.map(a => a.id).sort().join('|'), [agents]);
   useEffect(() => {
     setTick(n => n + 1);
@@ -68,7 +68,7 @@ export const HoneycombTopology: React.FC<HoneycombTopologyProps> = ({ agents, re
   const layoutKey = useMemo(() => teams.map(tm => `${tm.id}:${tm.departments.map(d => d.agent_ids.length).join(',')}`).join('|'), [teams]);
   const { nodes, edges } = useMemo(
     () => buildHoneycomb(teams, agents, { size: 44, gathering, recentEvents, edgeLabel: (l: string) => pipelineEdgeLabel(l, t) }),
-    // agents yalnızca yer tutucu veri için; canlı veri bağlamdan gelir → düğümler her olayda yeniden kurulmaz
+    // agents is only for placeholder data; live data comes from context -> nodes are not rebuilt on every event
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [teams, agentIdsKey, gathering.active, gathering.participants.join('|'), recentEvents.length, t]
   );

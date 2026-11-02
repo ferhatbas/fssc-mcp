@@ -24,7 +24,7 @@ interface DeliberationModalProps {
   onClose: () => void;
   session: DeliberationSession | null;
   onStartDeliberation: (title?: string, prompt?: string) => Promise<any>;
-  /** C6: alternatif mimari planlardan birini seç */
+  /** C6: pick one of the alternative architecture plans */
   onChoosePlan?: (sessionId: string, planId: string) => Promise<any>;
 }
 
@@ -61,7 +61,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
   const [choosing, setChoosing] = useState<string | null>(null);
   const [tab, setTab] = useState<'current' | 'history'>('current');
   const [history, setHistory] = useState<Array<{ session_id: string; title: string; status: string; round: number; messages: number; chosen_plan?: string; decision?: string; decision_ref?: string; updated_at?: string }>>([]);
-  const [viewed, setViewed] = useState<DeliberationSession | null>(null);   // geçmişten açılan oturum (salt okunur)
+  const [viewed, setViewed] = useState<DeliberationSession | null>(null);   // session opened from history (read-only)
   const [pickedPlan, setPickedPlan] = useState<string>('');
   const [applyMode, setApplyMode] = useState<'next' | 'now' | 'none'>('now');
   const [reviseOpen, setReviseOpen] = useState(false);
@@ -140,7 +140,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in">
       <div className="bg-panel border border-line rounded-panel shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-scale-up">
         
-        {/* Modal Başlığı */}
+        {/* Modal header */}
         <div className="px-5 py-3.5 border-b border-line flex items-center justify-between bg-panel2 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-card bg-acd border border-ac/20 text-ac">
@@ -183,7 +183,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
           </button>
         </div>
 
-        {/* Sekmeler: güncel oturum / geçmiş (tüm müzakereler ve nihai kararlar) */}
+        {/* Tabs: current session / history (all deliberations and final decisions) */}
         <div className="px-5 pt-2.5 pb-0 border-b border-line bg-panel2/60 flex items-center gap-2 text-xs shrink-0">
           <button onClick={() => { setTab('current'); setViewed(null); }} className={`px-3 py-1.5 rounded-t-md border-b-2 font-semibold ${tab === 'current' ? 'border-ac text-ac' : 'border-transparent text-ink3 hover:text-ink'}`}>{t('sprint.delib.current', undefined, 'Güncel')}</button>
           <button onClick={() => { setTab('history'); loadHistory(); }} className={`px-3 py-1.5 rounded-t-md border-b-2 font-semibold inline-flex items-center gap-1 ${tab === 'history' ? 'border-ac text-ac' : 'border-transparent text-ink3 hover:text-ink'}`}>
@@ -192,7 +192,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
           {readOnly && <button onClick={() => setViewed(null)} className="ml-auto text-[11px] text-ac hover:underline">{t('sprint.delib.backToList', undefined, '← listeye dön')}</button>}
         </div>
 
-        {/* Canlı Müzakere Akışı */}
+        {/* Live deliberation stream */}
         <div className="flex-1 overflow-y-auto p-5 space-y-3.5 bg-bg">
           {tab === 'history' && !viewed && (
             <div className="space-y-2">
@@ -230,7 +230,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
             </div>
           ) : (
             <>
-              {/* C6: Alternatif mimari planlar */}
+              {/* C6: Alternative architecture plans */}
               {proposals.length > 0 && (
                 <div className={`p-4 rounded-card border space-y-3 ${awaitingChoice ? 'bg-warnd/30 border-warn/40' : 'bg-panel2 border-line'}`}>
                   <div className="flex items-center gap-2 text-xs font-bold font-mono">
@@ -280,7 +280,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
                 </div>
               )}
 
-              {/* Tur geçmişi: yönetici revize istedikçe yeni tur açılır */}
+              {/* Round history: a new round opens each time the manager asks for a revision */}
               {(shown.rounds || []).length > 1 && (
                 <div className="p-3 rounded-card bg-panel2 border border-line space-y-1.5">
                   <div className="text-[10px] font-mono font-bold text-ink3 uppercase tracking-wider">{t('sprint.delib.rounds', undefined, 'Müzakere turları')}</div>
@@ -290,7 +290,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
                 </div>
               )}
 
-              {/* Nihai karar (yönetici onayladı) */}
+              {/* Final decision (approved by the manager) */}
               {isConsensus && shown.consensus_summary && (
                 <div className="p-4 rounded-card bg-okd/30 border border-ok/30 flex flex-col gap-2 shadow-sm">
                   <div className="flex items-center gap-2 text-ok text-xs font-bold font-mono">
@@ -313,7 +313,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
                 </div>
               )}
 
-              {/* Ajan önerisi: nihai karar yöneticinin */}
+              {/* Agent recommendation: the final decision belongs to the manager */}
               {awaitingApproval && shown.consensus_summary && (
                 <div className="p-4 rounded-card bg-warnd/30 border border-warn/50 flex flex-col gap-2.5">
                   <div className="flex items-center gap-2 text-warn text-xs font-bold font-mono">
@@ -341,7 +341,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
                 </div>
               )}
 
-              {/* Revize isteği: geri bildirim yeni tur başlatır; ajanlar aynı oturumda devam eder */}
+              {/* Revision request: feedback starts a new round; agents continue in the same session */}
               {reviseOpen && !readOnly && (
                 <div className="p-3 rounded-card border border-ac/40 bg-acd/30 space-y-2">
                   <div className="text-[11px] font-bold text-ac">{t('sprint.delib.feedbackHint', undefined, 'Geri bildiriminiz yeni bir tur başlatır (ajanlar aynı oturumda tartışmaya devam eder, geçmiş korunur)')}</div>
@@ -352,7 +352,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
               )}
               {err && <div className="text-[11px] text-err">{err}</div>}
 
-              {/* Mesaj Akışı */}
+              {/* Message stream */}
               {shown.messages.map((msg, idx) => {
                 const color = ROLE_COLORS[msg.agent_id] || { bg: 'bg-panel2', text: 'text-ink', border: 'border-line' };
                 const isProposal = msg.sentiment === 'PROPOSAL';
@@ -365,7 +365,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
                     key={idx} 
                     className="p-3.5 bg-panel border border-line rounded-card shadow-xs flex flex-col gap-2 animate-fade-in"
                   >
-                    {/* Ajan Bilgisi & Sentiment Rozeti */}
+                    {/* Agent info & sentiment badge */}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${color.bg} ${color.text} ${color.border}`}>
@@ -406,7 +406,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Mesaj İçeriği */}
+                    {/* Message content */}
                     <div className="text-xs text-ink/90 leading-relaxed font-sans whitespace-pre-line pl-1 border-l-2 border-line/60">
                       {msg.message}
                     </div>
@@ -418,7 +418,7 @@ export const DeliberationModal: React.FC<DeliberationModalProps> = ({
           </>)}
         </div>
 
-        {/* Alt Bar: Yeni Müzakere Başlatma Girişi */}
+        {/* Bottom bar: input for starting a new deliberation */}
         <div className="p-3.5 border-t border-line bg-panel2 shrink-0 flex items-center gap-2">
           <input
             type="text"

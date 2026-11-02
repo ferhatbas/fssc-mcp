@@ -1,11 +1,11 @@
-"""Hedefler (yönetici niyeti): FS-SC'nin "ne istediğimi yap" sözleşmesi.
+"""Goals (manager intent): FS-SC's "do what I asked" contract.
 
-Sorun (saha): sistem "Jira görevi kapandı mı?" diye ölçüyor, yöneticinin istediği şeyin gerçekten yapılıp yapılmadığını değil; sprint kuyruğunu eski backlog ve
-mimarın yeniden açtığı işler dolduruyordu. Hedef modu:
-1. Yönetici kısa hedefler yazar (`sprint_state["goals"]`); açık hedef varsa **kapsam dışı iş sprinte alınmaz** (`in_scope`).
-2. Açık hedef varken mimar/PO/karar bölümü **yeni iş açmaz** (`pipeline._create_task_issues`); yönetici, tasarımcı (ekran/uyum) ve acil işler geçer.
-3. Hedefin ölçülebilir bitişi vardır: `screens` hedefi için ekran uyumu denetimi (tüm ekranlar eşiği geçince biter); `free` hedefi yönetici kapatır.
-4. İlerleme panoda görünür (`progress`).
+Problem (field): the system measures "is the Jira task closed?", not whether what the manager wanted was actually done; the sprint queue was being filled with the old backlog and
+work reopened by the architect. Goal mode:
+1. The manager writes short goals (`sprint_state["goals"]`); if an open goal exists **out-of-scope work is not taken into the sprint** (`in_scope`).
+2. While an open goal exists the architect/PO/decision section **opens no new work** (`pipeline._create_task_issues`); manager, designer (screen/fidelity) and urgent work pass.
+3. A goal has a measurable end: for a `screens` goal the screen fidelity check (ends when all screens pass the threshold); a `free` goal is closed by the manager.
+4. Progress is visible on the dashboard (`progress`).
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from . import sprint as SP
 
 KINDS = ("screens", "free")
-PASS_ORIGINS = {"MANAGER", "DESIGNER", "HUMAN"}         # hedef açıkken de iş açabilenler (yönetici elle, tasarım/uyum görevleri)
+PASS_ORIGINS = {"MANAGER", "DESIGNER", "HUMAN"}         # those that may open work even while a goal is open (manager manually, design/fidelity tasks)
 
 
 def _goals(hub) -> List[Dict[str, Any]]:
@@ -54,7 +54,7 @@ def set_status(hub, goal_id: str, status: str) -> Dict[str, Any]:
 
 
 def in_scope(hub, issue: Dict[str, Any]) -> bool:
-    """Açık hedef yoksa her iş uygundur. Varsa: ekran hedefi için tasarım ekranı/uyum işleri, yönetici işi, öne alınmış iş ya da hedefe etiketli iş."""
+    """If there is no open goal all work is eligible. If there is: design screen/fidelity work for a screen goal, manager work, pulled-forward work or work labeled with the goal."""
     goals = open_goals(hub)
     if not goals:
         return True
@@ -66,7 +66,7 @@ def in_scope(hub, issue: Dict[str, Any]) -> bool:
 
 
 def blocks_new_work(hub, origin: str) -> bool:
-    """Açık hedef varken ya da ürün önce modunda açık backlog tavanı (`backlog_cap`) dolunca mimar/PO/karar bölümünün yeni iş açması engellenir."""
+    """While an open goal exists, or when the open backlog cap (`backlog_cap`) is full in product-first mode, the architect/PO/decision section is prevented from opening new work."""
     if str(origin or "").upper() in PASS_ORIGINS:
         return False
     if open_goals(hub):
@@ -80,7 +80,7 @@ def blocks_new_work(hub, origin: str) -> bool:
 
 
 def progress(hub, goal: Dict[str, Any], report: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """{done, total, label}: screens → ekran uyumu denetimi (son rapor); free → yönetici kapatır."""
+    """{done, total, label}: screens → screen fidelity check (latest report); free → the manager closes it."""
     if goal.get("kind") == "screens":
         screens = {str(i.get("design_screen")) for i in hub.jira_issues.values() if i.get("design_screen") and not i.get("deleted")}
         total = len(screens)
@@ -91,7 +91,7 @@ def progress(hub, goal: Dict[str, Any], report: Optional[Dict[str, Any]]) -> Dic
 
 
 def on_fidelity(hub, report: Dict[str, Any]) -> List[str]:
-    """Ekran uyumu denetimi sonrası: tüm ekranlar geçtiyse açık `screens` hedefleri kapanır."""
+    """After the screen fidelity check: if all screens passed, the open `screens` goals are closed."""
     closed: List[str] = []
     if report and report.get("total") and report.get("passed") == report.get("total"):
         for g in open_goals(hub):

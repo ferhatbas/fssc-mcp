@@ -10,16 +10,16 @@ interface TelemetryMetricsProps {
   isConnected: boolean;
   stats: TelemetryStats;
   onReset?: () => void;
-  /** Sağ uçtaki yapılandırma menüsü (tema, proje klasörü, sıfırlama) */
+  /** Configuration menu at the far right (theme, project folder, reset) */
   configSlot?: React.ReactNode;
-  /** Çalışan sunucunun kimliği: eski kod ya da Claude oturumu içinde barındırma uyarısı */
+  /** Identity of the running server: warning for old code or hosting inside a Claude session */
   serverInfo?: ServerInfo | null;
 }
 
-/** Üst çubuk (tasarımla aynı): solda proje seçici + arama (#toolbar-slot), sağda sunucu/token hapları, onay modu + bildirim (#toolbar-right-slot) ve yapılandırma. */
+/** Top bar (same as the design): project selector + search on the left (#toolbar-slot), server/token pills, approval mode + notification on the right (#toolbar-right-slot) and configuration. */
 export const TelemetryMetrics: React.FC<TelemetryMetricsProps> = ({ isConnected, stats, serverInfo = null, configSlot }) => {
   const { t, lang } = useI18n();
-  const real = useRealUsage(30000, stats.total_events);       // gerçek token (Claude transkripti); yoksa sunucunun tahmini
+  const real = useRealUsage(30000, stats.total_events);       // actual tokens (Claude transcript); otherwise the server's estimate
   const tokenShort = (() => { const n = real?.available ? real.total.output : stats.total_tokens; return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(0)}k` : String(n); })();
 
   return (
@@ -56,7 +56,7 @@ ${stats.total_tokens.toLocaleString()} ${t('common.token')}`}
         {tokenShort} {t('common.token')}
       </span>
 
-      {/* Koşu eylemleri (Müdahale / Duraklat / İptal): QueuedRunBanner buraya yerleştirir */}
+      {/* Run actions (Intervene / Pause / Cancel): QueuedRunBanner places them here */}
       <div id="run-actions-slot" className="flex items-center gap-1.5 empty:hidden" />
 
       <div id="toolbar-right-slot" className="flex items-center gap-2" />

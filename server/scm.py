@@ -1,12 +1,12 @@
 """
-SCM ajanı — sunucu tarafı Git işlemleri.
+SCM agent - server-side Git operations.
 
-Doğrulaması geçen her geliştirme adımından sonra proje klasöründe commit atar. Koruyucular:
-- `git` yoksa sessizce atlar (sebep döner).
-- Proje klasörü bir deponun ALT klasörüyse (toplevel ≠ proje kökü) commit atılmaz; aksi halde kullanıcının
-  başka bir deposuna istemeden commit girer.
-- Depo yoksa `git init` ile proje kökünde yeni depo açılır ve temel bir .gitignore yazılır.
-Dal değiştirilmez; commit, kullanıcının o anki dalına atılır (çalışma ağacını şaşırtmamak için).
+Commits in the project folder after every development step that passes verification. Safeguards:
+- Silently skips if `git` is missing (returns the reason).
+- If the project folder is a SUBFOLDER of a repository (toplevel != project root) no commit is made; otherwise a commit would
+  accidentally land in another repository of the user.
+- If there is no repository, a new one is created at the project root with `git init` and a basic .gitignore is written.
+The branch is not changed; the commit goes to the user's current branch (so as not to disturb the working tree).
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ from .proc import hidden
 GIT_AUTHOR = os.environ.get("FSSC_GIT_AUTHOR", "FS-SC SCM Agent")
 GIT_EMAIL = os.environ.get("FSSC_GIT_EMAIL", "scm@fssc.local")
 
-# Her projede (yeni ya da mevcut depo) bulunması gereken FS-SC satırları (hedef belge §5.4, karar 18).
-# Git'e girer: FS-docs/**, ürün kodu, .fs-workspace/{jira_issues,sprint_state,questions}.json, agents/**.
+# FS-SC lines that must be present in every project (new or existing repo) (target doc §5.4, decision 18).
+# Goes into git: FS-docs/**, product code, .fs-workspace/{jira_issues,sprint_state,questions}.json, agents/**.
 FSSC_IGNORE_LINES = [
     ".fs-workspace/settings.json",
     ".fs-workspace/events.jsonl",
@@ -40,19 +40,19 @@ FSSC_IGNORE_LINES = [
     ".fs-workspace/claude-sessions/",
     ".fs-workspace/claude-mcp.json",
     ".mcp.json",
-    ".agents/mcp_config.json",            # Antigravity MCP ayarı (makineye özel yol)
+    ".agents/mcp_config.json",            # Antigravity MCP setting (machine-specific path)
     ".fs-workspace/**/*.shrunk.bak",
     ".fs-workspace/snapshots/",
-    "/submit_*.js", "/step_*.json", "/build_step_*.js", "/complete_build_step_*.js", "/envelope*.json",   # ajan geçici dosyaları köke düşse bile git'e girmez
-    ".fs-workspace/tmp/",                   # ajanın geçici betik/zarf dosyaları (kökte değil burada)
-    ".fs-workspace/*.tmp",                  # atomik yazımın geçici dosyaları (runs.json.tmp...): git add sırasında kaybolup commit'i düşürüyordu
+    "/submit_*.js", "/step_*.json", "/build_step_*.js", "/complete_build_step_*.js", "/envelope*.json",   # agent temp files never enter git even if they land in the root
+    ".fs-workspace/tmp/",                   # the agent's temporary script/envelope files (here, not in the root)
+    ".fs-workspace/*.tmp",                  # temp files of atomic writes (runs.json.tmp...): they vanished during git add and made the commit fail
     ".fs-workspace/**/*.tmp",
     ".env",
     ".env.*",
     "!.env.example",
 ]
 FSSC_IGNORE_HEADER = "# FS-SC: makine durumu ve yerel dosyalar (otomatik eklendi)"
-# Daha önce izlenmişse indeksten çıkarılacak yollar (dosyalar diskten silinmez)
+# Paths to remove from the index if previously tracked (files are not deleted from disk)
 FSSC_UNTRACK = [
     ".fs-workspace/settings.json", ".fs-workspace/events.jsonl", ".fs-workspace/runs.json",
     ".fs-workspace/meetings/*.jsonl", ".fs-workspace/e2e/screenshots", ".fs-workspace/specs/uploads",
@@ -75,7 +75,7 @@ coverage/
 
 
 def merge_gitignore(existing: str) -> str:
-    """Mevcut .gitignore'u bozmadan eksik FS-SC satırlarını sona ekler (yoksa değişmeden döner)."""
+    """Appends the missing FS-SC lines to the end without breaking the existing .gitignore (returns unchanged if none are missing)."""
     have = {ln.strip() for ln in existing.splitlines()}
     missing = [ln for ln in FSSC_IGNORE_LINES if ln not in have]
     if not missing:
@@ -89,7 +89,7 @@ def merge_gitignore(existing: str) -> str:
 
 
 def ensure_gitignore(project_dir: str) -> bool:
-    """.gitignore'u oluşturur ya da eksik FS-SC satırlarıyla tamamlar. Değiştiyse True."""
+    """Creates the .gitignore or completes it with the missing FS-SC lines. True if it changed."""
     gi = os.path.join(project_dir, ".gitignore")
     try:
         existing = open(gi, encoding="utf-8").read() if os.path.isfile(gi) else DEFAULT_GITIGNORE
@@ -104,7 +104,7 @@ def ensure_gitignore(project_dir: str) -> bool:
 
 
 async def untrack_ignored(project_dir: str) -> None:
-    """İzlenen ama artık ignore edilen FS-SC dosyalarını indeksten çıkarır (diskte kalır)."""
+    """Removes FS-SC files that are tracked but now ignored from the index (they stay on disk)."""
     await _git(["rm", "-r", "--cached", "-q", "--ignore-unmatch", "--", *FSSC_UNTRACK], project_dir)
 
 
@@ -146,7 +146,7 @@ async def repo_state(project_dir: str) -> Dict[str, Any]:
 
 
 async def ensure_repo(project_dir: str) -> Dict[str, Any]:
-    """Depo yoksa açar. Dönüş: {'ok': bool, 'created': bool, 'reason': str}"""
+    """Creates the repository if there is none. Returns: {'ok': bool, 'created': bool, 'reason': str}"""
     if not git_available():
         return {"ok": False, "created": False, "reason": tx("git bulunamadı")}
     state = await repo_state(project_dir)
@@ -162,7 +162,7 @@ async def ensure_repo(project_dir: str) -> Dict[str, Any]:
 
 async def commit_all(project_dir: str, message: str) -> Dict[str, Any]:
     """
-    Tüm değişiklikleri commit'ler. Dönüş: {'status': 'COMMITTED'|'NOTHING'|'SKIPPED'|'FAILED', 'hash': str|None,
+    Commits all changes. Returns: {'status': 'COMMITTED'|'NOTHING'|'SKIPPED'|'FAILED', 'hash': str|None,
     'reason': str, 'branch': str|None, 'created_repo': bool}
     """
     ensured = await ensure_repo(project_dir)
@@ -170,17 +170,17 @@ async def commit_all(project_dir: str, message: str) -> Dict[str, Any]:
         return {"status": "SKIPPED", "hash": None, "reason": ensured["reason"], "branch": None, "created_repo": False}
     ensure_gitignore(project_dir)
     from .project_bootstrap import sweep_stray_root_files
-    await asyncio.to_thread(sweep_stray_root_files, project_dir)   # ajanın köke bıraktığı geçici betik/zarf dosyaları .fs-workspace/tmp/ altına
+    await asyncio.to_thread(sweep_stray_root_files, project_dir)   # temp script/envelope files the agent left in the root go under .fs-workspace/tmp/
     await untrack_ignored(project_dir)
     add = await _git(["add", "-A", "--", "."], project_dir)
-    for _ in range(2):                                   # geçici dosya (atomik yazım) git add sırasında kaybolursa "unable to index": kısa bekleyip bir kez daha dene
+    for _ in range(2):                                   # if a temp file (atomic write) vanishes during git add, "unable to index": wait briefly and retry once
         if add["code"] == 0 or not any(k in add["out"] for k in ("unable to index", "No such file", "unable to stat")):
             break
         await asyncio.sleep(0.4)
         add = await _git(["add", "-A", "--", "."], project_dir)
     if add["code"] != 0:
         return {"status": "FAILED", "hash": None, "reason": f"git add: {add['out'][:200]}", "branch": None, "created_repo": ensured["created"]}
-    # Sır taraması (§12 madde 4): commit öncesi aşamalı dosyalar taranır; bulgu varsa commit atılmaz, dosyalar aşamadan çıkarılır
+    # Secret scan (§12 item 4): staged files are scanned before the commit; on a finding the commit is not made and the files are unstaged
     from . import guard as G
     names = await _git(["diff", "--cached", "--name-only"], project_dir)
     findings = G.scan_files(project_dir, [n for n in names["out"].splitlines() if n.strip()]) if names["code"] == 0 else []
@@ -194,7 +194,7 @@ async def commit_all(project_dir: str, message: str) -> Dict[str, Any]:
         return {"status": "NOTHING", "hash": None, "reason": tx("değişiklik yok"), "branch": state.get("branch"), "created_repo": ensured["created"]}
     commit = await _git([
         "-c", f"user.name={GIT_AUTHOR}", "-c", f"user.email={GIT_EMAIL}",
-        "commit", "-q", "-m", message[:400],   # projenin kendi commit kancaları (varsa) atlanmaz; kanca kalırsa commit FAILED olur
+        "commit", "-q", "-m", message[:400],   # the project's own commit hooks (if any) are not skipped; if a hook remains the commit becomes FAILED
     ], project_dir)
     if commit["code"] != 0:
         return {"status": "FAILED", "hash": None, "reason": f"git commit: {commit['out'][:300]}", "branch": None, "created_repo": ensured["created"]}
@@ -205,7 +205,7 @@ async def commit_all(project_dir: str, message: str) -> Dict[str, Any]:
 
 
 async def tag(project_dir: str, name: str, message: str = "") -> Dict[str, Any]:
-    """Sprint etiketi (geri dönüş noktası). Depo yoksa ya da iç içeyse atlanır; var olan etiketin üzerine yazılmaz."""
+    """Sprint tag (rollback point). Skipped if there is no repository or it is nested; an existing tag is not overwritten."""
     state = await repo_state(project_dir) if git_available() else {"repo": False, "nested": False}
     if not state.get("repo") or state.get("nested"):
         return {"status": "SKIPPED", "reason": tx("depo yok ya da iç içe")}
@@ -219,7 +219,7 @@ async def tag(project_dir: str, name: str, message: str = "") -> Dict[str, Any]:
 
 
 async def diff_text(project_dir: str, limit: int = 14000) -> Dict[str, str]:
-    """Son sprint etiketinden (yoksa ilk commit'ten) bu yana oluşan fark: istatistik + kırpılmış yama. ARCHITECT gözden geçirmesinin girdisi (§6.3)."""
+    """The diff since the last sprint tag (or the first commit if none): statistics + a trimmed patch. Input of the ARCHITECT review (§6.3)."""
     if not git_available():
         return {"base": "", "stat": "", "patch": ""}
     tags = await _git(["tag", "--list", "fssc/sprint-*", "--sort=-creatordate"], project_dir)
@@ -247,8 +247,8 @@ _COMMIT_SUBJECT_RX = re.compile(r"^\w+\(([A-Za-z]+-\d+)\)")
 
 
 def commits_by_issue(project_dir: str) -> Dict[str, List[Dict[str, str]]]:
-    """Git geçmişinden madde → commit listesi (`feat(JIRA-72): ...` başlığından), eskiden yeniye. Koşu geçmişi (runs.json) kaybolsa da commit kanıtı
-    kalsın diye. `git` yalnızca yeni commit olduğunda (reflog değişince) çalışır; sonuç önbelleğe alınır, her çağrıda süreç açılmaz."""
+    """Item -> commit list from git history (from the `feat(JIRA-72): ...` title), oldest to newest. So that the commit evidence
+    survives even if the run history (runs.json) is lost. `git` runs only when there is a new commit (when the reflog changes); the result is cached, no process is spawned on every call."""
     if not project_dir:
         return {}
     try:

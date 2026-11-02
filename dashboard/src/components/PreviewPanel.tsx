@@ -17,7 +17,7 @@ const STATE_CLS: Record<string, string> = {
   failed: 'bg-errd text-err border-err/40', unhealthy: 'bg-errd text-err border-err/40', stopped: 'bg-sunk text-ink3 border-line',
 };
 
-/** Önizleme ortamı: o ana kadar geliştirilen uygulamayı yönetici elle deneyebilsin (Başlat / Durdur / Yeniden derle, adresler, durum, günlük). */
+/** Preview environment: lets the manager try the app developed so far by hand (Start / Stop / Rebuild, addresses, status, log). */
 export const PreviewPanel: React.FC = () => {
   const { t } = useI18n();
   const [st, setSt] = useState<PvStatus | null>(null);
@@ -30,7 +30,7 @@ export const PreviewPanel: React.FC = () => {
   const logRef = useRef<HTMLPreElement | null>(null);
 
   const load = useCallback(async () => {
-    try { setSt(await fetch(api('/api/preview')).then(r => r.json())); } catch { /* sunucu yoksa bekler */ }
+    try { setSt(await fetch(api('/api/preview')).then(r => r.json())); } catch { /* waits if there is no server */ }
   }, []);
   useEffect(() => { load(); const iv = setInterval(load, 3000); return () => clearInterval(iv); }, [load]);
   useEffect(() => {

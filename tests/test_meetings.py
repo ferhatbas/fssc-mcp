@@ -1,4 +1,4 @@
-"""F4 — Toplantılar, SCRUM_MASTER, soru kuyruğu, ADR ve devir notları."""
+"""F4 — Meetings, SCRUM_MASTER, question queue, ADR and handoff notes."""
 
 import json
 import os
@@ -57,7 +57,7 @@ def _payload(mtype="planning", **kw):
 
 
 # ---------------------------------------------------------------------------
-# Soru protokolü ve zarf doğrulaması (§3.3, §10.5)
+# Question protocol and envelope validation (§3.3, §10.5)
 # ---------------------------------------------------------------------------
 def test_question_without_recommended_answer_or_rationale_is_rejected():
     ok = M.normalize_payload(_payload(questions=[_q()]), "planning", AGENTS)
@@ -86,14 +86,14 @@ def test_blocking_is_derived_by_server_and_empty_or_foreign_turns_rejected():
 
 def test_deadline_rules_follow_category_and_timeout_key(hub):
     now = "2026-10-11T10:00:00+00:00"
-    assert M.deadline_for(hub, "TECHNOLOGY", now) is None and M.deadline_for(hub, "EXTERNAL_ACTION", now) is None   # teknoloji: süre yok
-    assert M.deadline_for(hub, "DESIGN", now) is None                                                              # varsayılan (L1): yöneticiyi bekler
+    assert M.deadline_for(hub, "TECHNOLOGY", now) is None and M.deadline_for(hub, "EXTERNAL_ACTION", now) is None   # technology: no deadline
+    assert M.deadline_for(hub, "DESIGN", now) is None                                                              # default (L1): waits for the manager
     hub.settings["autonomy"] = {"question_timeout_s": 1800}
     assert M.deadline_for(hub, "DESIGN", now) == "2026-10-11T10:30:00+00:00"
     hub.settings["autonomy"] = {"question_timeout_s": 0}
     assert M.deadline_for(hub, "DESIGN", now) == now and M.deadline_for(hub, "TECHNOLOGY", now) is None
     san = M.sanitize_autonomy({"level": "L9", "question_timeout_s": -5})
-    assert san["question_timeout_s"] == 0 and "level" not in san                                                   # seviye saklanmaz (§3.1)
+    assert san["question_timeout_s"] == 0 and "level" not in san                                                   # level is not stored (§3.1)
 
 
 def test_adr_rules(tmp_path):
@@ -103,14 +103,14 @@ def test_adr_rules(tmp_path):
     b = ADR.write_adr(d, "FS-docs", title="İkinci karar", status="KABUL EDİLDİ", context="c")
     assert (a["number"], b["number"]) == ("0001", "0002") and a["file"].endswith("0001-oturum-yenileme-politikasi.md")
     with pytest.raises(ValueError):
-        ADR.write_adr(d, "FS-docs", title="Teknoloji", status="VARSAYIM", context="c", technology=True)   # teknoloji ADR'si VARSAYIM olamaz
+        ADR.write_adr(d, "FS-docs", title="Teknoloji", status="VARSAYIM", context="c", technology=True)   # a technology ADR cannot be an ASSUMPTION (VARSAYIM)
     assert ADR.set_status(d, a["file"], "YERİNİ ALDI", "0002") and [x["status"] for x in ADR.list_adrs(d, "FS-docs")] == ["YERİNİ ALDI", "KABUL EDİLDİ"]
     text = open(os.path.join(d, a["file"]), encoding="utf-8").read()
     assert "## Bağlam" in text and "## Seçenekler" in text and "1. A (seçilen)" in text and "**Soru:** Q-5" in text
 
 
 # ---------------------------------------------------------------------------
-# Kuru koşu: üç tutanak, ADR, DEFAULTED soru, devir notları
+# Dry run: three minutes, ADR, DEFAULTED question, handoff notes
 # ---------------------------------------------------------------------------
 def test_dry_run_produces_minutes_adr_defaulted_question_and_handoffs(client, hub, tmp_project):
     _setup(client)
@@ -127,7 +127,7 @@ def test_dry_run_produces_minutes_adr_defaulted_question_and_handoffs(client, hu
         assert part in kick, part
     retro = open(os.path.join(meetings_dir, next(n for n in names if "sprint-1-review-retro" in n)), encoding="utf-8").read()
     assert "Taahhüt 3 · tamamlanan 3" in retro and "### Retro aksiyonları" in retro
-    # soru kuyruğu: süre doldu → önerilen cevapla DEFAULTED, VARSAYIM ADR'si
+    # question queue: deadline expired → DEFAULTED with the recommended answer, ASSUMPTION ADR
     qs = M.store(hub)["questions"]
     assert qs and any(q["status"] == "DEFAULTED" for q in qs)
     dq = next(q for q in qs if q["status"] == "DEFAULTED")
@@ -138,17 +138,17 @@ def test_dry_run_produces_minutes_adr_defaulted_question_and_handoffs(client, hu
     assert "- **Durum:** VARSAYIM" in adr_text and dq["id"] in adr_text
     mt = open(os.path.join(tmp_project, next(m for m in SP.ensure_state(hub)["meetings"] if dq["id"] in m["question_ids"])["file"]), encoding="utf-8").read()
     assert "**VARSAYIM**: süre doldu" in mt and "Süre doldu, varsayılan" in mt
-    # sprint kaydı toplantılara bağlanır; tutanağın kimliği benzersiz
+    # the sprint record is linked to the meetings; the minutes id is unique
     sp1 = SP.get_sprint(hub, 1)
     assert sp1["meetings"]["planning"] and sp1["meetings"]["review_retro"] and os.path.isfile(os.path.join(tmp_project, sp1["meetings"]["review_retro"]))
     ids = [m["id"] for m in SP.ensure_state(hub)["meetings"]]
     assert len(ids) == len(set(ids)) and all(i.startswith("M-") for i in ids)
     decs = [d["id"] for d in SP.ensure_state(hub)["decisions"]]
     assert len(decs) == len(set(decs))
-    # toplantı turları müzakere odasında ve olay günlüğünde görünür; mimar bağlamındaki "son oturum" ezilmez
+    # meeting turns show up in the deliberation room and the event log; the "last session" in the architect context is not overwritten
     assert any(e["action"] == "DELIBERATION_SPEECH" for e in hub.events) and hub.deliberation_engine.get_latest_session() is None
     assert any(s["session_id"] == ids[0] for s in hub.deliberation_engine.history)
-    # devir notları olay günlüğünde
+    # handoff notes in the event log
     handoffs = [e for e in hub.events if e["action"] == "HANDOFF"]
     assert handoffs and all(e["payload"]["message"] for e in handoffs)
 
@@ -158,12 +158,12 @@ def test_default_level_l1_keeps_design_question_open_without_deadline(client, hu
     rid = _upload(client)["intake"]["run_id"]
     _wait(client, rid, lambda r: r["is_terminal"])
     qs = M.store(hub)["questions"]
-    assert qs and all(q["status"] == "OPEN" and q["deadline"] is None for q in qs)   # L1: süresiz; taahhüt önerilen cevapla kurulur
+    assert qs and all(q["status"] == "OPEN" and q["deadline"] is None for q in qs)   # L1: no deadline; the commitment is built from the recommended answer
     assert SP.get_sprint(hub, 1)["status"] == "CLOSED"
 
 
 # ---------------------------------------------------------------------------
-# Engelleyici soru: sprint BLOCKED, süreyle geçilmez, yönetici cevaplar
+# Blocking question: sprint BLOCKED, not passed by a deadline, the manager answers
 # ---------------------------------------------------------------------------
 async def _manual_meeting_run(hub, tmp_project, mtype="planning"):
     from server import pipeline as P
@@ -195,21 +195,21 @@ async def test_blocking_technology_question_blocks_sprint_until_manager_answers(
     assert res["status"] == "NEXT", res
     q = M.store(hub)["questions"][0]
     assert q["category"] == "TECHNOLOGY" and q["blocking"] is True and q["deadline"] is None and q["status"] == "OPEN"
-    # plan adımı: BLOCKING_QUESTION → sprint BLOCKED, kapı açık
+    # plan step: BLOCKING_QUESTION → sprint BLOCKED, gate open
     nxt = client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "t"}}).json()
     assert nxt["status"] == "WAITING_APPROVAL"
     sp = SP.get_sprint(hub, 1)
     assert sp["status"] == "BLOCKED" and sp["blocked"]["reason"] == "BLOCKING_QUESTION" and q["id"] in sp["blocked"]["detail"]
     assert (hub.pending_step_approval or {}).get("kind") == "questions"
-    # süre/zamanlayıcı teknoloji sorusunu geçemez
+    # a deadline/timer cannot pass a technology question
     hub.settings["autonomy"] = {"question_timeout_s": 0}
     assert await M.expire_questions(hub) == [] and q["status"] == "OPEN"
-    # cevapsız onay kapıyı kapatmaz
+    # an unanswered approval does not close the gate
     client.post("/api/pipeline/approve-step", json={"decision": "PROCEED"})
     time.sleep(0.5)
     nxt = client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "t"}}).json()
     assert nxt["status"] == "WAITING_APPROVAL" and SP.get_sprint(hub, 1)["status"] == "BLOCKED"
-    # yönetici cevaplar → ADR KABUL EDİLDİ (VARSAYIM değil), sprint çözülür ve taahhüt edilir
+    # manager answers → ADR ACCEPTED (not ASSUMPTION), sprint is resolved and committed
     bad = client.post(f"/api/questions/{q['id']}/answer", json={"answer": "Z"})
     assert bad.status_code == 400 and client.post("/api/questions/Q-99/answer", json={"answer": "A"}).status_code == 404
     ok = client.post(f"/api/questions/{q['id']}/answer", json={"answer": "A"}).json()
@@ -236,12 +236,12 @@ async def test_meeting_commitment_is_validated_against_eligibility_and_capacity(
     client.post(f"/api/runs/{rid}/steps/{nxt['order']}/result", json={"result_json": json.dumps(env)})
     client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "t"}})
     sp = SP.get_sprint(hub, 1)
-    assert sp["goal"] == "Benim hedefim" and sp["committed_issue_ids"] == [cand[0]]          # toplantının hedefi korunur; uygunsuz/tekrar iş taahhüde girmez
+    assert sp["goal"] == "Benim hedefim" and sp["committed_issue_ids"] == [cand[0]]          # the meeting goal is preserved; inappropriate/duplicate work does not enter the commitment
     assert any(o["issue_id"] == "JIRA-999" for o in sp["out_of_scope"])
 
 
 # ---------------------------------------------------------------------------
-# Varsayılan kararın yönetici tarafından onaylanması / değiştirilmesi (§3.3 madde 6)
+# Manager confirming / changing a defaulted decision (§3.3 item 6)
 # ---------------------------------------------------------------------------
 def test_manager_can_confirm_or_override_a_defaulted_decision(client, hub, tmp_project):
     _setup(client, max_tasks=50)
@@ -252,7 +252,7 @@ def test_manager_can_confirm_or_override_a_defaulted_decision(client, hub, tmp_p
     assert defaulted
     q = defaulted[0]
     old_adr = q["adr_ref"]
-    # farklı cevap → OVERRIDDEN: eski ADR "yerini aldı", yeni ADR KABUL EDİLDİ, değişiklik görevi açılır
+    # different answer → OVERRIDDEN: old ADR "superseded", new ADR ACCEPTED, a change task is opened
     jira_before = len(hub.jira_issues)
     res = client.post(f"/api/questions/{q['id']}/answer", json={"answer": "B"}).json()
     assert res["question"]["status"] == "OVERRIDDEN" and res["question"]["answer"] == "B"
@@ -261,8 +261,8 @@ def test_manager_can_confirm_or_override_a_defaulted_decision(client, hub, tmp_p
     assert len(hub.jira_issues) == jira_before + 1
     change = max(hub.jira_issues.values(), key=lambda i: int(i["order"]))
     assert change["origin"] == "MANAGER" and change["work_type"] == "REFACTOR" and change["status"] == "BACKLOG" and q["id"] in change["title"]
-    assert client.post(f"/api/questions/{q['id']}/answer", json={"answer": "A"}).status_code == 400   # sonuçlanmış soru tekrar cevaplanmaz
-    # aynı cevap VARSAYIM'ı onaylar
+    assert client.post(f"/api/questions/{q['id']}/answer", json={"answer": "A"}).status_code == 400   # a resolved question cannot be answered again
+    # the same answer confirms the ASSUMPTION
     if len(defaulted) > 1:
         q2 = defaulted[1]
         client.post(f"/api/questions/{q2['id']}/answer", json={"answer": q2["answer"]})
@@ -282,7 +282,7 @@ async def test_question_ids_do_not_collide_with_technology_questions(hub, tmp_pr
 
 
 # ---------------------------------------------------------------------------
-# Devir notları (§10.8)
+# Handoff notes (§10.8)
 # ---------------------------------------------------------------------------
 async def test_handoff_is_logged_and_given_to_the_recipient(client, hub, tmp_project):
     hub.step_by_step_mode = False
@@ -301,7 +301,7 @@ async def test_handoff_is_logged_and_given_to_the_recipient(client, hub, tmp_pro
 
 
 # ---------------------------------------------------------------------------
-# Rol promptları: §6.3 "yapamaz" kuralları (tr ve en)
+# Role prompts: §6.3 "cannot" rules (tr and en)
 # ---------------------------------------------------------------------------
 ROLE_RULES = {
     "pm.md": ("Notlarda olmayan gereksinim ekleyemez", "Cannot add requirements that are not in the notes"),

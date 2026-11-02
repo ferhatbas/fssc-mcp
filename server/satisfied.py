@@ -1,12 +1,12 @@
-"""“Zaten karşılanıyor” kontrolü: görevin istediği dosyalar projede hazırsa ve doğrulama geçiyorsa ajana boşuna iş verilmez.
+"""“Already satisfied” check: if the files a task asks for are ready in the project and verification passes, the agent is not given pointless work.
 
-Sorun (saha): kararlardan açılan iskelet/test/dağıtım görevleri, çoğu şey zaten yapılmış bir projeye de açılıyordu; ajan 50 KB bağlam okuyup var olan dosyaları yeniden teslim ediyordu.
-İki katman vardır (ikisi de LLM kullanmaz, sunucu kanıtına dayanır):
-1. **Kapatma** (`try_close`): yalnızca varlığı yeterli kanıt sayılan iş türlerinde (TEST, DEVOPS, DOCS) ve aşağıdakilerin HEPSİ doğruysa görev sunucuca bitirilir:
-   görevin `files_hint` listesi dolu · listedeki her dosya var, boş değil, git'te izli ve değişmemiş (commit'li) · onay modu durmayı gerektirmiyor ·
-   sunucu doğrulaması (artımlı) PASSED ve en az bir test gerçekten koştu. Özellik/hata/iyileştirme/iskelet işleri ASLA kapatılmaz: dosyanın var olması davranışın doğru olduğunu göstermez.
-2. **Bağlam kanıtı** (`context_section`): kapatılamayan görevde ajana hangi dosyaların zaten var olduğu ve hangilerinin eksik olduğu söylenir; var olanı yeniden yazmaz, eksiği tamamlar.
-Ayar: `skip_satisfied_tasks` (varsayılan açık). Kapatma denetim kaydına (`ALREADY_SATISFIED`) ve olay akışına yazılır, Jira'da DONE olur.
+Problem (field): skeleton/test/deployment tasks opened from decisions were also opened on a project where most things were already done; the agent read 50 KB of context and re-delivered the existing files.
+There are two layers (neither uses an LLM; both rely on server evidence):
+1. **Closing** (`try_close`): only for work types where existence is sufficient evidence (TEST, DEVOPS, DOCS), and if ALL of the following are true the server finishes the task:
+      the task's `files_hint` list is non-empty · every file in the list exists, is non-empty, is tracked in git and unchanged (committed) · the approval mode does not require stopping ·
+      server verification (incremental) PASSED and at least one test actually ran. Feature/bug/improvement/skeleton work is NEVER closed: a file existing does not show the behavior is correct.
+2. **Context evidence** (`context_section`): for a task that cannot be closed, the agent is told which files already exist and which are missing; it does not rewrite what exists, it completes what is missing.
+Setting: `skip_satisfied_tasks` (default on). The closing is written to the audit record (`ALREADY_SATISFIED`) and the event stream, and becomes DONE in Jira.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _hints(issue: Dict[str, Any]) -> List[str]:
 
 
 def existence(project_dir: str, hints: List[str]) -> List[Dict[str, Any]]:
-    """Her ipucu dosyası için {path, exists, size}."""
+    """{path, exists, size} for each hint file."""
     rows = []
     for rel in hints:
         full = os.path.join(project_dir, *rel.split("/"))
@@ -45,7 +45,7 @@ _SKIP = {"node_modules", ".git", "dist", "build", ".venv", "venv", "__pycache__"
 
 
 def identifier_hits(project_dir: str, issue: Dict[str, Any], limit: int = 8) -> Dict[str, List[str]]:
-    """Görev metnindeki CamelCase tanımlayıcılarından (sınıf/servis adı) kodda geçenler: {ad: [dosya...]}. LLM'siz, yalnızca bilgi (kapatma kararı vermez)."""
+    """Of the CamelCase identifiers (class/service names) in the task text, those that appear in the code: {name: [files...]}. No LLM, informational only (does not make the closing decision)."""
     text = " ".join([str(issue.get("title") or ""), str(issue.get("description") or "")] + [str(c) for c in issue.get("acceptance_criteria") or []])
     names = list(dict.fromkeys(_IDENT.findall(text)))[:limit]
     hits: Dict[str, List[str]] = {}
@@ -55,7 +55,7 @@ def identifier_hits(project_dir: str, issue: Dict[str, Any], limit: int = 8) -> 
     for dp, dns, fns in os.walk(project_dir):
         dns[:] = [d for d in dns if d not in _SKIP]
         for fn in fns:
-            if not fn.endswith(_SRC_EXT) or dp == project_dir:       # kök dosyaları (ajanın geçici betikleri) kaynak sayılmaz
+            if not fn.endswith(_SRC_EXT) or dp == project_dir:       # root files (the agent's temporary scripts) are not counted as source
                 continue
             seen += 1
             if seen > 3000:
@@ -75,7 +75,7 @@ def identifier_hits(project_dir: str, issue: Dict[str, Any], limit: int = 8) -> 
 
 
 def context_section(project_dir: str, issue: Dict[str, Any]) -> str:
-    """Ajan bağlamına girecek kısa kanıt bölümü (ipucu dosyası yoksa ya da hiçbiri yoksa boş)."""
+    """A short evidence section to go into the agent context (empty if there is no hint file or none of them exist)."""
     rows = existence(project_dir, _hints(issue))
     if not rows or not any(r["exists"] for r in rows):
         hits = identifier_hits(project_dir, issue)
@@ -94,7 +94,7 @@ def context_section(project_dir: str, issue: Dict[str, Any]) -> str:
 
 
 def _gate_free(hub, run) -> bool:
-    """Onay kapısı olmayan koşu: sunucunun kendi başına kapattığı görev yöneticinin onay modunu atlamış olmaz."""
+    """A run with no approval gate: a task the server closes by itself does not bypass the manager's approval mode."""
     auto_run = getattr(hub, "auto_proceed_run_id", None)
     if hub.auto_proceed_all and (auto_run is None or auto_run == run.run_id):
         return True
@@ -113,8 +113,8 @@ async def _tracked_and_clean(project_dir: str, hints: List[str]) -> bool:
 
 
 def validate_claim(ctx, claim: Dict[str, Any]) -> List[str]:
-    """Ajanın "bu görev mevcut kodla karşılanıyor" iddiasının kanıtını denetler; test dosyası yollarını döner (sunucu bunları koşar).
-    Her kabul kriteri için en az bir kanıt, her kanıt var olan bir test dosyası olmalı; aksi halde StepOutputError (ajan düzeltip yeniden gönderir)."""
+    """Checks the evidence for the agent's claim that "this task is satisfied by the existing code"; returns the test file paths (the server runs them).
+    There must be at least one piece of evidence for each acceptance criterion, and each must be an existing test file; otherwise StepOutputError (the agent fixes it and resubmits)."""
     import re
     import subprocess
     from .proc import hidden
@@ -155,7 +155,7 @@ def validate_claim(ctx, claim: Dict[str, Any]) -> List[str]:
 
 
 async def try_close(hub, run, record) -> bool:
-    """Görev zaten karşılanıyorsa sunucuca bitirir (True). Kanıt yetersizse hiçbir iz bırakmadan False (ajan normal yoldan çalışır)."""
+    """If the task is already satisfied, the server finishes it (True). If the evidence is insufficient, False with no trace (the agent works the normal way)."""
     from . import guard as G
     from . import pipeline as P
     try:
@@ -177,7 +177,7 @@ async def try_close(hub, run, record) -> bool:
         verification = await P.verify_step(hub, run, record, handler, ctx, hints)
         dod = G.task_dod(verification, "NOTHING", False, auto_commit=bool(hub.get_settings().get("auto_commit", True)))
         unmet = [c["text"] for c in dod if not c["ok"]]
-        if unmet:                                              # kanıt yetmedi: adımı geri al, ajan çalışsın
+        if unmet:                                              # evidence insufficient: roll the step back, let the agent work
             record.status, record.verification, record.started_at = "PENDING", None, None
             await hub.record_task_audit(record.issue_id, "SYSTEM", "SATISFIED_CHECK_FAILED", notes=(tx("Zaten karşılanıyor kanıtı yetmedi: ") + "; ".join(unmet))[:280])
             return False
@@ -197,7 +197,7 @@ async def try_close(hub, run, record) -> bool:
         await hub.set_agent_status(handler.agent_id, "IDLE")
         await P.advance_run(hub, run)
         return True
-    except Exception:                                          # kontrol hiçbir zaman adımı düşürmez: ajan normal yoldan çalışır
+    except Exception:                                          # the check never fails the step: the agent works the normal way
         if record.status == "ACTIVE" and not record.summary:
             record.status = "PENDING"
         return False

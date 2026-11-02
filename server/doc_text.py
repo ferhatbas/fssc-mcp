@@ -1,6 +1,6 @@
-"""Şartname dosyalarından metin çıkarma (karar 17): düz metin ve Word (.docx, python-docx).
+"""Text extraction from spec files (decision 17): plain text and Word (.docx, python-docx).
 
-Görsel/mockup dosyaları (png, jpg, …) kasaya kaydedilir ama içeriği OKUNMAZ (OCR yoktur); `is_unreadable_image` ile ayırt edilir.
+Image/mockup files (png, jpg, …) are saved to the vault but their content is NOT READ (there is no OCR); they are told apart with `is_unreadable_image`.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def is_unreadable_image(name: str) -> bool:
 
 
 def docx_text(source: Union[str, bytes]) -> str:
-    """Paragraflar (başlıklar `#` ile) ve tablolar (satır başına `a | b | c`); bozuk dosyada boş döner."""
+    """Paragraphs (headings with `#`) and tables (`a | b | c` per row); returns empty for a corrupt file."""
     try:
         from docx import Document
         doc = Document(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source)
@@ -47,7 +47,7 @@ def docx_text(source: Union[str, bytes]) -> str:
 
 
 def read_text(path_or_bytes: Union[str, bytes], filename: Optional[str] = None) -> str:
-    """Dosya yolundan ya da baytlardan (ad verilerek) okunabilir metin; desteklenmeyen türde boş döner."""
+    """Readable text from a file path or from bytes (given a name); returns empty for an unsupported type."""
     name = (filename or (path_or_bytes if isinstance(path_or_bytes, str) else "")).lower()
     if name.endswith(WORD_EXT):
         return docx_text(path_or_bytes)

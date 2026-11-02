@@ -19,7 +19,7 @@ interface AgentTimelineDrawerProps {
   onSelectAgent?: (agentId: string) => void;
 }
 
-/** Kararı temsil eden aksiyonlar ("Karar" rozeti) */
+/** Actions that represent a decision ("Karar" badge) */
 const DECISION_ACTIONS = new Set(['REPORT_BUG', 'APPROVE_BUILD', 'UAT_APPROVED', 'UAT_REJECTED', 'DEPLOY_CONFIRM', 'DELIBERATION_SPEECH', 'E2E_TEST_FAILED',
   'VERIFICATION_PASSED', 'VERIFICATION_FAILED', 'COMMITTED', 'BACKLOG_PUBLISHED', 'REQUEST_ENHANCEMENT', 'APP_START_FAILED']);
 
@@ -28,7 +28,7 @@ type Entry =
   | { kind: 'audit'; ts: string; audit: TimelineAudit };
 
 function toIso(ts: string): string {
-  // Denetim kayıtları "YYYY-MM-DD HH:MM:SS" (UTC) biçimindedir; olaylar ISO
+  // Audit records are in "YYYY-MM-DD HH:MM:SS" (UTC) format; events are ISO
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(ts)) return ts.replace(' ', 'T') + '+00:00';
   return ts;
 }
@@ -67,7 +67,7 @@ export const AgentTimelineDrawer: React.FC<AgentTimelineDrawerProps> = ({ agentI
 
   const agent = useMemo(() => agents.find(a => a.id === agentId) || data?.agent || null, [agents, agentId, data]);
 
-  // Gün → saat gruplama (yeniden eskiye)
+  // Day -> hour grouping (newest to oldest)
   const groups = useMemo(() => {
     if (!agentId) return [] as { day: string; hours: { hour: string; entries: Entry[] }[] }[];
     const entries: Entry[] = [
@@ -107,7 +107,7 @@ export const AgentTimelineDrawer: React.FC<AgentTimelineDrawerProps> = ({ agentI
 
   return (
     <aside className="fixed top-0 right-0 h-full w-[440px] max-w-[95vw] z-40 bg-panel border-l border-line shadow-panel flex flex-col animate-in slide-in-from-right duration-200">
-      {/* Başlık */}
+      {/* Header */}
       <div className="px-4 py-3 border-b border-line bg-panel2 flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-[10px] bg-sunk border border-line flex items-center justify-center shrink-0">
@@ -131,7 +131,7 @@ export const AgentTimelineDrawer: React.FC<AgentTimelineDrawerProps> = ({ agentI
         </div>
       </div>
 
-      {/* Özet çipleri */}
+      {/* Summary chips */}
       <div className="px-4 py-2 border-b border-line grid grid-cols-4 gap-2 text-center">
         {[
           { label: t('agents.drawer.events', undefined, 'Olay'), value: events.length, icon: <Activity className="w-3 h-3" /> },
@@ -148,7 +148,7 @@ export const AgentTimelineDrawer: React.FC<AgentTimelineDrawerProps> = ({ agentI
         ))}
       </div>
 
-      {/* Sekmeler */}
+      {/* Tabs */}
       <div className="px-4 pt-2 flex items-center gap-1 text-xs font-mono">
         <div className="flex items-center bg-sunk p-0.5 rounded-lg border border-line">
           <button onClick={() => setTab('timeline')} className={`px-3 py-1 rounded-md transition ${tab === 'timeline' ? 'bg-ac text-onac font-bold' : 'text-ink3 hover:text-ink'}`}>
@@ -161,7 +161,7 @@ export const AgentTimelineDrawer: React.FC<AgentTimelineDrawerProps> = ({ agentI
         {error && <span className="ml-auto text-[10px] text-err truncate">{error}</span>}
       </div>
 
-      {/* İçerik */}
+      {/* Content */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {tab === 'timeline' && groups.length === 0 && (
           <div className="text-center text-ink3 text-xs italic py-8">

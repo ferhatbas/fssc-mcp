@@ -1,4 +1,4 @@
-"""Hafif stdio proxy: araç imzaları tam `server.main` ile aynı kalmalı; başlangıçta ağır modüller yüklenmemeli (Claude MCP bağlantı sınırı 30 sn)."""
+"""Lightweight stdio proxy: tool signatures must stay identical to the full `server.main`; heavy modules must not be loaded at startup (Claude MCP connection limit 30 s)."""
 import subprocess
 import sys
 
@@ -17,7 +17,7 @@ async def _surface(server):
     return tools, prompts, text
 
 
-async def test_proxy_main_ile_ayni_arac_ve_istem_yuzeyi():
+async def test_proxy_has_the_same_tool_and_prompt_surface_as_main():
     from server.main import mcp as full
     full_tools, full_prompts, full_text = await _surface(full)
     px_tools, px_prompts, px_text = await _surface(SP.mcp)
@@ -27,14 +27,14 @@ async def test_proxy_main_ile_ayni_arac_ve_istem_yuzeyi():
     assert px_prompts == full_prompts and px_text == full_text
 
 
-def test_proxy_agir_modulleri_yuklemez():
+def test_proxy_does_not_load_heavy_modules():
     code = ("import sys, server.stdio_proxy; bad=[m for m in ('server.telemetry','fastapi','server.pipeline','server.main') if m in sys.modules]; "
             "print(bad); sys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=SP.__file__.rsplit("server", 1)[0])
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_should_use_kosullari(monkeypatch):
+def test_should_use_conditions(monkeypatch):
     monkeypatch.setattr(SP, "web_server_up", lambda timeout=1.5: True)
     assert SP.should_use(["x", "--mode", "stdio"]) is True
     assert SP.should_use(["x", "--mode", "web"]) is False

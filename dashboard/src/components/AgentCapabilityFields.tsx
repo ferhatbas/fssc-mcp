@@ -2,7 +2,7 @@ import React from 'react';
 import { Agent } from '../types/telemetry';
 import { useI18n } from '../i18n';
 
-/** G6: ajanın yetenek / profil alanları (server/agent_registry.py). Form durumu ve sunucuya gidecek değişiklik farkı burada. */
+/** G6: the agent's capability / profile fields (server/agent_registry.py). Form state and the change diff to send to the server live here. */
 export const BASE_ROLES = ['BACKEND_DEV', 'FRONTEND_DEV', 'DESIGNER', 'DEVOPS', 'QA', 'ARCHITECT', 'DOCUMENTOR'];
 export const TASK_CAPABILITIES = ['SCAFFOLD', 'FEATURE', 'TEST', 'E2E_SCENARIO', 'DEVOPS', 'DOCS', 'BUG', 'IMPROVEMENT', 'REFACTOR', 'REVIEW'];
 const EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -45,7 +45,7 @@ export const draftFromAgent = (a: Agent): CapabilityDraft => ({
 
 const splitList = (s: string): string[] => s.split(/[,;\n]/).map(x => x.trim().toLowerCase()).filter(Boolean);
 
-/** Sunucuya gidecek alanlar. Düzenlemede yalnızca DEĞİŞENLER gönderilir: global bir ajanda her alan projeye özgü fark (overrides) olmasın. */
+/** Fields to send to the server. On edit only CHANGED ones are sent: so that not every field becomes a project-specific diff (overrides) on a global agent. */
 export function draftToPayload(d: CapabilityDraft, original?: Agent): Record<string, unknown> {
   const profile: Record<string, unknown> = {};
   if (d.model.trim()) profile.model = d.model.trim();
@@ -69,10 +69,10 @@ export function draftToPayload(d: CapabilityDraft, original?: Agent): Record<str
 interface Props {
   draft: CapabilityDraft;
   onChange: (next: CapabilityDraft) => void;
-  /** Çekirdek rol: temel rol / yetenekler sabit, yalnızca profil ve etkinlik düzenlenir. */
+  /** Core role: base role / capabilities are fixed, only profile and activity are edited. */
   core: boolean;
   editing: boolean;
-  /** Global ajan: değişiklikler bu projeye özgü fark olur. */
+  /** Global agent: changes become a project-specific diff. */
   inherited: boolean;
 }
 

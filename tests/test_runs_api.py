@@ -1,5 +1,5 @@
 """
-Koşu REST ikizleri ve şablon motoru uçtan uca (TestClient + izole hub).
+Run REST twins and the template engine end to end (TestClient + isolated hub).
 """
 
 import asyncio
@@ -21,7 +21,7 @@ def _wait_for(client, run_id, predicate, timeout=20.0):
 
 
 def test_template_engine_runs_to_completion_without_approval(client, hub, tmp_project, monkeypatch):
-    """Şablon motoru: onay kapalıyken adım 1-3 (LLM) + 5 (sunucu) kendi kendine tamamlanır, dosyalar yazılır."""
+    """Template engine: with approval off, steps 1-3 (LLM) + 5 (server) complete on their own, files are written."""
     hub.step_by_step_mode = False
     res = client.post("/api/runs", json={"steps": [1, 2, 3, 5], "engine": "template", "step_by_step": False, "prompt": "Test"})
     assert res.status_code == 200, res.text
@@ -30,7 +30,7 @@ def test_template_engine_runs_to_completion_without_approval(client, hub, tmp_pr
 
     done = _wait_for(client, run["run_id"], lambda r: r["is_terminal"])
     assert done["status"] == "COMPLETED", done
-    # Mimari adımı (2) şablonda 2 backlog görevi üretir; sunucu bunları iskeletten (3) sonra, el sıkışmadan (5) önce ekler
+    # In the template the architecture step (2) produces 2 backlog tasks; the server adds them after the skeleton (3) and before the handshake (5)
     assert [s["order"] for s in done["steps"]] == [1, 2, 3, 11, 12, 5]
     assert [s["kind"] for s in done["steps"]] == ["phase", "phase", "phase", "task", "task", "phase"]
     assert [s["status"] for s in done["steps"]] == ["DONE"] * 6
@@ -57,7 +57,7 @@ def test_template_engine_waits_for_approval_and_rest_approve_advances(client, hu
     pending = client.get("/api/pipeline/pending-step").json()["pending_step"]
     assert pending["order"] == 1 and pending["run_id"] == run_id
 
-    # İkinci koşu → 409 (proje başına tek aktif koşu)
+    # Second run -> 409 (a single active run per project)
     dup = client.post("/api/runs", json={"steps": [1], "engine": "template"})
     assert dup.status_code == 409 and dup.json()["status"] == "EXISTING"
 
@@ -100,7 +100,7 @@ def test_engine_settings_roundtrip_and_validation(client, hub):
     settings = res.json()["settings"]
     assert settings["execution_engine"] == "template"
     assert settings["approval_mode"] == "critical_only"
-    assert settings["pacing"] == "natural"  # geçersiz değer yok sayıldı
+    assert settings["pacing"] == "natural"  # the invalid value was ignored
     assert hub.projects[hub.active_project_id]["settings"]["execution_engine"] == "template"
 
 
@@ -115,7 +115,7 @@ def test_execute_batch_uses_template_engine(client, hub, tmp_project):
 
 
 def test_runs_survive_restart_as_abandoned(hub, tmp_project):
-    """Registry'ye yazılan sonlanmamış koşu, yeni hub'da ABANDONED olarak yüklenir."""
+    """An unfinished run written to the registry is loaded as ABANDONED in a new hub."""
     from server.runs import build_run
     from server.telemetry import TelemetryHub
 
@@ -131,7 +131,7 @@ def test_runs_survive_restart_as_abandoned(hub, tmp_project):
 
 
 def test_pause_and_resume_run(client, hub):
-    """Duraklatılan koşuda get_next_step PAUSED döner; devam edilince STEP; şablon/REST ikizi aynı motoru kullanır."""
+    """get_next_step returns PAUSED for a paused run; STEP after resume; the template/REST twin uses the same engine."""
     hub.step_by_step_mode = False
     run = client.post("/api/runs", json={"steps": [1, 2], "engine": "mcp_client", "client": {"name": "curl", "version": "1"}}).json()["run"]
     rid = run["run_id"]

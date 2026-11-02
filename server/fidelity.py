@@ -1,12 +1,12 @@
-"""Ekran uyumu denetimi (sunucu): onaylı mockup'ı çalışan uygulamadaki ekranla karşılaştırır.
+"""Screen fidelity check (server): compares the approved mockup with the screen in the running application.
 
-Ajanın "mockup'a uydum" beyanına değil, gerçek tarayıcıya bakar (Playwright):
-1. Mockup (`<docs>/design/screens/<id>.html`, file://) ve çalışan ekran (`client_url` + rota) aynı görünüm alanında (masaüstü 1280x800, mobil 390x844) çekilir.
-2. Metin kapsaması: mockup'ta görünen kelimelerin uygulamada bulunma oranı (başlık, düğme, etiket, durum metinleri).
-3. Görsel benzerlik: iki görüntü küçültülüp renk dağılımı ve yerleşim (ızgara parlaklığı) karşılaştırılır (Pillow).
-4. Yönlendirme: uygulama başka bir yola yönlendirdiyse (örn. giriş) ekran gerçekten görülemedi, ayrıca işaretlenir.
-Rapor `.fs-workspace/fidelity/report.json`; yan yana görüntüler `.fs-workspace/e2e/screenshots/fidelity_<id>_<görünüm>.png` (pano bunları zaten servis eder).
-Eşik altı ekran için "Ekran uyumu" görevi açılır (pipeline.reopen_screen_tasks yerine neden belirtilerek).
+It looks at a real browser (Playwright), not at the agent's claim "I matched the mockup":
+1. The mockup (`<docs>/design/screens/<id>.html`, file://) and the running screen (`client_url` + route) are captured in the same viewport (desktop 1280x800, mobile 390x844).
+2. Text coverage: the share of words visible in the mockup that are found in the application (headings, buttons, labels, state texts).
+3. Visual similarity: the two images are downscaled and their color distribution and layout (grid brightness) are compared (Pillow).
+4. Redirect: if the application redirected to another path (e.g. login) the screen could not really be seen, and this is flagged separately.
+Report `.fs-workspace/fidelity/report.json`; side-by-side images `.fs-workspace/e2e/screenshots/fidelity_<id>_<view>.png` (the dashboard already serves these).
+For a screen below the threshold a "Screen fidelity" task is opened (stating the reason, instead of pipeline.reopen_screen_tasks).
 """
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ from typing import Any, Dict, List, Optional
 from .i18n import translate as tx
 
 VIEWPORTS = {"desktop": (1280, 800), "mobile": (390, 844)}
-TEXT_MIN = 0.4           # mockup kelimelerinin en az bu oranı uygulamada görünmeli (mockup durum örneklerini de içerir, bu yüzden 1.0 beklenmez)
-VISUAL_MIN = 0.55        # görsel benzerlik (0-1)
+TEXT_MIN = 0.4           # at least this share of the mockup's words must appear in the application (the mockup also contains state examples, so 1.0 is not expected)
+VISUAL_MIN = 0.55        # visual similarity (0-1)
 _WORD = re.compile(r"[\wçğıöşüÇĞİÖŞÜ]{3,}", re.UNICODE)
 REPORT_REL = ".fs-workspace/fidelity/report.json"
 
 
 def screens_of(hub) -> List[Dict[str, str]]:
-    """Tasarım ekranları: Jira'da `design_screen` taşıyan (yenisi 'Ekran uyumu' değil, ilk ekran görevi) maddelerden {id, title, route, file}."""
+    """Design screens: {id, title, route, file} from Jira items carrying `design_screen` (the first screen task, not the newer 'Screen fidelity' one)."""
     out: Dict[str, Dict[str, str]] = {}
     for i in sorted(hub.jira_issues.values(), key=lambda x: int(x.get("order", 0) or 0)):
         sid = str(i.get("design_screen") or "")
@@ -48,7 +48,7 @@ def _words(text: str) -> set:
 
 
 def visual_similarity(img_a, img_b) -> float:
-    """0-1: 16x16 ızgara parlaklık farkı (yerleşim) ve 4 seviyeli renk dağılımı kesişimi (palet) ortalaması."""
+    """0-1: average of the 16x16 grid brightness difference (layout) and the 4-level color distribution intersection (palette)."""
     from PIL import Image
     def prep(im):
         return im.convert("RGB").resize((64, 64))
@@ -89,7 +89,7 @@ async def _shoot(page, url: str, path: str) -> Dict[str, Any]:
 
 
 async def compare(project_dir: str, docs_root: str, base_url: str, screens: List[Dict[str, str]], project_id: Optional[str] = None) -> Dict[str, Any]:
-    """Her ekranı karşılaştırır; rapor sözlüğü döner (ve diske yazar)."""
+    """Compares every screen; returns the report dict (and writes it to disk)."""
     from playwright.async_api import async_playwright
     from PIL import Image
     shots = os.path.join(project_dir, ".fs-workspace", "e2e", "screenshots")
@@ -110,7 +110,7 @@ async def compare(project_dir: str, docs_root: str, base_url: str, screens: List
                     stem = f"fidelity_{sc['id']}_{view}"
                     try:
                         mock = await _shoot(page, "file:///" + mock_path.replace("\\", "/"), os.path.join(shots, stem + "_mock.png"))
-                        # Yönlendirici türü bilinmez: yol (`/giris`) ve karma (`/#/giris`) adresleri denenir, mockup'a daha çok benzeyen sayılır
+                        # Router type unknown: path (`/giris`) and hash (`/#/giris`) addresses are tried, and the one more similar to the mockup is used
                         best = None
                         for target in (base_url.rstrip("/") + _route(sc["route"]), base_url.rstrip("/") + "/#" + _route(sc["route"])):
                             cand = await _shoot(page, target, os.path.join(shots, stem + "_app_try.png"))
@@ -119,7 +119,7 @@ async def compare(project_dir: str, docs_root: str, base_url: str, screens: List
                                 best = (score, cand)
                                 os.replace(os.path.join(shots, stem + "_app_try.png"), os.path.join(shots, stem + "_app.png"))
                         app = best[1]
-                    except Exception as e:      # noqa: BLE001 — ulaşılamayan ekran da sonuçtur
+                    except Exception as e:      # noqa: BLE001 — an unreachable screen is also a result
                         row["views"][view] = {"error": str(e)[:200]}
                         row["problems"].append(tx("{view}: ekran açılamadı ({err})", view=view, err=str(e)[:120]))
                         await ctx.close(); continue
@@ -159,8 +159,8 @@ def load_report(project_dir: str) -> Optional[Dict[str, Any]]:
 
 
 async def check_screen(hub, project_dir: str, docs_root: str, issue: Dict[str, Any]) -> Dict[str, Any]:
-    """Tek ekran görevi için kabul kapısı: istemci kapalıysa `client_run` ile başlatılır, ekran mockup ile karşılaştırılır, istemci kapatılır.
-    Dönüş: {'ran': bool, 'ok': bool|None, 'problems': [...], 'text': ajana giden ayrıntı, 'note': ran değilse neden}. Yönlendirme (oturum gerektiren ekran) doğrulanamaz sayılır, hata değildir."""
+    """Acceptance gate for a single screen task: if the client is down it is started with `client_run`, the screen is compared with the mockup, the client is shut down.
+        Returns: {'ran': bool, 'ok': bool|None, 'problems': [...], 'text': detail sent to the agent, 'note': the reason if not ran}. A redirect (a screen that requires a session) counts as unverifiable, not as an error."""
     import urllib.request
     from .app_runner import start_app
     ver = hub.get_settings().get("verification") or {}

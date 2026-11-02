@@ -1,7 +1,7 @@
-"""Mimari karar kayıtları (ADR, F4, belge §10.6): `FS-docs/adr/NNNN-<kebab-baslik>.md`.
+"""Architecture decision records (ADR, F4, doc §10.6): `FS-docs/adr/NNNN-<kebab-title>.md`.
 
-Numara proje genelinde dört haneli sıradır (F2'deki teknoloji ADR'leri aynı klasörü ve numaralamayı kullanır).
-Teknoloji kararının ADR'si hiçbir zaman `VARSAYIM` olamaz: yalnızca yönetici onayıyla `KABUL EDİLDİ` açılır.
+The number is a four-digit sequence across the project (the technology ADRs in F2 use the same folder and numbering).
+The ADR of a technology decision can never be `VARSAYIM`: it is opened as `KABUL EDİLDİ` only with manager approval.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ _TR = str.maketrans({"ı": "i", "ş": "s", "ğ": "g", "ü": "u", "ö": "o", "ç"
 
 
 def _status_label() -> str:
-    """Durum etiketi her dildeki biçimiyle (ADR başka dilde yazılmış olabilir): üretilen belge sonradan aranıyor."""
+    """The status label in its form in every language (the ADR may be written in another language): the produced document is searched later."""
     return "(?:" + "|".join(re.escape(v) for v in variants("Durum")) + ")"
 
 
@@ -38,7 +38,7 @@ def write_adr(project_dir: str, docs_rel: str, *, title: str, status: str, conte
               chosen: Optional[str] = None, rationale: str = "", consequences: Optional[Dict[str, List[str]]] = None, sprint: Optional[int] = None,
               decision_ref: Optional[str] = None, question_ref: Optional[str] = None, decider: str = "", reversible: bool = True,
               technology: bool = False) -> Dict[str, str]:
-    """ADR dosyasını yazar ve {number, file, status} döner. Teknoloji ADR'si `VARSAYIM` olamaz."""
+    """Writes the ADR file and returns {number, file, status}. A technology ADR cannot be `VARSAYIM`."""
     if status not in ADR_STATUSES:
         raise ValueError(f"ADR durumu geçersiz: {status}")
     if technology and status == "VARSAYIM":
@@ -63,7 +63,7 @@ def write_adr(project_dir: str, docs_rel: str, *, title: str, status: str, conte
 
 
 def set_status(project_dir: str, rel: str, status: str, note: str = "") -> bool:
-    """ADR durum satırını günceller (ör. VARSAYIM → KABUL EDİLDİ, eski karar → YERİNİ ALDI)."""
+    """Updates the ADR status line (e.g. VARSAYIM → KABUL EDİLDİ, old decision → YERİNİ ALDI)."""
     if status not in ADR_STATUSES:
         raise ValueError(f"ADR durumu geçersiz: {status}")
     path = os.path.join(project_dir, *rel.split("/"))

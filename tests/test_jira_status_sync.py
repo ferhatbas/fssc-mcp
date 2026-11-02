@@ -1,4 +1,4 @@
-"""Jira durumu adım yaşam döngüsünü izler: teslim sonrası onay beklerken IN_REVIEW, onayla DONE."""
+"""Jira status follows the step lifecycle: IN_REVIEW while waiting for approval after delivery, DONE on approval."""
 
 import asyncio
 import json
@@ -18,7 +18,7 @@ async def test_issue_is_in_review_while_waiting_then_done_after_approval(client,
     assert hub.jira_issues["JIRA-3"]["status"] == "IN_REVIEW"
 
     client.post("/api/pipeline/approve-step", json={"decision": "PROCEED", "token": res["approval_token"]})
-    for _ in range(100):      # karar koşuya olay döngüsünde ayrı görevle uygulanır; yük altında HTTP yanıtından sonra tamamlanabilir
+    for _ in range(100):      # the decision is applied to the run by a separate task in the event loop; under load it may complete after the HTTP response
         if hub.jira_issues["JIRA-3"]["status"] == "DONE":
             break
         await asyncio.sleep(0.05)

@@ -1,12 +1,12 @@
-"""Kapsam düzeltme (yönetici): ürün tanımı değişti / şartnamedeki bir örnek yanlışlıkla zorunluluk sayıldı → sistem kendisi temizler.
+"""Scope correction (manager): the product definition changed / an example in the spec was mistakenly treated as a requirement -> the system cleans up by itself.
 
-Sorun (saha): şartnamedeki örnek ("kampüs, öğrenci, .edu.tr") bağlayıcı gereksinim sanıldı; PRD, hikâyeler, görevler ve ekranlar buna göre üretildi.
-Yönetici elle silmek istemez: FS-SC şunları yapar (`correct`):
-1. Ürün tanımını (`product_statement`) ayarlara yazar: her adımın bağlamına bağlayıcı olarak girer.
-2. Henüz başlamamış (BACKLOG / SELECTED_FOR_DEV) TASK/BUG işlerden, **başlığı** bırakılan terimleri içerenleri siler (denetim izine neden yazılır; geri alınabilir),
-   koşudaki bekleyen adımlarını atlar.
-3. Bitmiş ya da açıklamasında terim geçen işleri listeler ve acil bir ARCHITECT kapsam-düzeltme görevi açar: PRD/belgeleri yeni tanıma göre baştan yazar,
-   kodda/testte/ekranda kalan kısıtları kaldıran ya da genelleştiren görevleri `backlog[]` olarak üretir.
+Problem (field): an example in the spec ("campus, student, .edu.tr") was taken as a binding requirement; the PRD, stories, tasks and screens were produced accordingly.
+The manager does not want to delete by hand: FS-SC does the following (`correct`):
+1. Writes the product definition (`product_statement`) to the settings: it enters every step's context as binding.
+2. Deletes not-yet-started (BACKLOG / SELECTED_FOR_DEV) TASK/BUG items whose **title** contains the dropped terms (the reason is written to the audit trail; reversible),
+   and skips their pending steps in the run.
+3. Lists finished items or items whose description mentions the terms and opens an urgent ARCHITECT scope-correction task: it rewrites the PRD/docs for the new definition,
+   and produces as `backlog[]` the tasks that remove or generalise the constraints remaining in code/tests/screens.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def _hits(text: str, terms: List[str]) -> List[str]:
 
 
 def scan(hub, terms: List[str]) -> Dict[str, List[Dict[str, Any]]]:
-    """{'drop': başlıkta terim olan, başlamamış TASK/BUG; 'review': diğer eşleşenler (bitmiş, hikâye/epik, yalnızca açıklamada geçen)}."""
+    """{'drop': not-started TASK/BUG with the term in the title; 'review': other matches (finished, story/epic, mentioned only in the description)}."""
     drop, review = [], []
     for i in sorted(hub.jira_issues.values(), key=lambda x: int(x.get("order", 0) or 0)):
         if i.get("deleted"):
@@ -84,7 +84,7 @@ async def correct(hub, statement: str = "", terms: Optional[List[str]] = None, d
 
 
 async def _skip_pending_steps(hub, deleted_ids: set, api: Any) -> List[int]:
-    """Silinen işlerin koşudaki bekleyen adımlarını atlar (sonlanmamış koşular)."""
+    """Skips the deleted items' pending steps in the run (runs that have not ended)."""
     skipped: List[int] = []
     if not deleted_ids or api is None:
         return skipped

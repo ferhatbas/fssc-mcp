@@ -8,15 +8,15 @@ interface QuestionsModalProps {
   isOpen: boolean;
   onClose: () => void;
   questions: QueueQuestion[];
-  /** Seçenek anahtarıyla ya da serbest metinle (customText) cevaplar; hata iletisini fırlatır. */
+  /** Answers with an option key or free text (customText); throws the error message. */
   onAnswer: (questionId: string, answer: string, customText?: string) => Promise<any>;
 }
 
-/** Arayüzdeki 'Diğer (serbest metin)' seçeneğinin yerel anahtarı (sunucuya gönderilmez). */
+/** Local key of the 'Other (free text)' option in the UI (not sent to the server). */
 const OTHER_KEY = '__other__';
 const CUSTOM_MAX = 500;
 
-// yedek metinler; çeviri sprint.q.cat.<KOD>
+// fallback texts; the translation is sprint.q.cat.<CODE>
 const CATEGORY_LABEL: Record<string, string> = {
   TECHNOLOGY: 'Teknoloji',
   EXTERNAL_ACTION: 'Dış işlem',
@@ -25,7 +25,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   TASK_STUCK: 'Takılan görev',
 };
 
-// yedek metinler; çeviri sprint.q.status.<KOD>
+// fallback texts; the translation is sprint.q.status.<CODE>
 const STATUS_LABEL: Record<string, string> = {
   OPEN: 'Açık',
   ANSWERED: 'Cevaplandı',
@@ -166,7 +166,7 @@ export const QuestionsModal: React.FC<QuestionsModalProps> = ({ isOpen, onClose,
                           </label>
                         ))}
 
-                        {/* Diğer: serbest metin cevap (seçeneklerin dışında bir karar) */}
+                        {/* Other: free-text answer (a decision outside the options) */}
                         <label className={`flex items-start gap-2 text-xs rounded-lg border px-3 py-2 cursor-pointer transition ${current === OTHER_KEY ? 'border-ac bg-acd/60 text-ink' : 'border-line bg-panel hover:bg-panel2 text-ink2'}`}>
                           <input
                             type="radio"

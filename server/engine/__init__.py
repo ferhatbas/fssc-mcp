@@ -1,7 +1,7 @@
-"""Pipeline yürütme motorları: süreç içi şablon motoru ve MCP istemcisi (Claude Desktop / Antigravity) çekme motoru.
+"""Pipeline execution engines: the in-process template engine and the MCP client (Claude Desktop / Antigravity) pull engine.
 
-Dışa aktarımlar tembeldir: hafif stdio proxy (`server.stdio_proxy`) yalnızca `engine.proxy`/`engine.errors` ister;
-şablon motoru ve koşu API'sinin ağır bağımlılıkları (hub, pipeline) onun başlangıcını yavaşlatmasın.
+Imports are lazy: the light stdio proxy (`server.stdio_proxy`) only wants `engine.proxy`/`engine.errors`;
+so that the template engine and the run API's heavy dependencies (hub, pipeline) do not slow its startup.
 """
 
 __all__ = ["TemplateEngine", "McpClientEngine", "LocalRunsApi"]

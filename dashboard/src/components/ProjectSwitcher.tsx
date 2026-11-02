@@ -15,7 +15,7 @@ interface ProjectSwitcherProps {
   onPurgeProject: (projectId: string, scope: 'data' | 'folder', confirmName: string) => Promise<string | null>;
 }
 
-/** Üst bardaki proje seçici: tema renklerini kullanır (açık/koyu), yeni proje klasörü sunucu tarafı gözatıcıyla seçilir. */
+/** Project selector in the top bar: uses theme colors (light/dark); a new project folder is chosen with the server-side browser. */
 export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
   currentProject,
   projects,
@@ -38,7 +38,7 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
   const [purgeBusy, setPurgeBusy] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Dışarı tıklandığında menüyü kapat (gözatıcı açıkken kapatma)
+  // Close the menu on outside click (not while the browser is open)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (wizardOpen) return;
@@ -52,7 +52,7 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
 
   return (
     <div className="relative inline-block text-left" ref={dropdownRef}>
-      {/* Tetikleyici */}
+      {/* Trigger */}
       <button
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-panel2 hover:bg-sunk border border-line text-ink transition font-mono text-xs"
@@ -63,7 +63,7 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
         <ChevronDown className={`w-3.5 h-3.5 text-ink3 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
-      {/* Açılır liste */}
+      {/* Dropdown list */}
       {isOpen && (
         <div className="absolute left-0 mt-2 w-[26rem] rounded-panel bg-panel border border-line shadow-panel z-50 overflow-hidden animate-fadeIn">
           <div className="px-3 py-2.5 border-b border-line flex items-center justify-between bg-panel2">
@@ -84,7 +84,7 @@ export const ProjectSwitcher: React.FC<ProjectSwitcherProps> = ({
             <div className="p-3 border-b border-line bg-warnd text-warn text-[11px] font-mono" role="status">{addNote}</div>
           )}
 
-          {/* Proje kartları */}
+          {/* Project cards */}
           <div className="max-h-72 overflow-y-auto p-1.5 space-y-1 bg-panel">
             {projects.length === 0 ? (
               <div className="p-4 text-center text-xs font-mono text-ink3">{t('project.switcher.empty', undefined, 'Bağlı proje yok. "Yeni Ekle" ile bir klasör bağlayın.')}</div>

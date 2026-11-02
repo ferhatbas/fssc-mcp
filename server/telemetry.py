@@ -1,6 +1,6 @@
 """
-Canlı Telemetri Havuzu (TelemetryHub) ve Çoklu Proje Yönetimi (Multi-Project Registry).
-Genişletilmiş Yazılım Şirketi (Senior Backend, Senior Frontend, Playwright E2E Tester, Jira Task Board, Müşteri Şartname/Dosya Kasası).
+Live Telemetry Hub (TelemetryHub) and Multi-Project Registry.
+Extended software company (Senior Backend, Senior Frontend, Playwright E2E Tester, Jira Task Board, Customer Spec/File Vault).
 """
 
 import asyncio
@@ -41,7 +41,7 @@ PROJECTS_REGISTRY_FILE = os.environ.get(
     "AGY_REGISTRY_PATH",
     os.path.join(REPO_ROOT, "history", "projects_registry.json")
 )
-# Hiç proje kayıtlı değilse bağlanacak varsayılan hedef klasör (depo kökünün yanındaki demo_project)
+# Default target folder to connect when no project is registered (demo_project next to the repo root)
 DEFAULT_PROJECT_PATH = os.environ.get(
     "AGY_DEFAULT_PROJECT",
     os.path.abspath(os.path.join(REPO_ROOT, "..", "demo_project"))
@@ -49,9 +49,9 @@ DEFAULT_PROJECT_PATH = os.environ.get(
 
 
 def _refuse_real_paths_under_pytest() -> None:
-    """Veri kaybı önlemi: modül düzeyindeki `hub = TelemetryHub()` içe aktarılır aktarılmaz registry'yi ve varsayılan projeyi (../demo_project)
-    DİSKE YAZAR. pytest altında bunlar gerçek yollarsa (tests/conftest.py ortamı yönlendirmediyse) kullanıcının gerçek verisi ezilebilir:
-    sessizce devam etmek yerine içe aktarmayı reddet."""
+    """Data-loss guard: as soon as the module-level `hub = TelemetryHub()` is imported it
+    WRITES TO DISK the registry and the default project (../demo_project). Under pytest, if these are the real paths (tests/conftest.py did not redirect the environment), the user's real data could be overwritten:
+    instead of continuing silently, refuse the import."""
     if "pytest" not in sys.modules:
         return
     real_registry = os.path.abspath(os.path.join(REPO_ROOT, "history", "projects_registry.json"))
@@ -63,50 +63,50 @@ def _refuse_real_paths_under_pytest() -> None:
 
 
 _refuse_real_paths_under_pytest()
-# Kalıcılık yazıcısının birleştirme gecikmesi (saniye)
+# Merge delay of the persistence writer (seconds)
 REGISTRY_FLUSH_DELAY_S = float(os.environ.get("AGY_REGISTRY_FLUSH_DELAY_S", "0.5"))
 
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
-    "execution_engine": "mcp_client",   # 'mcp_client' (Claude Desktop / Antigravity) | 'template' (çevrimdışı)
-    "execution_driver": "client",       # 'client' (koşuyu bir MCP istemcisi çeker) | 'api' (sunucu içi sürücü model API'siyle üretir; anahtar MODEL_API_KEY ortam değişkeninde)
-    "api_base_url": "",                 # boş: https://api.meta.ai/v1 (yalnızca https kabul edilir)
-    "api_reasoning_effort": "low",      # API sürücüsü: akıl yürütme düzeyi (minimal|low|medium|high|xhigh; boş = API varsayılanı). Akıl yürütme çıkış bütçesinden yer ve ücretlenir
-    "api_token_budget": 600000,         # API sürücüsü: koşu başına toplam token üst sınırı (0 = sınırsız); dolunca koşu duraklar
-    "api_model": "",                    # boş: proje sağlayıcısı Meta ise panoda seçilen model, değilse muse-spark-1.3
+    "execution_engine": "mcp_client",   # 'mcp_client' (Claude Desktop / Antigravity) | 'template' (offline)
+    "execution_driver": "client",       # 'client' (an MCP client pulls the run) | 'api' (the in-server driver generates via the model API; the key is in the MODEL_API_KEY environment variable)
+    "api_base_url": "",                 # empty: https://api.meta.ai/v1 (only https is accepted)
+    "api_reasoning_effort": "low",      # API driver: reasoning level (minimal|low|medium|high|xhigh; empty = API default). Reasoning takes room from the output budget and is billed
+    "api_token_budget": 600000,         # API driver: total token cap per run (0 = unlimited); the run pauses when it fills
+    "api_model": "",                    # empty: the model chosen in the dashboard if the project provider is Meta, otherwise muse-spark-1.3
     "approval_mode": "every_step",      # 'auto' | 'critical_only' | 'every_step' | 'note_and_continue'
     "pacing": "natural",                # 'instant' | 'natural'
-    # Tam yaşam döngüsü (bkz. server/pipeline.py, server/verify.py, server/scm.py)
-    "auto_backlog": True,      # mimari adımının backlog'u koşuya görev adımları olarak eklenir
-    "auto_verify": True,       # her teslimden sonra sözdizimi/kurulum/build/test komutları sunucuda koşar
-    "auto_commit": True,       # doğrulaması geçen teslimler SCM ajanı tarafından git'e commit'lenir
-    "agent_skills": {"enabled": True, "roles": {}, "max_chars": 5000},    # ajanlara ek skill rehberleri (aitmpl.com/skills); rol için liste yoksa katalog varsayılanı
-    "claude_design_url": "",         # Claude Design (claude.ai Artifact "Design") tuvalinin bağlantısı: Designer buradan okur / buraya yazar
-    "design_first": True,            # arayüz işi var, tasarım yoksa: DESIGNER görevi (tasarım sistemi + ilk ekranlar, yönetici onaylı) frontend'den önce açılır
-    "skip_satisfied_tasks": True,    # görevin dosyaları commit'li ve doğrulama geçiyorsa (TEST/DEVOPS/DOCS) ajana iş verilmeden sunucuca kapatılır
-    "verify_light": True,            # artımlı adımlarda build de atlanır (lint + değişen testler); build her 5. adımdaki tam doğrulamada koşar
-    "preview": {},                     # önizleme ortamı tanımı (bkz. server/preview.py): DevOps yazar, yönetici panodan başlatır/durdurur/yeniden derler
-    "stuck_diagnosis": True,           # takılan işte soru yerine önce model teşhisi: nedeni bulur, düzeltmeyi ilk seferde kendisi uygular, tekrarında 3-4 seçenekle sorar
-    "design_concepts": 3,              # tasarım adımında yöneticiye sunulacak konsept sayısı (0 = kapalı, en fazla 4); seçim kalıcı karar olur
-    "verify_scope": "incremental",   # 'incremental': görev/düzeltme adımlarında yalnızca değişen dosyaların testleri (her 5. adımda ve faz adımlarında tam paket); 'full': hep tam paket
-    "max_fix_rounds": 2,       # doğrulama başarısızsa görev başına açılacak en fazla düzeltme turu
-    "max_backlog_tasks": 40,   # tek yapılandırma geçişinde mimarın üretebileceği en fazla görev (güvenlik tavanı; sprint kipinde kalan hikâyeler sonraki geçişe kalır)
-    "max_uat_rounds": 1,       # PO reddi sonrası açılacak en fazla iyileştirme turu
-    "docs_root": None,         # belge klasörü (göreli); boşsa otomatik: yeni projede FS-docs, eski düzende docs (server/paths.py)
-    "sandbox": {},             # F6/G4: mode (host | container), command_policy (allowlist varsayılan | denylist), allowlist[], image (bkz. server/guard.py)
-    "runner": {},              # F5: interval_min, max_steps_per_session, abandon_factor (bkz. server/driver.py)
+    # Full lifecycle (see server/pipeline.py, server/verify.py, server/scm.py)
+    "auto_backlog": True,      # the architect step's backlog is added to the run as task steps
+    "auto_verify": True,       # after each delivery the syntax/install/build/test commands run on the server
+    "auto_commit": True,       # deliveries that pass verification are committed to git by the SCM agent
+    "agent_skills": {"enabled": True, "roles": {}, "max_chars": 5000},    # extra skill guides for agents (aitmpl.com/skills); if there is no list for a role, the catalog default
+    "claude_design_url": "",         # link to the Claude Design (claude.ai Artifact "Design") canvas: the Designer reads from / writes to it
+    "design_first": True,            # if there is UI work and no design: a DESIGNER task (design system + first screens, manager-approved) is opened before the frontend
+    "skip_satisfied_tasks": True,    # if the task's files are committed and verification passes (TEST/DEVOPS/DOCS), the server closes it without giving the agent any work
+    "verify_light": True,            # in incremental steps the build is skipped too (lint + changed tests); the build runs in the full verification every 5th step
+    "preview": {},                     # preview environment definition (see server/preview.py): DevOps writes it, the manager starts/stops/rebuilds it from the dashboard
+    "stuck_diagnosis": True,           # on a stuck job a model diagnosis comes first instead of a question: it finds the cause, applies the fix itself the first time, and on a repeat asks with 3-4 options
+    "design_concepts": 3,              # number of concepts to present to the manager in the design step (0 = off, at most 4); the choice becomes a permanent decision
+    "verify_scope": "incremental",   # 'incremental': in task/fix steps only the tests of changed files (full suite every 5th step and in phase steps); 'full': always the full suite
+    "max_fix_rounds": 2,       # maximum fix rounds to open per task if verification fails
+    "max_backlog_tasks": 40,   # maximum tasks the architect can produce in a single structuring pass (safety cap; in sprint mode the remaining stories wait for the next pass)
+    "max_uat_rounds": 1,       # maximum improvement rounds to open after a PO rejection
+    "docs_root": None,         # docs folder (relative); if empty, automatic: FS-docs in a new project, docs in the old layout (server/paths.py)
+    "sandbox": {},             # F6/G4: mode (host | container), command_policy (allowlist default | denylist), allowlist[], image (see server/guard.py)
+    "runner": {},              # F5: interval_min, max_steps_per_session, abandon_factor (see server/driver.py)
     "display": {},             # F5: verbosity summary | full
-    "autonomy": {},            # F4: level (L0-L3), question_timeout_s (bkz. server/meetings.py); F5'te genişler
-    "sprint": {},              # F3 (varsayılan: açık, sprintler zincirlenir, commit otomatik; kapatmak için {"enabled": false}) sprint kipi (bkz. server/sprint.py): enabled, max_tasks, commit_approval, auto_chain, carry_over_limit, max_sprints
-    "verification": {},        # {install, test, build, lint, run, health_url, app_url} — mimar/DevOps önerir, kullanıcı düzenleyebilir
-    "python_isolation": "venv",  # G1: proje bağımlılıkları projenin sanal ortamına (.fs-workspace/venv) kurulur; 'host' = FS-SC yorumlayıcısı (eski davranış)
-    "llm_fallback": False,     # G1: geçersiz LLM çıktısında şablon yedeği ÜRETİLMEZ (adım FAILED); True = eski davranış (yalnızca deneme için)
-    "project_language": "tr",  # proje dili (tr | en): ajan çıktısı, sunucu metinleri, ajan istemleri (bkz. server/i18n.py); pano dili ayrı bir tercihtir
-    "product_first": True,     # ürün önce modu: backlog tavanı (backlog_cap), hedef odaklı çalışma, ekran uyumu kabul kapısı (fidelity_gate)
-    "backlog_cap": 25,         # ürün önce modunda açık backlog işi bu sayıya ulaşınca mimar/PO/karar bölümü yeni iş açmaz
-    "fidelity_gate": True,     # tasarım ekranı görevi mockup ile karşılaştırılmadan bitmiş sayılmaz
-    "product_statement": "",   # yönetici ürün tanımı (bağlayıcı): şartname/toplantı notlarındaki ÖRNEKLERİN üstündedir, her adımın bağlamına girer
-    "claude": {},              # G2: cli, max_turns, model, extra_args, transcripts_dir, auto_watch (bkz. server/claude_bridge.py)
+    "autonomy": {},            # F4: level (L0-L3), question_timeout_s (see server/meetings.py); expanded in F5
+    "sprint": {},              # F3 (default: on, sprints are chained, commit is automatic; to turn off use {"enabled": false}) sprint mode (see server/sprint.py): enabled, max_tasks, commit_approval, auto_chain, carry_over_limit, max_sprints
+    "verification": {},        # {install, test, build, lint, run, health_url, app_url} - proposed by the architect/DevOps, editable by the user
+    "python_isolation": "venv",  # G1: project dependencies are installed into the project's virtual environment (.fs-workspace/venv); 'host' = the FS-SC interpreter (old behaviour)
+    "llm_fallback": False,     # G1: no template fallback is PRODUCED on invalid LLM output (the step is FAILED); True = old behaviour (for trials only)
+    "project_language": "tr",  # project language (tr | en): agent output, server texts, agent prompts (see server/i18n.py); the dashboard language is a separate preference
+    "product_first": True,     # product-first mode: backlog cap (backlog_cap), goal-focused work, screen-conformance acceptance gate (fidelity_gate)
+    "backlog_cap": 25,         # in product-first mode, once the open backlog items reach this number the architect/PO/decision section opens no new work
+    "fidelity_gate": True,     # a design screen task is not counted as done until it is compared with the mockup
+    "product_statement": "",   # manager's product definition (binding): it overrides the EXAMPLES in the spec/meeting notes and enters every step's context
+    "claude": {},              # G2: cli, max_turns, model, extra_args, transcripts_dir, auto_watch (see server/claude_bridge.py)
 }
 MAX_PERSISTED_RUNS = 200
 
@@ -117,7 +117,7 @@ def _default_settings() -> Dict[str, Any]:
 
 DEFAULT_PROVIDER = "claude"
 DEFAULT_MODEL_ID = "claude-sonnet-5-5"
-_LEGACY_DEFAULT_MODEL = ("gemini", "gemini-2.5-pro")  # eski varsayılan: kullanıcı seçmediyse Claude'a taşınır
+_LEGACY_DEFAULT_MODEL = ("gemini", "gemini-2.5-pro")  # old default: moved to Claude if the user did not choose
 
 
 def _default_model_config() -> Dict[str, Any]:
@@ -131,7 +131,7 @@ def _default_model_config() -> Dict[str, Any]:
 
 
 def _normalize_model_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Boş ya da eski Gemini varsayılanında kalmış yapılandırmayı güncel Claude varsayılanına çevirir."""
+    """Converts a config that is empty or still on the old Gemini default to the current Claude default."""
     if not cfg or not isinstance(cfg, dict):
         return _default_model_config()
     if (str(cfg.get("provider", "")).lower(), str(cfg.get("model_id", ""))) == _LEGACY_DEFAULT_MODEL:
@@ -140,8 +140,8 @@ def _normalize_model_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def create_default_jira_issues(lang: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
-    """Uçtan uca yazılım ajansı pipeline'ı için standart Jira görev listesini (JIRA-1 .. JIRA-10) üretir."""
-    if lang and I18N.normalize(lang) != I18N.current():       # `tx(..., lang=)` konumsal-yalnız parametre olduğundan dil bağlamla verilir
+    """Produces the standard Jira task list (JIRA-1 .. JIRA-10) for the end-to-end software agency pipeline."""
+    if lang and I18N.normalize(lang) != I18N.current():       # `tx(..., lang=)` is a positional-only parameter, so the language is given through the context
         with I18N.use_lang(lang):
             return create_default_jira_issues()
     now = datetime.now(timezone.utc).isoformat()
@@ -350,7 +350,7 @@ def create_default_jira_issues(lang: Optional[str] = None) -> Dict[str, Dict[str
 
 
 def create_default_test_profiles(lang: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Hazır test kullanıcısı şablonlarını (Admin, Standart, Editör, Finans, Negatif Test) üretir."""
+    """Produces the ready-made test user templates (Admin, Standard, Editor, Finance, Negative Test)."""
     if lang and I18N.normalize(lang) != I18N.current():
         with I18N.use_lang(lang):
             return create_default_test_profiles()
@@ -409,9 +409,9 @@ def create_default_test_profiles(lang: Optional[str] = None) -> List[Dict[str, A
 
 
 def retranslate_defaults(hub: Any, lang: Optional[str] = None) -> Dict[str, int]:
-    """Proje dili değişince hub'ın başlangıçta ürettiği varsayılan nesneleri (JIRA-1..10 başlık/açıklama/kabul kriteri, varsayılan ajan açıklamaları,
-    hazır test profilleri) yeni dile çevirir. YALNIZCA hâlâ herhangi bir dildeki varsayılan metni taşıyan alanlar çevrilir; kullanıcı/ajan düzenlediği alan,
-    özel Jira maddesi ve özel ajan/profil olduğu gibi kalır. Ajan kimlikleri (PM, QA...) değişmez. Döner: {"jira": n, "agents": n, "profiles": n} (değişen alan sayıları)."""
+    """When the project language changes, translates into the new language the default objects the hub created at start (JIRA-1..10 title/description/acceptance criteria, default agent descriptions,
+    ready-made test profiles). ONLY fields that still carry the default text in any language are translated; fields edited by the user/agent,
+    custom Jira items and custom agents/profiles stay as they are. Agent ids (PM, QA...) do not change. Returns: {"jira": n, "agents": n, "profiles": n} (counts of changed fields)."""
     from .config import default_agent_descriptions
     lg = I18N.normalize(lang) if lang else I18N.project_lang(hub)
     counts = {"jira": 0, "agents": 0, "profiles": 0}
@@ -419,7 +419,7 @@ def retranslate_defaults(hub: Any, lang: Optional[str] = None) -> Dict[str, int]
     def _all_langs(factory):
         return {l: factory(l) for l in I18N.SUPPORTED}
 
-    # Jira: JIRA-1..10 (başlık, açıklama, kabul kriteri maddeleri tek tek)
+    # Jira: JIRA-1..10 (title, description, acceptance criteria items one by one)
     by_lang = _all_langs(create_default_jira_issues)
     fresh = by_lang[lg]
     for key, new in fresh.items():
@@ -437,7 +437,7 @@ def retranslate_defaults(hub: Any, lang: Optional[str] = None) -> Dict[str, int]
                     ac[i] = new["acceptance_criteria"][i]
                     counts["jira"] += 1
 
-    # Varsayılan ajanlar: yalnızca açıklama (ad ve kimlik değişmez)
+    # Default agents: description only (name and id do not change)
     for aid, src in default_agent_descriptions().items():
         agent = (getattr(hub, "agents", None) or {}).get(aid)
         if isinstance(agent, dict) and I18N.matches(agent.get("description", ""), src):
@@ -446,7 +446,7 @@ def retranslate_defaults(hub: Any, lang: Optional[str] = None) -> Dict[str, int]
                 agent["description"] = new_desc
                 counts["agents"] += 1
 
-    # Hazır test profilleri
+    # Ready-made test profiles
     prof_by_lang = _all_langs(create_default_test_profiles)
     fresh_profiles = {p["id"]: p for p in prof_by_lang[lg]}
     for prof in getattr(hub, "test_profiles", None) or []:
@@ -468,7 +468,7 @@ class TelemetryHub:
         default_project_path: Optional[str] = None,
         flush_delay_s: Optional[float] = None
     ):
-        # Enjekte edilebilir kalıcılık yolları (testler izole hub oluşturabilir)
+        # Injectable persistence paths (tests can create an isolated hub)
         self.registry_path: str = os.path.abspath(registry_path or PROJECTS_REGISTRY_FILE)
         self.default_project_path: str = os.path.abspath(default_project_path or DEFAULT_PROJECT_PATH)
         self.flush_delay_s: float = REGISTRY_FLUSH_DELAY_S if flush_delay_s is None else flush_delay_s
@@ -477,38 +477,38 @@ class TelemetryHub:
         self.projects: Dict[str, Dict[str, Any]] = {}
         self.active_project_id: str = "demo_project"
 
-        # Anlık aktif proje state referansları
+        # Instant references to the active project's state
         self.events: deque = deque(maxlen=MAX_HISTORY_EVENTS)
         self.tasks: Dict[str, Dict[str, Any]] = {}
         self.agents: Dict[str, Dict[str, Any]] = self._create_initial_agents()
         self.jira_issues: Dict[str, Dict[str, Any]] = create_default_jira_issues()
         self.uploaded_specs: List[Dict[str, Any]] = []
-        self.sprint_state: Dict[str, Any] = {}   # F3: sprint durumu (bkz. server/sprint.py)
-        self.question_store: Dict[str, Any] = {}  # F4: soru kuyruğu (.fs-workspace/questions.json, bkz. server/meetings.py)
+        self.sprint_state: Dict[str, Any] = {}   # F3: sprint state (see server/sprint.py)
+        self.question_store: Dict[str, Any] = {}  # F4: question queue (.fs-workspace/questions.json, see server/meetings.py)
         self.playwright_reports: List[Dict[str, Any]] = []
         self.test_profiles: List[Dict[str, Any]] = create_default_test_profiles()
         self.deliberation_engine = DeliberationEngine(self)
 
-        # Olay kimliği sayacı (deque maxlen'den bağımsız, proje istatistiğinde kalıcı)
+        # Event id counter (independent of the deque maxlen, persistent in the project statistics)
         self._event_seq: int = 0
 
-        # Adım Adım İnceleme & Onay Durumu (Human-in-the-loop Step Approval)
+        # Step-by-step review & approval state (Human-in-the-loop Step Approval)
         self.gate = ApprovalGate()
         self.pending_step_approval: Optional[Dict[str, Any]] = None
         self.approval_token: Optional[str] = None
         self.auto_proceed_all: bool = False
-        self.auto_proceed_run_id: Optional[str] = None  # AUTO_ALL yalnızca bu koşu için geçerlidir
-        self.step_by_step_mode: bool = True  # Varsayılan: Aksi seçilmedikçe ilerlemesin (onay şart)
-        self.active_run_id: Optional[str] = None  # Aynı anda tek pipeline koşusu
+        self.auto_proceed_run_id: Optional[str] = None  # AUTO_ALL is valid only for this run
+        self.step_by_step_mode: bool = True  # Default: do not proceed unless otherwise chosen (approval required)
+        self.active_run_id: Optional[str] = None  # Only one pipeline run at a time
 
-        # Pipeline koşuları (tüm projeler), proje ayarları ve bağlı MCP istemcileri
+        # Pipeline runs (all projects), project settings and connected MCP clients
         self.runs: Dict[str, PipelineRun] = {}
         self.settings: Dict[str, Any] = _default_settings()
         self.connected_clients: Dict[str, Dict[str, Any]] = {}
-        # 'note_and_continue' modunda kaydedilen el kaldırmalar (kullanıcı sonradan inceler)
+        # Hand-raises recorded in 'note_and_continue' mode (the user reviews later)
         self.raised_hands: List[Dict[str, Any]] = []
         from . import i18n as _i18n
-        _i18n.set_resolver(lambda: (self.settings or {}).get("project_language"))      # `_()` bağlam kurulu değilken aktif projenin dilini kullanır
+        _i18n.set_resolver(lambda: (self.settings or {}).get("project_language"))      # `_()` uses the active project's language when no context is set
 
         self.stats = {
             "total_events": 0,
@@ -518,27 +518,27 @@ class TelemetryHub:
             "start_time": datetime.now(timezone.utc).isoformat()
         }
 
-        # Varsayılan LLM Model Konfigürasyonu (Gemini vs Claude)
+        # Default LLM Model Configuration (Gemini vs Claude)
         self.model_config: Dict[str, Any] = _default_model_config()
 
-        # Kalıcılık yazıcısı (birleştirilmiş, event loop'u bloklamayan)
+        # Persistence writer (merged, does not block the event loop)
         self._dirty: bool = False
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional["asyncio.Task[None]"] = None
 
-        # Veri dayanıklılığı (server/durability.py): düzenli anlık görüntü ve bütünlük uyarıları
+        # Data durability (server/durability.py): regular snapshots and integrity warnings
         self.data_warnings: Dict[str, List[Dict[str, Any]]] = {}
         self._last_snapshot_at: float = 0.0
         self.snapshot_interval_s: float = float(os.environ.get("AGY_SNAPSHOT_INTERVAL_S", "1800"))
 
-        # Kayıtlı projeleri diskten oku
+        # Read the registered projects from disk
         self.load_registry()
 
     def _create_initial_agents(self, lang: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
         return {
             a["id"]: {
                 **a,
-                "description": tx(a["description"], lang),      # proje diline çevrilmiş varsayılan açıklama (dil değişince retranslate_defaults)
+                "description": tx(a["description"], lang),      # default description translated into the project language (retranslate_defaults when the language changes)
                 "tokens_in": 0,
                 "tokens_out": 0,
                 "total_tokens": 0,
@@ -549,7 +549,7 @@ class TelemetryHub:
         }
 
     def _ensure_default_agents(self):
-        """Varsayılan rollerin (PO, SCM, Reporter, Documentor dahil) mevcut projede eksiksiz olduğunu doğrular."""
+        """Verifies that the default roles (including PO, SCM, Reporter, Documentor) are complete in the current project."""
         for def_agent in DEFAULT_AGENTS:
             if def_agent["id"] not in self.agents:
                 self.agents[def_agent["id"]] = {
@@ -563,7 +563,7 @@ class TelemetryHub:
                 }
 
     def _ensure_optional_agents(self) -> None:
-        """Varsayılan isteğe bağlı çekirdek ajanlar (Mobile Designer, Security, SEO, Code Reviewer): projede yoksa ve kullanıcı kaldırmadıysa eklenir."""
+        """Default optional core agents (Mobile Designer, Security, SEO, Code Reviewer): added if absent from the project and the user has not removed them."""
         removed = set((self.settings or {}).get("removed_default_agents") or [])
         for d in OPTIONAL_AGENTS:
             if d["id"] in self.agents or d["id"] in removed:
@@ -572,7 +572,7 @@ class TelemetryHub:
                                     "last_action": "INITIALIZED", "last_seen": datetime.now(timezone.utc).isoformat()}
 
     async def restore_default_agents(self) -> List[str]:
-        """Kaldırılmış varsayılan isteğe bağlı ajanları geri getirir; eklenen kimlikleri döner."""
+        """Brings back the removed default optional agents; returns the ids added."""
         before = set(self.agents)
         self.settings = {**(self.settings or {}), "removed_default_agents": []}
         self._ensure_optional_agents()
@@ -590,7 +590,7 @@ class TelemetryHub:
             return False
 
     async def add_pool_agent(self, pool_id: str, mode: str = "linked", new_id: str = "") -> Dict[str, Any]:
-        """Ajan havuzundan bu projeye ajan ekler (bağlı ya da bağımsız kopya)."""
+        """Adds an agent from the agent pool to this project (linked or independent copy)."""
         from . import agent_registry as AR
         rec = AR.add_from_pool(self.agents, pool_id, mode, new_id)
         self.mark_dirty()
@@ -598,7 +598,7 @@ class TelemetryHub:
         return rec
 
     def _sync_global_agents(self) -> List[str]:
-        """G6: şirket geneli ajan kaydı (agents/registry.json) bu projede görünür; farkı (`overrides`) olmayan alanlar globalden yenilenir."""
+        """G6: the company-wide agent registry (agents/registry.json) is visible in this project; fields with no diff (`overrides`) are refreshed from the global."""
         try:
             from . import agent_registry as AR
             return AR.sync_globals(self.agents)
@@ -606,7 +606,7 @@ class TelemetryHub:
             return []
 
     def _ensure_default_jira_issues(self):
-        """Tüm standart 10 Jira görevinin (PO UAT ve Dokümantasyon dahil) eksiksiz olduğunu doğrular."""
+        """Verifies that all 10 standard Jira tasks (including PO UAT and Documentation) are complete."""
         def_issues = create_default_jira_issues()
         for k, d_issue in def_issues.items():
             if k not in self.jira_issues:
@@ -616,10 +616,10 @@ class TelemetryHub:
                 issue["audit_trail"] = []
 
     # -------------------------------------------------------------------------
-    # Kalıcılık: birleştirilmiş, event loop'u bloklamayan yazıcı
+    # Persistence: merged writer that does not block the event loop
     # -------------------------------------------------------------------------
     def _sync_active_to_projects(self):
-        """Aktif projenin canlı durumunu `self.projects` sözlüğündeki kaydına kopyalar."""
+        """Copies the active project's live state into its record in the `self.projects` dict."""
         if self.active_project_id not in self.projects:
             return
         proj = self.projects[self.active_project_id]
@@ -640,12 +640,12 @@ class TelemetryHub:
         proj["last_active"] = datetime.now(timezone.utc).isoformat()
 
     def _load_active_from_projects(self, proj: Dict[str, Any]):
-        """`self.projects` kaydındaki veriyi canlı hub alanlarına yükler."""
+        """Loads the data in the `self.projects` record into the live hub fields."""
         self.events = deque(copy.deepcopy(proj.get("events", [])), maxlen=MAX_HISTORY_EVENTS)
         rehydrated = False
         if not self.events and proj.get("path"):
-            # Registry yeniden oluşmuş/boşalmış olabilir: canlı akış boş kalır ve olay kimlikleri evt-000001'den yeniden başlayıp dosyadakilerle çakışır.
-            # Kalıcı olay deposundan (.fs-workspace/events.jsonl) son olayları belleğe geri yükle.
+            # The registry may have been recreated/emptied: the live feed would stay empty and event ids would restart from evt-000001 and collide with those in the file.
+            # Reload the latest events into memory from the persistent event store (.fs-workspace/events.jsonl).
             try:
                 self.events.extend(tail_events(proj["path"], MAX_HISTORY_EVENTS))
                 rehydrated = bool(self.events)
@@ -665,7 +665,7 @@ class TelemetryHub:
         self.test_profiles = copy.deepcopy(proj.get("test_profiles") or create_default_test_profiles())
         self.model_config = copy.deepcopy(_normalize_model_config(proj.get("model_config")))
         self.settings = {**_default_settings(), **(proj.get("settings") or {})}
-        self._ensure_optional_agents()          # kaldırılmış varsayılanlar (removed_default_agents) bu projenin ayarından okunur
+        self._ensure_optional_agents()          # removed defaults (removed_default_agents) are read from this project's settings
         self.raised_hands = copy.deepcopy(proj.get("raised_hands") or [])
         self.step_by_step_mode = self.settings.get("approval_mode", "every_step") != "auto"
         self.stats = copy.deepcopy(proj.get("stats") or {
@@ -676,8 +676,8 @@ class TelemetryHub:
         })
         self.stats["active_tasks_count"] = len(self.tasks)
         if self.events:
-            # Başlık sayaçları (toplam olay / token) ve ajan token toplamları sıfırlanmış olabilir (registry yeniden oluştu, sayaçlar 0 kaydedildi):
-            # sayaçlar birikimlidir, bellekteki olaylardan türeyen değerin altına inemez.
+            # Header counters (total events / tokens) and agent token totals may have been reset (the registry was recreated, counters were saved as 0):
+            # the counters are cumulative and cannot drop below the value derived from the in-memory events.
             self.stats["total_events"] = max(int(self.stats.get("total_events", 0) or 0), len(self.events))
             self.stats["total_tokens"] = max(int(self.stats.get("total_tokens", 0) or 0), sum(e.get("tokens_used", 0) or 0 for e in self.events))
             per_agent: Dict[str, int] = {}
@@ -691,7 +691,7 @@ class TelemetryHub:
         self.stats["event_seq"] = self._event_seq
 
     def _derive_event_seq(self) -> int:
-        """Kaydedilmiş sayaç yoksa mevcut olay kimliklerinden en büyük sırayı türetir."""
+        """If there is no saved counter, derives the largest sequence from the existing event ids."""
         seq = int(self.stats.get("event_seq", 0) or 0)
         for e in self.events:
             eid = str(e.get("id", ""))
@@ -703,7 +703,7 @@ class TelemetryHub:
         return seq
 
     def _apply_workspace_overrides(self, proj: Dict[str, Any], ppath: str):
-        """Hedef projenin .fs-workspace dizinindeki güncel verileri proje kaydına uygular."""
+        """Applies the current data in the target project's .fs-workspace directory to the project record."""
         if not ppath or not os.path.isdir(ppath):
             return
         ensure_fs_workspace(ppath)
@@ -726,7 +726,7 @@ class TelemetryHub:
             proj["settings"] = {**_default_settings(), **ws_data["settings"]}
         if isinstance(ws_data.get("verification"), dict) and ws_data["verification"]:
             cur = proj.setdefault("settings", {})
-            if not cur.get("verification"):                 # ayar sıfırlanmışsa git'teki yedekten geri gelir; kullanıcının güncel ayarı ezilmez
+            if not cur.get("verification"):                 # if the setting was reset it comes back from the backup in git; the user's current setting is not overwritten
                 cur["verification"] = ws_data["verification"]
         if ws_data.get("playwright_reports"):
             proj["playwright_reports"] = ws_data["playwright_reports"]
@@ -735,8 +735,8 @@ class TelemetryHub:
         self._merge_runs(ws_data.get("runs"))
 
     def _merge_runs(self, run_dicts) -> int:
-        """Koşu geçmişini `.fs-workspace/runs.json`'dan geri yükler (registry boşalmış/yeniden oluşmuşsa); var olan koşular ezilmez.
-        Süren görünenler ABANDONED sayılır (sunucu yeniden başladı)."""
+        """Restores the run history from `.fs-workspace/runs.json` (if the registry was emptied/recreated); existing runs are not overwritten.
+        Those that appear to be in progress are counted as ABANDONED (the server restarted)."""
         added = 0
         for rd in run_dicts or []:
             try:
@@ -752,7 +752,7 @@ class TelemetryHub:
         return added
 
     async def restore_snapshot(self, name: str, files: Optional[List[str]] = None) -> List[str]:
-        """Etkin projenin çalışma klasörünü seçilen anlık görüntüden geri yükler ve canlı durumu diskten yeniden okur."""
+        """Restores the active project's working folder from the chosen snapshot and re-reads the live state from disk."""
         from . import durability as DUR
         proj = self.projects.get(self.active_project_id) or {}
         path = proj.get("path")
@@ -767,7 +767,7 @@ class TelemetryHub:
         return restored
 
     def _build_persist_payload(self) -> Dict[str, str]:
-        """Diske yazılacak tüm dosyaları {yol: içerik} olarak event loop üzerinde serileştirir."""
+        """Serialises all the files to be written to disk as {path: content} on the event loop."""
         self._sync_active_to_projects()
         files: Dict[str, str] = {}
         runs_sorted = sorted(self.runs.values(), key=lambda r: r.created_at, reverse=True)[:MAX_PERSISTED_RUNS]
@@ -796,7 +796,7 @@ class TelemetryHub:
             self._flush_handle = None
 
     def _live_flush_task(self) -> Optional["asyncio.Task[None]"]:
-        """Bu event loop'a ait, hâlâ süren yazım görevi (farklı loop'takiler yok sayılır)."""
+        """The write task belonging to this event loop that is still running (those on different loops are ignored)."""
         task = self._flush_task
         if task is None or task.done():
             return None
@@ -808,7 +808,7 @@ class TelemetryHub:
         return task
 
     def flush_now(self):
-        """Senkron, anında kalıcılık (başlangıç, kapanış ve loop dışı çağrılar için)."""
+        """Synchronous, immediate persistence (for start, shutdown and calls outside the loop)."""
         self._dirty = False
         self._cancel_flush_handle()
         try:
@@ -817,7 +817,7 @@ class TelemetryHub:
             pass
 
     async def flush_async(self):
-        """Bekleyen değişiklikleri hemen, ama event loop'u bloklamadan diske yazar."""
+        """Writes pending changes to disk immediately, but without blocking the event loop."""
         self._cancel_flush_handle()
         running = self._live_flush_task()
         if running is not None and running is not asyncio.current_task():
@@ -839,7 +839,7 @@ class TelemetryHub:
     def _start_flush_task(self):
         self._flush_handle = None
         if self._live_flush_task() is not None:
-            # Yazım sürerken yeni değişiklik geldi; yazım bitince tekrar planlanır
+            # A new change arrived while writing; it is scheduled again when the write ends
             self._dirty = True
             return
         self._flush_task = asyncio.create_task(self._flush_and_reschedule())
@@ -850,12 +850,12 @@ class TelemetryHub:
             self.mark_dirty()
 
     def mark_dirty(self):
-        """Durumun değiştiğini işaretler; yazım `flush_delay_s` içinde birleştirilerek yapılır."""
+        """Marks that the state changed; the write is done merged within `flush_delay_s`."""
         self._dirty = True
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            # Event loop yok (başlangıç / senkron bağlam): hemen yaz
+            # No event loop (start / synchronous context): write immediately
             self.flush_now()
             return
         if self._flush_handle is not None:
@@ -866,7 +866,7 @@ class TelemetryHub:
             self._flush_handle = loop.call_later(self.flush_delay_s, self._start_flush_task)
 
     async def aclose(self):
-        """Kapanış: planlı yazımı iptal eder, süren yazımı bekler ve son durumu diske yazar."""
+        """Shutdown: cancels the scheduled write, waits for the running write and writes the final state to disk."""
         self._cancel_flush_handle()
         running = self._live_flush_task()
         if running is not None:
@@ -877,12 +877,12 @@ class TelemetryHub:
         await self.flush_async()
 
     def save_registry(self):
-        """Geriye dönük uyumluluk: durumu kirli işaretler (birleştirilmiş asenkron yazım)."""
+        """Backward compatibility: marks the state dirty (merged asynchronous write)."""
         self.mark_dirty()
 
     def _read_registry_file(self) -> Dict[str, Any]:
-        """G3: kayıt dosyasını okur. Bozuksa `.corrupt-<zaman>` kopyası alınır ve son sağlam yazım (`.bak`) denenir; o da yoksa boş başlar.
-        Sonuç `load_error` alanında (ve stderr'de) görünür; bozuk dosya sessizce ezilmez."""
+        """G3: reads the registry file. If it is corrupt a `.corrupt-<time>` copy is taken and the last good write (`.bak`) is tried; if that is missing too it starts empty.
+        The result is visible in the `load_error` field (and on stderr); the corrupt file is not silently overwritten."""
         self.load_error = None
         try:
             with open(self.registry_path, "r", encoding="utf-8") as f:
@@ -914,7 +914,7 @@ class TelemetryHub:
             return data
 
     def _protect_data_before_first_write(self) -> None:
-        """Hiçbir şey yazılmadan ÖNCE: registry yedeği ve her projenin çalışma klasörü için anlık görüntü; küçülme uyarıları (data_warnings)."""
+        """BEFORE anything is written: registry backup and a snapshot of every project's working folder; shrink warnings (data_warnings)."""
         from . import durability as DUR
         DUR.backup_registry(self.registry_path)
         paths: Dict[str, str] = {}
@@ -930,13 +930,13 @@ class TelemetryHub:
         for pid, path in paths.items():
             if not path or not os.path.isdir(path):
                 continue
-            found = DUR.integrity_warnings(path)         # önce karşılaştır (mevcut hasarlı durum zirveyi ezmeden)
+            found = DUR.integrity_warnings(path)         # compare first (before the current damaged state overwrites the peak)
             DUR.snapshot_workspace(path, "startup")
             if found:
                 self.data_warnings[pid] = found
 
     def _maybe_snapshot(self, reason: str = "auto", force: bool = False) -> None:
-        """Etkin projenin çalışma klasörü anlık görüntüsü; `snapshot_interval_s` aralığıyla sınırlı (force ile atlanır)."""
+        """Snapshot of the active project's working folder; limited by the `snapshot_interval_s` interval (skipped with force)."""
         import time as _time
         now = _time.monotonic()
         if not force and now - self._last_snapshot_at < self.snapshot_interval_s:
@@ -949,7 +949,7 @@ class TelemetryHub:
             DUR.snapshot_workspace(path, reason)
 
     def load_registry(self):
-        """Kalıcı proje havuzunu diskten yükler."""
+        """Loads the persistent project pool from disk."""
         try:
             self._protect_data_before_first_write()
         except Exception:
@@ -964,7 +964,7 @@ class TelemetryHub:
                             run = PipelineRun.from_dict(rd)
                         except Exception:
                             continue
-                        # Sunucu yeniden başladı: süren koşular terk edilmiş sayılır (istemci devam ettirebilir)
+                        # The server restarted: runs in progress are counted as abandoned (the client can resume them)
                         if not run.is_terminal:
                             run.finish("ABANDONED", reason="server-restart")
                         self.runs[run.run_id] = run
@@ -974,7 +974,7 @@ class TelemetryHub:
                     elif self.projects:
                         self.active_project_id = list(self.projects.keys())[0]
 
-            # Kayıt dosyası hiç yoksa (ilk kurulum) varsayılan projeyi ekle; kullanıcı tüm projeleri sildiyse boş kalır
+            # If there is no registry file at all (first install) add the default project; if the user deleted all projects it stays empty
             if not self.projects and not os.path.isfile(self.registry_path):
                 default_proj = self.register_project(
                     self.default_project_path,
@@ -982,12 +982,12 @@ class TelemetryHub:
                 )
                 self.active_project_id = default_proj["id"]
 
-            # Aktif projenin verilerini yükle
+            # Load the active project's data
             if self.active_project_id in self.projects:
                 proj = self.projects[self.active_project_id]
                 self._apply_workspace_overrides(proj, proj.get("path"))
                 self._load_active_from_projects(proj)
-            # Yeniden başlatmada süren koşular ABANDONED olduğundan hiçbir ajan "çalışıyor" görünmemeli
+            # Runs in progress become ABANDONED on restart, so no agent should appear "working"
             for a in self.agents.values():
                 if a.get("status") in ("WORKING", "PENDING_ACTION", "BUG_FIX"):
                     a["status"] = "IDLE"
@@ -995,7 +995,7 @@ class TelemetryHub:
             pass
 
     def register_project(self, path: str, name: Optional[str] = None, lang: Optional[str] = None) -> Dict[str, Any]:
-        """Yeni bir hedef proje klasörünü sisteme bağlar ve kaydeder."""
+        """Connects a new target project folder to the system and registers it."""
         normalized_path = os.path.abspath(path.strip().replace("\\", "/"))
         os.makedirs(normalized_path, exist_ok=True)
         ensure_fs_workspace(normalized_path)
@@ -1046,7 +1046,7 @@ class TelemetryHub:
         return self.projects[proj_id]
 
     async def switch_project(self, project_id_or_path: str) -> Dict[str, Any]:
-        """Aktif projeyi değiştirir ve tüm bağlı arayüzlere yeni proje görüntüsünü yayınlar."""
+        """Switches the active project and broadcasts the new project view to all connected UIs."""
         target_id = None
         if project_id_or_path in self.projects:
             target_id = project_id_or_path
@@ -1061,17 +1061,17 @@ class TelemetryHub:
             new_proj = self.register_project(project_id_or_path)
             target_id = new_proj["id"]
 
-        # Mevcut aktif projenin verilerini kaydet
+        # Save the current active project's data
         self._sync_active_to_projects()
 
-        # Yeni projeye geç: önce .fs-workspace üzerindeki güncel veriyi uygula, sonra canlı alanlara yükle
+        # Switch to the new project: first apply the current data from .fs-workspace, then load it into the live fields
         self.active_project_id = target_id
         target_proj = self.projects[target_id]
         target_proj["last_active"] = datetime.now(timezone.utc).isoformat()
         self._apply_workspace_overrides(target_proj, target_proj.get("path"))
         self._load_active_from_projects(target_proj)
 
-        # Proje geçişinde bekleyen onay ve koşu bağlamı yeni projeye ait değildir
+        # On a project switch the pending approval and run context do not belong to the new project
         self.pending_step_approval = None
 
         self.mark_dirty()
@@ -1080,7 +1080,7 @@ class TelemetryHub:
         return target_proj
 
     async def clear_active_project(self) -> None:
-        """Hiç proje kalmadığında: canlı durumu temizler ve istemcilere 'proje yok' yayınlar."""
+        """When no project is left: clears the live state and broadcasts 'no project' to the clients."""
         self.active_project_id = ""
         self.pending_step_approval = None
         self._load_active_from_projects({})
@@ -1088,7 +1088,7 @@ class TelemetryHub:
         await self.broadcast(self._project_switched_payload(None))
 
     def _project_switched_payload(self, active_project: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        """Tüm WebSocket istemcilerine proje değişim bildirimi (tek kaynaktan tam durum)."""
+        """Project-change notification to all WebSocket clients (full state from a single source)."""
         return {
             "type": "PROJECT_SWITCHED",
             "active_project": active_project,
@@ -1113,10 +1113,10 @@ class TelemetryHub:
         }
 
     def project_summary(self, pid: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """İstemciye giden proje özeti (tam kayıt değil: olaylar, ajanlar ve şifreler dahil edilmez)."""
+        """Project summary sent to the client (not the full record: events, agents and passwords are not included)."""
         pid = pid or self.active_project_id
         if not pid and not self.projects:
-            return None      # hiç proje yok (kullanıcı hepsini sildi)
+            return None      # no project at all (the user deleted them all)
         pdata = self.projects.get(pid, {"id": pid, "name": pid, "path": self.default_project_path})
         return {
             "id": pdata.get("id", pid),
@@ -1132,7 +1132,7 @@ class TelemetryHub:
         }
 
     def get_projects_summary(self) -> List[Dict[str, Any]]:
-        """Kayıtlı tüm projelerin özet listesini döner."""
+        """Returns the summary list of all registered projects."""
         summary = []
         for pid, pdata in self.projects.items():
             summary.append({
@@ -1149,7 +1149,7 @@ class TelemetryHub:
         return summary
 
     def _prompt_role(self, agent_id: str) -> str:
-        """İstem şablonunun seçildiği rol: özel ajanda devraldığı temel rol (`role_base`), çekirdek ajanda kendi rolü."""
+        """The role the prompt template is chosen from: for a custom agent the base role it inherits (`role_base`), for a core agent its own role."""
         agent = self.agents.get(agent_id, {})
         if agent.get("role_base"):
             from . import agent_registry as AR
@@ -1157,7 +1157,7 @@ class TelemetryHub:
         return agent.get("role", agent_id)
 
     def get_agent_prompt_details(self, agent_id: str, project_id: Optional[str] = None) -> Dict[str, Any]:
-        """Ajanın .fs-workspace altındaki güncel Markdown içeriğini ve Git-tree versiyonlarını döner."""
+        """Returns the agent's current Markdown content under .fs-workspace and its Git-tree versions."""
         proj_id = project_id or self.active_project_id
         proj = self.projects.get(proj_id, {})
         proj_path = proj.get("path", os.path.abspath("."))
@@ -1172,7 +1172,7 @@ class TelemetryHub:
         author: str = "User",
         project_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Ajanın Markdown dosyasını günceller ve Git-tree mantığıyla yeni versiyon kaydeder."""
+        """Updates the agent's Markdown file and saves a new version with Git-tree logic."""
         proj_id = project_id or self.active_project_id
         proj = self.projects.get(proj_id, {})
         proj_path = proj.get("path", os.path.abspath("."))
@@ -1186,7 +1186,7 @@ class TelemetryHub:
         author: str = "User",
         project_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Ajanın Markdown dosyasını geçmiş bir versiyona geri döndürür (Rollback)."""
+        """Reverts the agent's Markdown file to a past version (Rollback)."""
         proj_id = project_id or self.active_project_id
         proj = self.projects.get(proj_id, {})
         proj_path = proj.get("path", os.path.abspath("."))
@@ -1199,7 +1199,7 @@ class TelemetryHub:
         author: str = "User",
         project_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Ajanı global standart şablonla yeniden kalıtır / eşitler."""
+        """Re-inherits / syncs the agent with the global standard template."""
         proj_id = project_id or self.active_project_id
         proj = self.projects.get(proj_id, {})
         proj_path = proj.get("path", os.path.abspath("."))
@@ -1211,7 +1211,7 @@ class TelemetryHub:
         agent_id: str,
         project_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Projede olgunlaşan ajan kural ve promptunu şirketin global standardına terfi ettirir."""
+        """Promotes the rules and prompt the agent matured in the project to the company's global standard."""
         proj_id = project_id or self.active_project_id
         proj = self.projects.get(proj_id, {})
         proj_path = proj.get("path", os.path.abspath("."))
@@ -1219,7 +1219,7 @@ class TelemetryHub:
         return promote_to_global(proj_path, agent_id, role)
 
     async def connect(self, ws: WebSocket):
-        """Yeni bir WebSocket istemcisini bağlar ve mevcut tüm durumu gönderir."""
+        """Connects a new WebSocket client and sends it the entire current state."""
         await ws.accept()
         self.active_connections.add(ws)
 
@@ -1254,14 +1254,14 @@ class TelemetryHub:
         self.active_connections.discard(ws)
 
     def get_model_config(self, project_id: Optional[str] = None) -> Dict[str, Any]:
-        """Aktif veya belirtilen projenin model konfigürasyonunu döner."""
+        """Returns the model configuration of the active or the given project."""
         pid = project_id or self.active_project_id
         if pid in self.projects and "model_config" in self.projects[pid]:
             return _normalize_model_config(self.projects[pid]["model_config"])
         return _normalize_model_config(self.model_config)
 
     async def update_model_config(self, new_config: Dict[str, Any], project_id: Optional[str] = None) -> Dict[str, Any]:
-        """Model sağlayıcı ve parametrelerini günceller, kaydeder ve WebSocket ile duyurur."""
+        """Updates the model provider and parameters, saves them and announces over WebSocket."""
         pid = project_id or self.active_project_id
         provider = str(new_config.get("provider", DEFAULT_PROVIDER)).lower()
         model_id = str(new_config.get("model_id", DEFAULT_MODEL_ID))
@@ -1287,7 +1287,7 @@ class TelemetryHub:
         return cfg
 
     async def broadcast(self, data: Dict[str, Any]):
-        """Tüm bağlı istemcilere olay paketini yayınlar; ölü bağlantılar yayından sonra temizlenir."""
+        """Broadcasts the event packet to all connected clients; dead connections are cleaned up after the broadcast."""
         if not self.active_connections:
             return
         payload = json.dumps(data, ensure_ascii=False, default=str)
@@ -1317,12 +1317,12 @@ class TelemetryHub:
         from_project: Optional[str] = None,
         to_project: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Ajan etkileşim olayını kaydeder ve WebSocket ile yayınlar (projeler arası mesajlarda from/to_project dolar)."""
+        """Records the agent interaction event and broadcasts it over WebSocket (from/to_project is filled in for cross-project messages)."""
         timestamp = datetime.now(timezone.utc).isoformat()
         from_agent = from_agent.upper()
         to_agent = to_agent.upper()
 
-        # Samimi, insansı, teknik olmayan diyalog ve düşünce akışı üretimi
+        # Producing friendly, human-like, non-technical dialogue and thought flow
         dialogues = {
             ("PM", "ARCHITECT"): N_("Selam Mimar! Müşterimizin şartnamesini ve toplantı notlarını analiz ettim. Harika ve hızlı bir sistem istiyorlar. Hadi sağlam bir mimari kuralım!"),
             ("ARCHITECT", "DEVELOPER"): N_("Selam Takım! API kontratlarını, veri modellerini ve güvenliği planladım. Kodlamaya başlayabilirsiniz, kolay gelsin!"),
@@ -1344,7 +1344,7 @@ class TelemetryHub:
         _canned = dialogues.get((from_agent, to_agent))
         dialogue = friendly_dialogue or (tx(_canned) if _canned else tx("{from_agent}: '{action}' adımını tamamladım, {to_agent} ile el sıkışıyoruz.", from_agent=from_agent, action=action, to_agent=to_agent))
 
-        # Sabit "düşünce" cümleleri ÜRETİLMEZ: panoda yalnızca modelin kendi notu (report_thinking / zarftaki thinking) görünür; yoksa alan boş kalır.
+        # Fixed "thought" sentences are NOT PRODUCED: the dashboard shows only the model's own note (report_thinking / thinking in the envelope); if none, the field stays empty.
 
         self._event_seq += 1
         self.stats["event_seq"] = self._event_seq
@@ -1373,16 +1373,16 @@ class TelemetryHub:
         self.stats["total_events"] += 1
         self.stats["total_tokens"] += tokens_used
 
-        # Kalıcı olay deposu (.fs-workspace/events.jsonl) — zaman çizelgesi 500 olay sınırına takılmasın
+        # Persistent event store (.fs-workspace/events.jsonl) - so the timeline is not stuck at the 500-event limit
         proj_path = self.projects.get(self.active_project_id, {}).get("path")
         if proj_path and os.path.isdir(proj_path):
             append_event(proj_path, event)
 
-        # Ajanların anlık durumlarını güncelle
+        # Update the agents' instant states
         if from_agent in self.agents:
             agent = self.agents[from_agent]
             agent["last_action"] = action
-            # Yalnızca açıkça başarısız olan olay ajanı ERROR yapar; 'IN_PROGRESS' (ör. soru açıldı) hata değildir
+            # Only an event that clearly failed turns the agent ERROR; 'IN_PROGRESS' (e.g. a question was opened) is not an error
             agent["status"] = "ERROR" if str(status).upper() in ("FAILED", "ERROR") else "WORKING"
             agent["total_tokens"] += tokens_used
             agent["last_seen"] = timestamp
@@ -1402,7 +1402,7 @@ class TelemetryHub:
         return event
 
     async def emit_event(self, *args, **kwargs):
-        """record_event için kolaylaştırıcı eşanlamlı metod."""
+        """Convenience synonym method for record_event."""
         return await self.record_event(*args, **kwargs)
 
     async def update_task(
@@ -1414,7 +1414,7 @@ class TelemetryHub:
         priority: str = "P1",
         details: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Kanban tahtasındaki görevin durumunu günceller."""
+        """Updates the status of the task on the Kanban board."""
         timestamp = datetime.now(timezone.utc).isoformat()
         existing = self.tasks.get(task_id, {})
 
@@ -1439,13 +1439,13 @@ class TelemetryHub:
         return task
 
     # -------------------------------------------------------------------------
-    # Jira Issue Yönetimi
+    # Jira Issue Management
     # -------------------------------------------------------------------------
     async def update_jira_issue(self, issue_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
-        """Jira görevini günceller ve panoya anında yayınlar."""
+        """Updates the Jira task and broadcasts it to the dashboard immediately."""
         timestamp = datetime.now(timezone.utc).isoformat()
         if issue_id not in self.jira_issues:
-            # Yeni oluştur
+            # Create new
             order = updates.get("order", len(self.jira_issues) + 1)
             self.jira_issues[issue_id] = {
                 "id": issue_id,
@@ -1463,11 +1463,11 @@ class TelemetryHub:
                 "created_at": timestamp,
                 "updated_at": timestamp
             }
-            # Tam yaşam döngüsü alanları (backlog görevleri): tür, anahtar, ebeveyn, bağımlılık, dosya ipuçları
+            # Full lifecycle fields (backlog tasks): type, key, parent, dependency, file hints
             for extra in ("kind", "task_key", "parent_id", "depends_on", "files_hint", "run_id", "work_type", "sprint", "ac_refs",
                           "origin", "carry_over", "related_to", "supersedes", "needs_rescope", "story_ref", "closed_in_sprint", "structured",
                           "fix_limit_sprint", "rescoped_at", "local_id", "planned_sprint", "expedite", "redesign", "design_round", "design_brief", "design_screen", "redo_of",
-                          # G5 Jira+ alanları
+                          # G5 Jira+ fields
                           "labels", "components", "estimate", "due", "links", "comments", "watchers", "history", "board_rank"):
                 if updates.get(extra) is not None:
                     self.jira_issues[issue_id][extra] = updates[extra]
@@ -1477,12 +1477,12 @@ class TelemetryHub:
             changes = [k for k in ("title", "description", "acceptance_criteria", "priority", "assignee", "work_type")
                        if k in updates and updates[k] != current.get(k)]
             if changes and is_frozen(self, current):
-                # Kapatılmış sprintin maddesi değişmez (karar 19c): değişiklik yeni madde olarak eklenmelidir
+                # An item of a closed sprint does not change (decision 19c): a change must be added as a new item
                 updates = {k: v for k, v in updates.items() if k not in changes}
                 updates["audit_action"] = "CHANGE_REJECTED_CLOSED_SPRINT"
                 updates["audit_notes"] = tx("Kapatılmış sprintin maddesi değiştirilemez; değişiklik yeni madde olarak ve 'related_to' ile eklenir: ") + ", ".join(changes)
             elif changes and "audit_action" not in updates:
-                # Maddenin sonradan değişmesi izlenir (karar 19d)
+                # A later change to an item is tracked (decision 19d)
                 updates = {**updates, "audit_action": "FIELD_CHANGED",
                            "audit_notes": "; ".join(f"{k}: {str(current.get(k))[:60]!r} → {str(updates[k])[:60]!r}" for k in changes)}
             current.update(updates)
@@ -1492,7 +1492,7 @@ class TelemetryHub:
         if "audit_trail" not in issue:
             issue["audit_trail"] = []
 
-        # Audit denetim kaydı oluştur
+        # Create the audit trail record
         agent_id = updates.get("agent_id") or updates.get("assignee") or issue.get("assignee") or "SYSTEM"
         action = updates.get("audit_action") or f"STATUS_{issue.get('status', 'UPDATED')}"
         notes = updates.get("audit_notes") or updates.get("notes") or updates.get("details") or ""
@@ -1524,7 +1524,7 @@ class TelemetryHub:
         notes: str = "",
         files_affected: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """Göreve bağımsız bir audit notu veya işlem izi ekler."""
+        """Adds an independent audit note or action trace to the task."""
         if issue_id in self.jira_issues:
             issue = self.jira_issues[issue_id]
             if "audit_trail" not in issue:
@@ -1550,7 +1550,7 @@ class TelemetryHub:
         return {}
 
     def find_recent_duplicate(self, data: Dict[str, Any], window_s: float = 120.0) -> Optional[Dict[str, Any]]:
-        """Çift gönderim koruması: aynı başlık + tür + sorumlu ile `window_s` saniye içinde açılmış, bitmemiş bir iş varsa o döner (çift tıklama ikinci iş açmaz)."""
+        """Double-submit guard: if an unfinished job with the same title + type + owner was opened within `window_s` seconds it is returned (a double click does not open a second job)."""
         title = " ".join(str(data.get("title") or "").lower().split())
         if not title:
             return None
@@ -1569,12 +1569,12 @@ class TelemetryHub:
         return None
 
     async def add_jira_issue(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Yeni bir Jira görevi ekler."""
+        """Adds a new Jira task."""
         order = len(self.jira_issues) + 1
         issue_id = data.get("id") or f"JIRA-{order}"
         data = dict(data)
         if str(data.get("issue_type") or "TASK").upper() in ("TASK", "BUG") and not data.get("kind"):
-            # Panodan/elle eklenen iş sprint planlayıcısının görebileceği bir görevdir (kind yoksa aday sayılmaz ve hiç planlanmazdı)
+            # Work added from the dashboard/by hand is a task the sprint planner can see (without kind it would not count as a candidate and would never be planned)
             data["kind"] = "task"
             data.setdefault("origin", "MANAGER")
             data.setdefault("work_type", "BUG" if str(data.get("issue_type")).upper() == "BUG" else "FEATURE")
@@ -1584,10 +1584,10 @@ class TelemetryHub:
         return sorted(list(self.jira_issues.values()), key=lambda x: x.get("order", 999))
 
     # -------------------------------------------------------------------------
-    # Müşteri Şartname ve Dosya Kasası (Vault)
+    # Customer Spec and File Vault
     # -------------------------------------------------------------------------
     async def add_uploaded_spec(self, spec_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Müşteri görüşme notu ve yüklenen dosyaları kaydeder."""
+        """Saves the customer interview notes and the uploaded files."""
         spec_id = f"SPEC-{len(self.uploaded_specs) + 1:03d}"
         spec_record = {
             "id": spec_id,
@@ -1607,12 +1607,12 @@ class TelemetryHub:
         return spec_record
 
     def _remove_upload_file(self, saved_path: Optional[str]) -> bool:
-        """Yüklenen dosyayı diskten siler; yalnızca uploads/ kökü altındaysa (kök dışı yollar dokunulmaz)."""
+        """Deletes the uploaded file from disk; only if it is under the uploads/ root (paths outside the root are left alone)."""
         if not saved_path:
             return False
         try:
             from pathlib import Path
-            # Silinebilir yerler: her projenin kendi yükleme klasörü ve eski (F1 öncesi) FS-SC kökü `uploads/`
+            # Places that may be deleted: each project's own upload folder and the old (pre-F1) FS-SC root `uploads/`
             roots = [Path(os.environ.get("AGY_DATA_DIR") or REPO_ROOT).resolve() / "uploads"]
             for info in self.projects.values():
                 if isinstance(info, dict) and info.get("path"):
@@ -1632,7 +1632,7 @@ class TelemetryHub:
         return False
 
     async def delete_uploaded_spec(self, spec_id: str) -> bool:
-        """Kayıtlı şartnameyi kasadan, listeden ve dosyalarını diskten siler."""
+        """Deletes the registered spec from the vault, the list and its files from disk."""
         initial_len = len(self.uploaded_specs)
         removed = [s for s in self.uploaded_specs if s.get("id") == spec_id]
         for spec in removed:
@@ -1650,7 +1650,7 @@ class TelemetryHub:
         return False
 
     async def delete_spec_file(self, spec_id: str, filename: str) -> bool:
-        """Şartnameye eklenmiş belirli bir dosyayı siler/çıkarır."""
+        """Deletes/removes a specific file attached to the spec."""
         for spec in self.uploaded_specs:
             if spec.get("id") == spec_id:
                 files = spec.get("files", [])
@@ -1670,7 +1670,7 @@ class TelemetryHub:
         return False
 
     async def update_uploaded_spec(self, spec_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Şartname başlığını, müşteri adını veya görüşme notlarını günceller."""
+        """Updates the spec title, customer name or interview notes."""
         for spec in self.uploaded_specs:
             if spec.get("id") == spec_id:
                 if "title" in updates:
@@ -1692,16 +1692,16 @@ class TelemetryHub:
 
     async def generate_jira_tasks_from_spec(self, spec_data: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
-        Müşteri görüşme notlarını ve şartname dosyalarını analiz eder;
-        Jira Agile tahtasındaki görevleri (1-8 maddelerini) müşterinin
-        spesifik talebine göre dinamik olarak baştan üretir ve günceller.
+        Analyses the customer interview notes and spec files;
+        regenerates and updates the tasks on the Jira Agile board (items 1-8)
+        dynamically according to the customer's specific request.
         """
         title = spec_data.get("title", tx("Müşteri Keşif ve Gereksinim Projesi"))
         client = spec_data.get("client_name", tx("Kurumsal Müşteri"))
         notes = spec_data.get("meeting_notes", "").strip()
         files = [f.get("filename") for f in spec_data.get("files", []) if isinstance(f, dict)]
 
-        # Eğer notlar kısaysa veya yüklenmiş dosya varsa dosya içeriğini diskten oku
+        # If the notes are short or there is an uploaded file, read the file content from disk
         for f in spec_data.get("files", []):
             if isinstance(f, dict) and f.get("saved_path"):
                 spath = f["saved_path"]
@@ -1713,7 +1713,7 @@ class TelemetryHub:
                     except Exception:
                         pass
 
-        # Başlık jenerik ise ilk markdown başlığını çek
+        # If the title is generic, take the first markdown heading
         if any(title in I18N.variants(g) for g in ("Ön plan toplantısı", "Müşteri Keşif ve Gereksinim Projesi", "Müşteri Keşif ve Gereksinim Notu", "Müşteri")):
             for line in notes.splitlines():
                 ls = line.strip()
@@ -1723,7 +1723,7 @@ class TelemetryHub:
                         title = parsed_t
                         break
 
-        # Müşteri notlarındaki satırları, modülleri ve kabul kriterlerini ayrıştır
+        # Parse the lines, modules and acceptance criteria in the customer notes
         bullet_points = [
             line.strip("- *•0123456789.) ").strip()
             for line in notes.split("\n")
@@ -1929,13 +1929,13 @@ class TelemetryHub:
             }
         }
 
-        # Tüm oluşturulan özel kartlara audit_trail alanını garanti et
+        # Guarantee the audit_trail field on all the custom cards created
         for c_iss in custom_issues.values():
             if "audit_trail" not in c_iss:
                 c_iss["audit_trail"] = []
 
-        # Karar 17/19: yükleme mevcut Jira kayıtlarını ve geçmişi SİLMEZ. Henüz başlamamış (BACKLOG) faz maddelerinin tanımı yerinde
-        # güncellenir (değişiklikler denetim izine yazılır); başlamış/bitmiş maddelere dokunulmaz; olmayanlar eklenir.
+        # Decision 17/19: an upload does NOT DELETE existing Jira records and history. The definition of not-yet-started (BACKLOG) phase items is
+        # updated in place (changes are written to the audit trail); started/finished items are left alone; missing ones are added.
         from .sprint import is_frozen
         for key, fresh in custom_issues.items():
             current = self.jira_issues.get(key)
@@ -1949,7 +1949,7 @@ class TelemetryHub:
                                              notes=tx("Madde '{status}' durumunda; yeni yükleme tanımını değiştirmedi ({title}).", status=current.get('status'), title=title))
         self.save_registry()
 
-        # WebSocket üzerinden tüm istemcilere bildir
+        # Notify all clients over WebSocket
         issues_list = list(self.jira_issues.values())
         await self.broadcast({
             "type": "JIRA_UPDATED",
@@ -1965,10 +1965,10 @@ class TelemetryHub:
 
 
     # -------------------------------------------------------------------------
-    # Sprint kipi: yüklemeyle başlayan değerlendirme kuyruğu (A19)
+    # Sprint mode: evaluation queue that starts with an upload (A19)
     # -------------------------------------------------------------------------
     async def queue_intake(self, spec_id: str) -> Dict[str, Any]:
-        """Yükleme sonrası değerlendirmeyi kuyruğa alır; bekleyen bir değerlendirme varsa yeni yükleme ona eklenir (ikinci açılmaz)."""
+        """Queues the post-upload evaluation; if an evaluation is pending, the new upload is added to it (a second one is not opened)."""
         from .sprint import ensure_state, now
         st = ensure_state(self)
         pending = st.get("pending_intake") or {"spec_ids": [], "queued_at": now()}
@@ -1981,17 +1981,17 @@ class TelemetryHub:
         return pending
 
     # -------------------------------------------------------------------------
-    # Playwright E2E Raporları
+    # Playwright E2E Reports
     # -------------------------------------------------------------------------
     async def add_playwright_report(self, report_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Playwright tarayıcı test sonucunu kaydeder."""
+        """Records the Playwright browser test result."""
         report_id = f"E2E-{len(self.playwright_reports) + 1:03d}"
         report_record = {
             "id": report_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             **report_data
         }
-        self.playwright_reports.insert(0, report_record)  # En yeni en başta
+        self.playwright_reports.insert(0, report_record)  # Newest first
         if len(self.playwright_reports) > 50:
             self.playwright_reports.pop()
 
@@ -2004,14 +2004,14 @@ class TelemetryHub:
         return report_record
 
     # -------------------------------------------------------------------------
-    # Test Kullanıcı Şablonları & Profilleri
+    # Test User Templates & Profiles
     # -------------------------------------------------------------------------
     def get_test_profiles(self) -> List[Dict[str, Any]]:
-        """Aktif projenin hazır ve özel test kullanıcı profillerini döner (şifreler dahil — yalnızca sunucu içi)."""
+        """Returns the active project's ready-made and custom test user profiles (passwords included - server-internal only)."""
         return self.test_profiles
 
     def public_profiles(self) -> List[Dict[str, Any]]:
-        """İstemciye giden profil listesi: düz metin şifre yerine has_password bayrağı."""
+        """Profile list sent to the client: a has_password flag instead of the plain-text password."""
         out = []
         for p in self.test_profiles:
             q = {k: v for k, v in p.items() if k != "password"}
@@ -2020,7 +2020,7 @@ class TelemetryHub:
         return out
 
     def resolve_credentials(self, credentials: Optional[Dict[str, Any]], profile_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """İstemciden gelen kimlik bilgisini profil kaydıyla tamamlar (şifre istemciye hiç gitmez)."""
+        """Completes the credential coming from the client with the profile record (the password never goes to the client)."""
         cred = dict(credentials or {})
         pid = profile_id or cred.get("profile_id")
         if pid:
@@ -2035,7 +2035,7 @@ class TelemetryHub:
         return cred or None
 
     async def add_or_update_test_profile(self, profile_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Yeni test kullanıcısı/şablonu ekler veya mevcut olanı günceller."""
+        """Adds a new test user/template or updates the existing one."""
         p_id = profile_data.get("id") or f"profile-{int(datetime.now(timezone.utc).timestamp())}"
         now = datetime.now(timezone.utc).isoformat()
 
@@ -2066,7 +2066,7 @@ class TelemetryHub:
         return record
 
     async def delete_test_profile(self, profile_id: str) -> bool:
-        """Test profilini kaldırır."""
+        """Removes the test profile."""
         orig_len = len(self.test_profiles)
         self.test_profiles = [p for p in self.test_profiles if p["id"] != profile_id]
         if len(self.test_profiles) != orig_len:
@@ -2079,12 +2079,12 @@ class TelemetryHub:
         return False
 
     # -------------------------------------------------------------------------
-    # Özel Ajan Tanımlama ve Mevcut Ajanları Güncelleme / Düzenleme
+    # Custom Agent Definition and Updating / Editing Existing Agents
     # -------------------------------------------------------------------------
     async def register_custom_agent(self, agent_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Arayüzden yeni bir kıdemli geliştirici veya özel rol ekler / günceller.
-        G6 (bkz. server/agent_registry.py): `role_base` (devralınan temel rol), `capabilities` (iş türleri), `focus`, `profile`, `active`, `meeting_roles`, `evaluates`,
-        `prompt_addendum`; `scope: "global"` ajanı şirket geneli kayda da yazar (her projede görünür)."""
+        """Adds / updates a new senior developer or custom role from the UI.
+        G6 (see server/agent_registry.py): `role_base` (inherited base role), `capabilities` (work types), `focus`, `profile`, `active`, `meeting_roles`, `evaluates`,
+        `prompt_addendum`; an agent with `scope: "global"` is also written to the company-wide registry (visible in every project)."""
         from . import agent_registry as AR
         agent_id = AR.clean_id(agent_data.get("id", "")) or f"DEV_{len(self.agents) + 1}"
 
@@ -2122,7 +2122,7 @@ class TelemetryHub:
         return agent
 
     async def update_agent(self, agent_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
-        """Mevcut bir ajanın (örn. E2E_TESTER, QA, BACKEND_DEV) bilgilerini günceller."""
+        """Updates the information of an existing agent (e.g. E2E_TESTER, QA, BACKEND_DEV)."""
         agent_id = agent_id.upper().strip().replace(" ", "_")
         if agent_id not in self.agents:
             return await self.register_custom_agent({**updates, "id": agent_id})
@@ -2144,13 +2144,13 @@ class TelemetryHub:
         return agent
 
     def _apply_agent_definition(self, agent: Dict[str, Any], updates: Dict[str, Any]) -> None:
-        """Tanım alanlarını (ad, rol, açıklama, yetenek, profil ...) uygular. Global bir ajanda değişiklik projeye özgü FARK (`overrides`) olur;
-        `reset_overrides: [anahtar]` farkı geri alır. `scope: "global"` projedeki ajanı şirket geneli kayda terfi ettirir."""
+        """Applies the definition fields (name, role, description, capability, profile ...). On a global agent a change becomes a project-specific DIFF (`overrides`);
+        `reset_overrides: [key]` reverts the diff. `scope: "global"` promotes the agent in the project to the company-wide registry."""
         from . import agent_registry as AR
         fields = AR.normalize_definition(updates, partial=True)
         for blank in ("name", "role"):
             if not fields.get(blank):
-                fields.pop(blank, None)                       # boş ad/rol eskisini silmez
+                fields.pop(blank, None)                       # a blank name/role does not delete the old one
         aid = agent["id"]
         if agent.get("inherits"):
             ov = agent.setdefault("overrides", {})
@@ -2176,7 +2176,7 @@ class TelemetryHub:
                 AR.apply_global_to_agent(agent, gdef)
 
     async def delete_agent(self, agent_id: str) -> bool:
-        """Özel eklenen bir ajanı kaldırır veya Core ajanları varsayılana döndürür."""
+        """Removes a custom-added agent or resets Core agents to the default."""
         agent_id = agent_id.upper().strip().replace(" ", "_")
         core_ids = {a["id"] for a in DEFAULT_AGENTS}
 
@@ -2193,7 +2193,7 @@ class TelemetryHub:
                     "last_seen": datetime.now(timezone.utc).isoformat()
                 })
         elif agent_id in self.agents and self.agents[agent_id].get("inherits") and self._pool_auto(self.agents[agent_id]["inherits"]):
-            # Her projeye otomatik atanan havuz ajanı projeden silinemez (yeniden görünür); bu projede pasifleştirilir
+            # A pool agent auto-assigned to every project cannot be deleted from the project (it reappears); it is deactivated in this project
             ag = self.agents[agent_id]
             ag.setdefault("overrides", {})["active"] = False
             ag["active"] = False
@@ -2201,7 +2201,7 @@ class TelemetryHub:
         elif agent_id in self.agents:
             if self.agents[agent_id].get("default_optional"):
                 removed = set((self.settings or {}).get("removed_default_agents") or [])
-                removed.add(agent_id)                                  # kaldırılan varsayılan ajan yeniden yüklemede geri gelmez
+                removed.add(agent_id)                                  # a removed default agent does not come back on reload
                 self.settings = {**(self.settings or {}), "removed_default_agents": sorted(removed)}
             del self.agents[agent_id]
         else:
@@ -2224,7 +2224,7 @@ class TelemetryHub:
         latency_ms: float = 0.0,
         status: str = "WORKING"
     ) -> Dict[str, Any]:
-        """Ajan telemetri ve tüketim verilerini günceller."""
+        """Updates agent telemetry and consumption data."""
         agent_id = agent_name.upper()
         if agent_id not in self.agents:
             self.agents[agent_id] = {
@@ -2261,7 +2261,7 @@ class TelemetryHub:
         return agent
 
     async def set_agent_status(self, agent_id: str, status: str, what_doing: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """Ajan kartının durumunu değiştirir ve yayınlar (WORKING yalnızca adımı gerçekten süren ajanda kalır)."""
+        """Changes the agent card's status and broadcasts it (WORKING stays only on the agent whose step is really in progress)."""
         agent = self.agents.get((agent_id or "").upper())
         if not agent:
             return None
@@ -2277,7 +2277,7 @@ class TelemetryHub:
         return agent
 
     async def settle_agents_after_run(self, completed: bool) -> None:
-        """Koşu bitince: çalışan/bekleyen ajanlar sakinleşir (COMPLETED veya IDLE), 'yeşil çalışıyor' izlenimi kalmaz."""
+        """When the run ends: running/waiting agents calm down (COMPLETED or IDLE), no 'green working' impression remains."""
         for aid, a in list(self.agents.items()):
             st = a.get("status")
             if st == "WORKING":
@@ -2286,7 +2286,7 @@ class TelemetryHub:
                 await self.set_agent_status(aid, "IDLE")
 
     async def reset(self):
-        """Aktif projenin telemetri tahtasını sıfırlar."""
+        """Resets the active project's telemetry board."""
         try:
             await asyncio.to_thread(self._maybe_snapshot, "pre-reset", True)
         except Exception:
@@ -2296,7 +2296,7 @@ class TelemetryHub:
         if not self.jira_issues:
             self.jira_issues = create_default_jira_issues()
         else:
-            # G0: sıfırlama telemetriyi temizler, iş planını SİLMEZ. Yalnızca o anda süren maddeler (koşu iptal edildiği için) backlog'a döner.
+            # G0: reset clears telemetry, it does NOT DELETE the work plan. Only items in progress at that moment (since the run is cancelled) return to the backlog.
             for issue in self.jira_issues.values():
                 if issue.get("status") in ("IN_PROGRESS", "IN_REVIEW"):
                     issue["status"] = "BACKLOG"
@@ -2307,7 +2307,7 @@ class TelemetryHub:
             a["total_tokens"] = 0
             a["last_action"] = "RESET"
             a["active_file"] = ""
-            # Konuşma baloncukları / düşünce metinleri de sıfırlanır (aksi hâlde STATE_RESET ile geri gelirler)
+            # Speech bubbles / thought texts are reset too (otherwise they come back with STATE_RESET)
             for key in ("current_dialogue", "current_thinking", "current_what_doing", "current_what_next"):
                 a.pop(key, None)
         self.stats["total_events"] = 0
@@ -2316,7 +2316,7 @@ class TelemetryHub:
         self._event_seq = 0
         self.stats["event_seq"] = 0
 
-        # Onay sürecini sıfırla: bekleyen tüm adımlar iptal edilir, koşu kendini sonlandırır
+        # Reset the approval process: all pending steps are cancelled, the run ends itself
         self.pending_step_approval = None
         self.auto_proceed_all = False
         self.auto_proceed_run_id = None
@@ -2336,12 +2336,12 @@ class TelemetryHub:
         self.save_registry()
 
     # -------------------------------------------------------------------------
-    # Adım Adım İnceleme & Devam Onayı (Human-in-the-Loop Step Approval)
+    # Step-by-Step Review & Continue Approval (Human-in-the-Loop Step Approval)
     # -------------------------------------------------------------------------
     def open_step_approval(self, step_info: Dict[str, Any]) -> str:
         """
-        Adımı onaya sunar ve token'ını döner; beklemez. Yoklama (poll) tabanlı istemciler
-        (MCP aracı) bu token ile `poll_step_approval` çağırır.
+        Submits the step for approval and returns its token; does not wait. Poll-based clients
+        (MCP tool) call `poll_step_approval` with this token.
         """
         token = self.gate.mint()
         info = {**step_info, "approval_token": token}
@@ -2351,11 +2351,11 @@ class TelemetryHub:
         return token
 
     async def poll_step_approval(self, token: str, timeout_s: float) -> Optional[str]:
-        """Token için en fazla `timeout_s` bekler; karar yoksa None döner (bekleme sürer)."""
+        """Waits at most `timeout_s` for the token; returns None if there is no decision (the wait continues)."""
         return await self.gate.wait(token, timeout=timeout_s)
 
     async def close_step_approval(self, token: str, decision: str, step_info: Optional[Dict[str, Any]] = None):
-        """Onay sürecini kapatır ve sonucu yayınlar."""
+        """Closes the approval process and broadcasts the result."""
         info = step_info or self.gate.info(token) or self.pending_step_approval or {}
         self.gate.forget(token)
         if self.approval_token == token:
@@ -2369,9 +2369,9 @@ class TelemetryHub:
 
     async def wait_for_step_approval(self, step_info: Dict[str, Any], timeout_s: Optional[float] = None) -> str:
         """
-        Ajanın icra ettiği adımın çıktısını incelemeye sunar ve kullanıcı onay verene kadar bekler.
-        Kullanıcı 'Kalanları Otomatik Tamamla' seçmişse beklemeden devam eder.
-        Süre dolarsa "TIMEOUT", reset ile iptal edilirse "CANCELLED" döner; çağıran koşuyu durdurmalıdır.
+        Submits the output of the step the agent executed for review and waits until the user approves.
+        If the user chose 'Auto-complete the Rest' it proceeds without waiting.
+        On timeout it returns "TIMEOUT", if cancelled by a reset "CANCELLED"; the caller must stop the run.
         """
         if self.auto_proceed_all:
             return "AUTO_ALL"
@@ -2379,7 +2379,7 @@ class TelemetryHub:
         token = self.open_step_approval(step_info)
         info = self.pending_step_approval or {**step_info, "approval_token": token}
 
-        # Tüm bağlı WebSocket arayüzlerine modalı açma sinyali gönder
+        # Send the signal to open the modal to all connected WebSocket UIs
         await self.broadcast({
             "type": "STEP_WAITING_APPROVAL",
             "step_info": info
@@ -2395,8 +2395,8 @@ class TelemetryHub:
         return decision
 
     async def approve_step(self, decision: str = "PROCEED", token: Optional[str] = None, comment: str = "") -> Dict[str, Any]:
-        """Kullanıcının adıma verdiği onayı çözer ve akışı bir sonraki adıma geçirir.
-        `REVISE`: adımı `comment` geri bildirimiyle aynı sıra numarasıyla yeniden ürettirir (gerekçe zorunlu)."""
+        """Resolves the user's approval of the step and moves the flow to the next step.
+        `REVISE`: has the step regenerated with the same order number using the `comment` feedback (a reason is required)."""
         target = token or self.approval_token
         if decision == "REVISE":
             from . import pipeline as P
@@ -2431,7 +2431,7 @@ class TelemetryHub:
         }
 
     async def set_step_mode(self, enabled: bool) -> bool:
-        """İkili adım-adım anahtarı (uyumluluk): açık → 'every_step', kapalı → 'auto' onay modu."""
+        """Binary step-by-step switch (compatibility): on -> 'every_step', off -> 'auto' approval mode."""
         self.step_by_step_mode = enabled
         if not enabled:
             self.auto_proceed_all = False
@@ -2440,7 +2440,7 @@ class TelemetryHub:
         target_mode = "every_step" if enabled else "auto"
         current = self.get_settings().get("approval_mode", "every_step")
         if (current == "auto") != (target_mode == "auto"):
-            await self.update_settings({"approval_mode": target_mode})  # STEP_MODE_CHANGED yayınlar
+            await self.update_settings({"approval_mode": target_mode})  # broadcasts STEP_MODE_CHANGED
         else:
             await self.broadcast({
                 "type": "STEP_MODE_CHANGED",
@@ -2450,7 +2450,7 @@ class TelemetryHub:
         return self.step_by_step_mode
 
     # -------------------------------------------------------------------------
-    # Pipeline Koşuları, Proje Ayarları ve MCP İstemcileri
+    # Pipeline Runs, Project Settings and MCP Clients
     # -------------------------------------------------------------------------
     def register_run(self, run: PipelineRun) -> PipelineRun:
         self.runs[run.run_id] = run
@@ -2461,7 +2461,7 @@ class TelemetryHub:
         return self.runs.get(run_id)
 
     def active_run_for(self, project_id: Optional[str] = None) -> Optional[PipelineRun]:
-        """Proje için sonlanmamış (QUEUED/ACTIVE/WAITING_APPROVAL) koşuyu döner."""
+        """Returns the unfinished (QUEUED/ACTIVE/WAITING_APPROVAL) run for the project."""
         pid = project_id or self.active_project_id
         candidates = [r for r in self.runs.values() if r.project_id == pid and not r.is_terminal]
         candidates.sort(key=lambda r: r.created_at, reverse=True)
@@ -2479,12 +2479,12 @@ class TelemetryHub:
     def get_settings(self) -> Dict[str, Any]:
         from .sprint import sanitize_sprint_settings
         merged = {**_default_settings(), **(self.settings or {})}
-        # Sprint kipi anahtarları her zaman tam döner: pano `sprint.enabled` değerini kesin görür (varsayılanlar server/sprint.py'de,
-        # DEFAULT_SETTINGS'teki boş sözlük "tanımsız" demek değildir)
+        # Sprint mode keys always return in full: the dashboard sees the `sprint.enabled` value exactly (defaults are in server/sprint.py,
+        # the empty dict in DEFAULT_SETTINGS does not mean "undefined")
         merged["sprint"] = sanitize_sprint_settings(merged.get("sprint"))
         return merged
 
-    # ---- Teknoloji kararları (bkz. server/decisions.py) ----
+    # ---- Technology decisions (see server/decisions.py) ----
     def tech_questions(self) -> List[Dict[str, Any]]:
         from .decisions import merge_questions
         return merge_questions((self.settings or {}).get("tech_questions") or [])
@@ -2493,7 +2493,7 @@ class TelemetryHub:
         return (self.settings or {}).get("tech_decisions") or None
 
     async def add_spec_questions(self, raw_questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """PM adımının şartnameden çıkardığı açık soruları soru setine ekler (id çakışırsa günceller)."""
+        """Adds the open questions the PM step extracted from the spec to the question set (updates on an id clash)."""
         from .decisions import normalize_question
         existing = list((self.settings or {}).get("tech_questions") or [])
         by_id = {q.get("id"): q for q in existing if isinstance(q, dict)}
@@ -2504,12 +2504,12 @@ class TelemetryHub:
         await self.update_settings({"tech_questions": list(by_id.values())})
         return self.tech_questions()
 
-    # ---- Teknoloji gereksinimleri (F2; bkz. server/tech_requirements.py) ----
+    # ---- Technology requirements (F2; see server/tech_requirements.py) ----
     def tech_requirements(self) -> Optional[Dict[str, Any]]:
         return (self.settings or {}).get("tech_requirements") or None
 
     def tech_requirements_approved(self) -> bool:
-        """Teknoloji kapısının tek ölçütü: tüm kalemler ONAYLANDI ve açık engelleyici soru yok."""
+        """The single criterion of the technology gate: all items are ONAYLANDI and there is no open blocking question."""
         from .tech_requirements import is_approved
         return is_approved(self.tech_requirements())
 
@@ -2518,7 +2518,7 @@ class TelemetryHub:
 
     async def _store_tech(self, req: Dict[str, Any], adr_title: Optional[str] = None, adr_items: Optional[List[Dict[str, Any]]] = None,
                           adr_context: str = "", by: str = "MANAGER", notes: str = "", source: Optional[str] = None) -> Dict[str, Any]:
-        """Kaydı saklar, TECH_REQUIREMENTS.md (+ADR) yazar, onaylı kalemleri tech_decisions'a eşler, yayınlar; tamamsa kapıyı çözer."""
+        """Stores the record, writes TECH_REQUIREMENTS.md (+ADR), maps approved items to tech_decisions, broadcasts; releases the gate if complete."""
         from .decisions import make_decisions
         from .paths import hub_docs_path
         from .tech_requirements import ONAYLANDI, is_approved, write_documents
@@ -2528,7 +2528,7 @@ class TelemetryHub:
         written = []
         if os.path.isdir(project_dir):
             written = write_documents(req, project_dir, hub_docs_path(self, "", project_dir), proj_name, adr_title, adr_items, adr_context, by)
-            from .doc_sync import sync_architecture   # teknoloji kararı değişti: mimar belgesinin güncel karar durumu bölümü yenilenir
+            from .doc_sync import sync_architecture   # the technology decision changed: the architect doc's current-decision-status section is refreshed
             sync_architecture(self, project_dir)
         req["files"] = written
         approved_answers = {it["category"]: it["value"] for it in req["items"] if it["status"] == ONAYLANDI and it.get("value")}
@@ -2546,14 +2546,14 @@ class TelemetryHub:
         return req
 
     async def ensure_tech_requirements(self, project_dir: Optional[str] = None) -> Dict[str, Any]:
-        """Notlardan kalem listesini kurar (ya da yeni notla farkı işler); onayları KORUR ama onay vermez."""
+        """Builds the item list from the notes (or processes the diff with a new note); KEEPS approvals but does not grant any."""
         from .pipeline import collect_spec_text
         from .tech_requirements import _spec_hash, build_requirements
         existing = self.tech_requirements()
         if existing and await self._reconcile_dependency_questions(existing):
             existing = self.tech_requirements()
         if existing and not existing.get("first_approved_at") and not any(it.get("status") == "ONAYLANDI" for it in existing.get("items", [])):
-            # Kayıt var ama hiç onaylı kalem yok (durum sıfırdan kurulmuş): onaylı TECH_REQUIREMENTS.md belgesi varsa kararlar oradan geri kurulur
+            # A record exists but there is no approved item at all (state rebuilt from scratch): if an approved TECH_REQUIREMENTS.md exists, decisions are rebuilt from it
             before = sum(1 for it in existing["items"] if it.get("status") == "ONAYLANDI")
             existing = self._restore_tech_from_document(existing)
             if sum(1 for it in existing["items"] if it.get("status") == "ONAYLANDI") > before:
@@ -2563,7 +2563,7 @@ class TelemetryHub:
         known = {it["category"] for it in (existing or {}).get("items", [])}
         if existing and existing.get("spec_hash") == _spec_hash(spec_text) and known == {q["id"] for q in questions}:
             if project_dir and os.path.abspath(project_dir) != os.path.abspath(existing.get("project_dir") or ""):
-                existing["project_dir"] = project_dir  # koşu başka bir hedef klasöre yazıyor: dosyalar oraya da yazılır
+                existing["project_dir"] = project_dir  # the run writes to another target folder: files are written there too
                 return await self._store_tech(existing)
             return existing
         title = ""
@@ -2574,7 +2574,7 @@ class TelemetryHub:
         req = build_requirements(questions, spec_text, title, self._tech_project_dir(existing, project_dir),
                                  hints=(self.settings or {}).get("tech_extraction_hints") or [], prior_answers=prior, existing=existing)
         if not existing:
-            # Durum kaydı yok (ayarlar sıfırlandı): projedeki onaylı TECH_REQUIREMENTS.md varsa kararlar oradan geri kurulur, yeniden sorulmaz
+            # No state record (settings were reset): if the project has an approved TECH_REQUIREMENTS.md, decisions are rebuilt from it and not asked again
             req = self._restore_tech_from_document(req)
         return await self._store_tech(req)
 
@@ -2615,7 +2615,7 @@ class TelemetryHub:
         return await self._store_tech(req, adr_title, adr_items, ctx, by, notes, source)
 
     async def dry_run_approve_tech(self) -> Dict[str, Any]:
-        """YALNIZCA deneme: FSSC_DRY_RUN=1 ve şablon motoru. Gerçek koşuda çağrı reddedilir."""
+        """TRIAL ONLY: FSSC_DRY_RUN=1 and the template engine. The call is rejected in a real run."""
         from .tech_requirements import dry_run_enabled
         if not dry_run_enabled():
             raise PermissionError(tx("Deneme bayrağı (FSSC_DRY_RUN=1) kapalı; teknoloji kapısı yalnızca yönetici onayıyla geçilir."))
@@ -2646,7 +2646,7 @@ class TelemetryHub:
         return await self._store_tech(req)
 
     async def register_libraries(self, libs: List[Dict[str, Any]], save: bool = True, req: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-        """Mimarın kütüphane kararı (onaylı yığın içinde). Dört yönetici-onayı koşulu için sunucu ayrıca denetlemez; mimar sorumludur."""
+        """The architect's library decision (within the approved stack). The server does not additionally check the four manager-approval conditions; the architect is responsible."""
         req = req or self.tech_requirements()
         if not req:
             return None
@@ -2662,7 +2662,7 @@ class TelemetryHub:
         return await self._store_tech(req) if save else req
 
     def _decided_dependency(self, name: str) -> Optional[str]:
-        """Yönetici bir toplantı/soru kararında bu bağımlılığı adıyla seçtiyse (ör. Q-11 → "@nestjs/swagger") o kararın kimliği; yoksa None."""
+        """If the manager chose this dependency by name in a meeting/question decision (e.g. Q-11 -> "@nestjs/swagger"), the id of that decision; otherwise None."""
         from .sprint import ensure_state
         n = str(name or "").strip().lower()
         if not n:
@@ -2673,7 +2673,7 @@ class TelemetryHub:
         return None
 
     async def _reconcile_dependency_questions(self, req: Dict[str, Any]) -> bool:
-        """Açık bağımlılık sorusu, yöneticinin zaten onayladığı bir karardaki kütüphaneyse otomatik cevaplanır ve kütüphane kaydına işlenir (aynı şey iki kez sorulmaz)."""
+        """If an open dependency question is a library in a decision the manager already approved, it is answered automatically and recorded in the library registry (the same thing is not asked twice)."""
         from .tech_requirements import refresh_status
         changed = False
         for q in req.get("questions", []):
@@ -2689,7 +2689,7 @@ class TelemetryHub:
         return changed
 
     async def request_tech_addition(self, violations: List[Dict[str, str]]) -> None:
-        """Kayıtsız bağımlılık için engelleyici TECHNOLOGY sorusu açar (aynı bağımlılık için tekrar açmaz; yönetici zaten onayladıysa hiç sormaz)."""
+        """Opens a blocking TECHNOLOGY question for an unregistered dependency (does not reopen for the same dependency; asks nothing at all if the manager has already approved it)."""
         from .tech_requirements import refresh_status
         req = self.tech_requirements()
         if not req:
@@ -2702,7 +2702,7 @@ class TelemetryHub:
                 continue
             if any(q.get("kind") == "dependency" and q.get("dependency") == v["dependency"] and q.get("status") == "AÇIK" for q in qs):
                 continue
-            qs.append({"id": f"D-{sum(1 for x in qs if x.get('kind') == 'dependency') + 1}", "item_id": None, "category": "TECHNOLOGY", "blocking": True, "kind": "dependency",   # D-n: toplantı soru kuyruğunun Q-n numaralarıyla çakışmaz
+            qs.append({"id": f"D-{sum(1 for x in qs if x.get('kind') == 'dependency') + 1}", "item_id": None, "category": "TECHNOLOGY", "blocking": True, "kind": "dependency",   # D-n: does not clash with the Q-n numbers of the meeting question queue
                        
                        "dependency": v["dependency"], "file": v["file"], "status": "AÇIK", "answer": None,
                        "question": tx("'{dep}' ({file}) onaylı teknolojilerde ve kütüphane kaydında yok. Eklenmesine izin verilsin mi?", dep=v['dependency'], file=v['file']),
@@ -2713,7 +2713,7 @@ class TelemetryHub:
         await self._store_tech(req)
 
     async def save_tech_decisions(self, answers: Dict[str, Any], notes: str = "", source: str = "user") -> Dict[str, Any]:
-        """Yönetici cevaplarını kalem onayı olarak işler. Tüm kalemler onaylanmadıkça bekleyen kapı AÇIK kalır."""
+        """Processes the manager's answers as item approvals. The pending gate stays OPEN until all items are approved."""
         await self.approve_tech_requirements(answers=answers or {}, by="MANAGER" if source == "user" else source.upper(), notes=notes, source=source)
         return self.tech_decisions() or {"answers": {}, "notes": notes, "source": source, "answered_at": datetime.now(timezone.utc).isoformat()}
 
@@ -2722,7 +2722,7 @@ class TelemetryHub:
         await self.broadcast({"type": "DECISIONS_SAVED", "tech_decisions": None, "tech_questions": self.tech_questions()})
 
     async def update_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
-        """Motor / onay modu / hız ayarlarını günceller, kaydeder ve yayınlar."""
+        """Updates the engine / approval mode / pacing settings, saves and broadcasts them."""
         allowed = {
             "execution_engine": {"mcp_client", "template"},
             "execution_driver": {"client", "api"},
@@ -2764,7 +2764,7 @@ class TelemetryHub:
             elif key == "claude_design_url" and isinstance(value, str):
                 v = value.strip()
                 if v == "" or re.match(r"^https://claude\.ai/[A-Za-z0-9_./?=&%#-]{4,300}$", v):
-                    merged[key] = v                           # yalnızca claude.ai bağlantısı (ya da boş: kaldır)
+                    merged[key] = v                           # only the claude.ai link (or empty: remove)
             elif key in ("auto_backlog", "auto_verify", "auto_commit", "llm_fallback", "verify_light", "design_first", "skip_satisfied_tasks", "stuck_diagnosis"):
                 merged[key] = bool(value)
             elif key in ("product_first", "fidelity_gate"):
@@ -2790,7 +2790,7 @@ class TelemetryHub:
                     pass
             elif key == "docs_root":
                 from .paths import sanitize_docs_root
-                merged[key] = sanitize_docs_root(value)  # geçersiz/boş değer otomatik algılamaya döner
+                merged[key] = sanitize_docs_root(value)  # an invalid/empty value returns to auto-detection
             elif key == "verification" and isinstance(value, dict):
                 from .verify import sanitize_verification
                 merged[key] = sanitize_verification(value)
@@ -2819,11 +2819,11 @@ class TelemetryHub:
                 from .claude_bridge import sanitize_claude
                 merged[key] = sanitize_claude(value, fallback=sanitize_claude(merged.get("claude")))
             elif key == "jira_filters" and isinstance(value, list):
-                # G5: kayıtlı Jira süzgeçleri (ad + JQL benzeri sorgu)
+                # G5: saved Jira filters (name + JQL-like query)
                 merged[key] = [{"name": str(f.get("name", "")).strip()[:60], "q": str(f.get("q", ""))[:500], "created_at": str(f.get("created_at", ""))}
                                for f in value if isinstance(f, dict) and str(f.get("name", "")).strip()][:50]
             elif key == "project_layout" and isinstance(value, dict):
-                # Proje klasör düzeni (apps/devops/docs); adlar ve rol eşlemesi buradan tanımlanır
+                # Project folder layout (apps/devops/docs); names and role mapping are defined here
                 from .layout import sanitize_layout
                 merged[key] = sanitize_layout(value, fallback=sanitize_layout(merged.get("project_layout")) if isinstance(merged.get("project_layout"), dict) else None)
             elif key == "teams" and isinstance(value, list):
@@ -2833,10 +2833,10 @@ class TelemetryHub:
         self.settings = merged
         if self.active_project_id in self.projects:
             self.projects[self.active_project_id]["settings"] = copy.deepcopy(merged)
-        # Geriye dönük uyumluluk: ikili adım-adım bayrağı onay modundan türetilir
+        # Backward compatibility: the binary step-by-step flag is derived from the approval mode
         self.step_by_step_mode = merged.get("approval_mode", "every_step") != "auto"
         if lang_changed:
-            try:                # CLAUDE.md / GEMINI.md içindeki FS-SC kural bloğu da yeni dilde yeniden yazılır
+            try:                # the FS-SC rule block in CLAUDE.md / GEMINI.md is also rewritten in the new language
                 from . import i18n as _i18n
                 from .project_bootstrap import bootstrap_project
                 proj = self.projects.get(self.active_project_id) or {}
@@ -2845,7 +2845,7 @@ class TelemetryHub:
                         bootstrap_project(proj["path"], self.active_project_id)
             except Exception:
                 pass
-            # Proje dili değişti: hâlâ varsayılan metni taşıyan varsayılan Jira maddeleri / ajan açıklamaları / test profilleri yeni dile çevrilir (düzenlenenlere dokunulmaz)
+            # Project language changed: default Jira items / agent descriptions / test profiles that still carry the default text are translated into the new language (edited ones are left alone)
             if any(retranslate_defaults(self, merged.get("project_language")).values()):
                 await self.broadcast({"type": "AGENTS_UPDATED", "agents": list(self.agents.values())})
                 await self.broadcast({"type": "JIRA_UPDATED", "issue": None, "jira_issues": self.get_jira_issues(), "all_issues": self.get_jira_issues(),
@@ -2857,7 +2857,7 @@ class TelemetryHub:
         return merged
 
     async def raise_hand(self, step_info: Dict[str, Any], note: str = "") -> Dict[str, Any]:
-        """'Not al ve devam et' modunda adımı listeye ekler; kullanıcı sonradan inceleyebilir."""
+        """In 'note and continue' mode adds the step to the list; the user can review it later."""
         entry = {
             "id": f"hand-{uuid.uuid4().hex[:8]}",
             "raised_at": datetime.now(timezone.utc).isoformat(),
@@ -2893,8 +2893,8 @@ class TelemetryHub:
     async def send_cross_project_message(self, target_project_id: str, from_agent: str, to_agent: str, message: str,
                                          from_project: Optional[str] = None) -> Dict[str, Any]:
         """
-        Bir projedeki ekipten başka bir projedeki ekibe mesaj (örn. Web ekibi ↔ Mobil ekibi).
-        Hedef aktif projeyse canlı olay olarak kaydedilir; değilse hedef projenin olay listesine eklenir.
+        A message from the team in one project to the team in another project (e.g. Web team <-> Mobile team).
+        If the target is the active project it is recorded as a live event; otherwise it is added to the target project's event list.
         """
         source = from_project or self.active_project_id
         if target_project_id not in self.projects:
@@ -2930,7 +2930,7 @@ class TelemetryHub:
         return event
 
     async def mark_client_seen(self, name: str, version: str = ""):
-        """MCP istemcisinin (Claude Desktop, Antigravity...) görüldüğünü kaydeder ve yayınlar."""
+        """Records and broadcasts that an MCP client (Claude Desktop, Antigravity...) was seen."""
         now = datetime.now(timezone.utc).isoformat()
         entry = self.connected_clients.get(name) or {"name": name, "first_seen": now, "calls": 0}
         entry.update({"version": version or entry.get("version", ""), "last_seen": now, "calls": entry.get("calls", 0) + 1})
@@ -2939,7 +2939,7 @@ class TelemetryHub:
 
     async def broadcast_thinking(self, run_id: str, agent_id: str, text: str, what_doing: str = "", what_next: str = "",
                                  order: Optional[int] = None):
-        """İstemcinin ara düşünce metnini canlı akışa ve ajan kartına yansıtır (kalıcı olay üretmez)."""
+        """Reflects the client's intermediate thinking text to the live feed and the agent card (produces no persistent event)."""
         agent_id = agent_id.upper()
         if agent_id in self.agents:
             a = self.agents[agent_id]
@@ -2983,5 +2983,5 @@ class TelemetryHub:
         }
 
 
-# Global telemetri havuz örneği
+# Global telemetry hub instance
 hub = TelemetryHub()

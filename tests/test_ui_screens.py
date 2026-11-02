@@ -1,4 +1,4 @@
-"""Ekran sözleşmesi: Frontend teslimi `screens[]` ile Tester'a neler yapılabileceğini bildirir → senaryo + ekran görüntüsü."""
+"""Screen contract: the Frontend delivery reports what can be done to the Tester via `screens[]` -> scenario + screenshot."""
 import json
 import os
 
@@ -26,14 +26,14 @@ class FakeDriver:
         return f"/shots/{name}.png"
 
 
-def test_normalize_gecersizleri_atar_adimlari_suzer():
+def test_normalize_drops_invalid_and_filters_steps():
     out = UIS.normalize(RAW)
     assert [s["id"] for s in out] == ["login"] and out[0]["ac_refs"] == ["AC-13"]
-    assert [a["name"] for a in out[0]["actions"]] == ["ge-erli-giri"] or len(out[0]["actions"]) == 1      # boş adımlı eylem atılır
+    assert [a["name"] for a in out[0]["actions"]] == ["ge-erli-giri"] or len(out[0]["actions"]) == 1      # an action with empty steps is dropped
     assert all(list(st)[0] in UIS.STEP_KEYS for st in out[0]["actions"][0]["steps"]) and len(out[0]["actions"][0]["steps"]) == 3
 
 
-def test_ekranlar_projeye_yazilir_ve_senaryoya_donusur(tmp_path):
+def test_screens_are_written_to_project_and_become_scenarios(tmp_path):
     saved = UIS.ingest(str(tmp_path), RAW)
     assert saved == ["e2e/screens/login.json"] and json.load(open(tmp_path / "e2e" / "screens" / "login.json", encoding="utf-8"))["route"] == "/login"
     sc = {s["id"]: s for s in load_scenarios(str(tmp_path))}
@@ -41,7 +41,7 @@ def test_ekranlar_projeye_yazilir_ve_senaryoya_donusur(tmp_path):
     assert sc["SCR-login"]["steps"][-1] == {"screenshot": "login"} and sc["SCR-login"]["steps"][1] == {"expect_selector": "#login-form"}
 
 
-async def test_ekran_senaryosu_kosulur_ve_goruntu_alir(tmp_path):
+async def test_screen_scenario_runs_and_takes_screenshot(tmp_path):
     UIS.ingest(str(tmp_path), RAW)
     drv = FakeDriver()
     res = await run_scenarios(str(tmp_path), "http://127.0.0.1:3000", driver_factory=lambda: drv)
@@ -49,6 +49,6 @@ async def test_ekran_senaryosu_kosulur_ve_goruntu_alir(tmp_path):
     assert res["ac_evidence"]["AC-13"]["failed"] == []
 
 
-def test_devir_notu_tester_ve_qaya_gider():
+def test_handoff_note_goes_to_tester_and_qa():
     notes = UIS.handoff_notes(UIS.normalize(RAW))
     assert {n["to"] for n in notes} == {"E2E_TESTER", "QA"} and "/login" in notes[0]["message"] and UIS.handoff_notes([]) == []

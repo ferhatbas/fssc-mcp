@@ -1,15 +1,15 @@
 """
-Motor bağımsız pipeline çekirdeği.
+Engine-agnostic pipeline core.
 
-Hem süreç içi şablon motoru (TemplateEngine) hem de MCP istemcisinin çektiği adımlar
-(McpClientEngine) burada tanımlı iki işlemi kullanır:
+Both the in-process template engine (TemplateEngine) and the steps pulled by the MCP client
+(McpClientEngine) use the two operations defined here:
 
-- `prepare_step(hub, run)`  → adımı ACTIVE yapar, START_THINKING olayını yayınlar ve istemciye
-                               verilecek StepPrompt'u (sistem promptu, bağlam, çıktı sözleşmesi) üretir.
-- `finish_step(hub, run, envelope)` → doğrulanmış A2A zarfını yorumlar, dosyaları yazar, olayları
-                               yayınlar, Jira/Kanban'ı günceller ve onay kapısını değerlendirir.
+- `prepare_step(hub, run)`  → makes the step ACTIVE, publishes the START_THINKING event and builds the
+                               StepPrompt (system prompt, context, output contract) handed to the client.
+- `finish_step(hub, run, envelope)` → interprets the validated A2A envelope, writes the files, publishes the events,
+                               updates Jira/Kanban and evaluates the approval gate.
 
-Onay kararı geldiğinde `apply_approval_decision(hub, run, decision)` imleci ilerletir veya koşuyu bitirir.
+Once an approval decision arrives, `apply_approval_decision(hub, run, decision)` advances the cursor or ends the run.
 """
 
 from __future__ import annotations
@@ -74,10 +74,10 @@ class StepOutcome:
 
 
 # ---------------------------------------------------------------------------
-# Yardımcılar
+# Helpers
 # ---------------------------------------------------------------------------
 def collect_spec_text(hub, max_chars: int = 120000) -> str:
-    """Yüklü son şartnamenin toplantı notlarını (yoksa dosya içeriklerini) döner."""
+    """Returns the meeting notes of the last uploaded spec (or its file contents if there are none)."""
     if not getattr(hub, "uploaded_specs", None):
         return ""
     latest = hub.uploaded_specs[-1]
@@ -96,7 +96,7 @@ def collect_spec_text(hub, max_chars: int = 120000) -> str:
 
 
 def _intake_spec_text(hub, run: PipelineRun, max_chars: int = 120000) -> str:
-    """Sprint kipi: bu koşunun değerlendirdiği (bekleyen) yüklemelerin tamamı; yoksa boş (son şartname okunur)."""
+    """Sprint mode: all pending uploads this run evaluates; empty if none (the last spec is read)."""
     ids = list(getattr(run, "intake_spec_ids", []) or [])
     if run.mode != "sprint" or not ids:
         return ""
@@ -141,14 +141,14 @@ def make_context(hub, run: PipelineRun, record: StepRecord, e2e_result: Optional
     if e2e_result is not None:
         setattr(ctx, "e2e_result", e2e_result)
     if record.kind == "fix":
-        # Düzeltme adımı: aynı Jira maddesinin son başarısız doğrulamasını bağlama ekle
+        # Fix step: add the last failed verification of the same Jira item to the context
         prev = next((s for s in reversed(run.steps[:run.cursor]) if s.issue_id == record.issue_id and s.verification), None)
         setattr(ctx, "verification", prev.verification if prev else None)
     return ctx
 
 
 def backlog_for(hub, raw: Any, max_tasks: int) -> List[Dict[str, Any]]:
-    """Backlog normalizasyonu + etkin özel ajanlar (G6): `role` özel ajan kimliği olabilir, rolü bilinmeyen görev yeteneğe/odağa göre eşleşir."""
+    """Backlog normalization + active custom agents (G6): `role` may be a custom agent id; a task with an unknown role is matched by capability/focus."""
     return normalize_backlog(raw, max_tasks=max_tasks, custom_roles=AR.routing_roles(hub))
 
 
@@ -158,10 +158,10 @@ def handler_for(hub, record: StepRecord) -> StepHandler:
 
 
 def system_prompt_for(hub, run: PipelineRun, handler: StepHandler) -> str:
-    """Projeye özel (.fs-workspace) ajan promptunu, yoksa şirket standardını döner."""
+    """Returns the project-specific (.fs-workspace) agent prompt, or the company standard if there is none."""
     project_dir = project_dir_for(hub, run)
     agent = hub.agents.get(handler.agent_id, {})
-    role = AR.base_role_of(agent) if agent.get("role_base") else agent.get("role", handler.agent_id)       # G6: özel ajan temel rolünün istemini devralır
+    role = AR.base_role_of(agent) if agent.get("role_base") else agent.get("role", handler.agent_id)       # G6: a custom agent inherits the prompt of its base role
     lang = I18N.project_lang(hub)
     content = ""
     try:
@@ -169,7 +169,7 @@ def system_prompt_for(hub, run: PipelineRun, handler: StepHandler) -> str:
             info = get_agent_markdown_info(project_dir, handler.agent_id, role)
             content = (info or {}).get("active_content") or ""
             if lang != I18N.DEFAULT_LANG and int((info or {}).get("total_versions") or 0) <= 1:
-                content = ""        # kullanıcı düzenlemediyse proje kopyası Türkçe standarttan kalıtılmıştır: proje dilindeki şirket standardı kullanılır
+                content = ""        # unless the user edited it, the project copy is inherited from the Turkish standard: use the company standard in the project language
     except Exception:
         content = ""
     if not content.strip():
@@ -184,11 +184,11 @@ GUARDED_SCRIPTS = ("lint", "test", "build", "start")
 
 
 def dropped_scripts(target: Path, new_content: str) -> List[str]:
-    """Var olan package.json'daki doğrulamaya dayanan betiklerden (lint/test/build/start) yeni içerikte olmayanlar."""
+    """Scripts (lint/test/build/start) that rely on verification in the existing package.json but are missing from the new content."""
     try:
         old = json.loads(target.read_text(encoding="utf-8")).get("scripts") or {}
         new = json.loads(new_content).get("scripts") or {}
-    except Exception:  # noqa: BLE001 - yok / bozuk JSON: başka denetimler yakalar
+    except Exception:  # noqa: BLE001 - missing / malformed JSON: other checks will catch it
         return []
     if not isinstance(old, dict) or not isinstance(new, dict):
         return []
@@ -196,9 +196,9 @@ def dropped_scripts(target: Path, new_content: str) -> List[str]:
 
 
 def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: bool = True) -> List[str]:
-    """`payload.files` listesini proje köküne yazar; kök dışına çıkan yollar reddedilir.
-    G4 (§12 madde 4): yüksek güvenli sır kalıpları (özel anahtar, AWS/GitHub/Slack/API anahtarı) diske yazılmadan ÖNCE reddedilir —
-    teslim REJECTED olur, ajan aynı order'ı düzeltir; commit öncesi tarama ikinci ağdır (atanmış parola/secret)."""
+    """Writes the `payload.files` list to the project root; paths escaping the root are rejected.
+    G4 (§12 item 4): high-confidence secret patterns (private key, AWS/GitHub/Slack/API key) are rejected BEFORE being written to disk —
+    the delivery becomes REJECTED and the agent fixes the same order; the pre-commit scan is the second net (assigned password/secret)."""
     base = Path(project_dir).resolve()
     if scan_secrets:
         findings = G.scan_delivery(files)
@@ -208,9 +208,9 @@ def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: boo
                        file=f['file'], line=f['line'], kind=f['kind'], preview=f['preview']) for f in findings[:5]]
             exc = StepOutputError(tx("Teslimde sır (anahtar/parola) var; dosya yazılmadı: ")
                                   + "; ".join(f"{f['file']}:{f['line']} {f['kind']}" for f in findings[:5]), errs)
-            exc.secret_findings = findings       # finish_step olay + denetim izi + sprint güvenlik ihlali kaydeder
+            exc.secret_findings = findings       # finish_step records the event + audit trail + sprint security violation
             raise exc
-    for f in files:                                  # hiçbir dosya yazılmadan önce: mevcut package.json'dan lint/test/build betiği silinemez
+    for f in files:                                  # before any file is written: a lint/test/build script cannot be removed from the existing package.json
         rel0 = str(f.get("path", "")).strip().replace("\\", "/").lstrip("/")
         if rel0.rsplit("/", 1)[-1] == "package.json" and rel0 and not rel0.startswith(".."):
             dropped = dropped_scripts(base / rel0, str(f.get("content", "")))
@@ -230,7 +230,7 @@ def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: boo
             resolved_rel = target.relative_to(base).as_posix()
         except ValueError:
             raise StepOutputError(tx("Proje kökü dışına yazım reddedildi: {rel}", rel=rel), [tx("Kök dışı yol: {rel}", rel=rel)])
-        if is_protected_path(resolved_rel):  # sembolik bağ / kısa ad ile korunan yola dolanma
+        if is_protected_path(resolved_rel):  # bypassing the protected path via a symlink / short name
             raise StepOutputError(tx("Korunan yola yazım reddedildi: {rel}", rel=rel), [tx("Korunan yol (.fs-workspace/.git yazılamaz): {rel}", rel=rel)])
         target.parent.mkdir(parents=True, exist_ok=True)
         with open(target, "w", encoding="utf-8", newline="\n") as fh:
@@ -244,7 +244,7 @@ _NO_DELETE = ("package.json", "package-lock.json", "tsconfig.json", ".gitignore"
 
 
 def delete_files(project_dir: str, rels: Any) -> List[str]:
-    """Teslimdeki `payload.delete[]` yollarını siler (yalnızca var olan dosyalar; klasör, korunan yol, kök dışı ve yönetim dosyaları reddedilir). Silinen yolları döner."""
+    """Deletes the paths in the delivery's `payload.delete[]` (existing files only; folders, protected paths, paths outside the root and management files are rejected). Returns the deleted paths."""
     if not rels:
         return []
     if not isinstance(rels, list):
@@ -272,7 +272,7 @@ def delete_files(project_dir: str, rels: Any) -> List[str]:
 
 
 async def pace(hub, run: PipelineRun, seconds: float):
-    """Doğal akış hızı: yalnızca şablon motorunda ve 'natural' ayarında uyur."""
+    """Natural flow pace: sleeps only in the template engine and with the 'natural' setting."""
     if run.engine != "template" or seconds <= 0:
         return
     if hub.get_settings().get("pacing", "natural") == "instant":
@@ -286,16 +286,16 @@ async def publish_run(hub, run: PipelineRun):
 
 
 # ---------------------------------------------------------------------------
-# Adım başlangıcı
+# Step start
 # ---------------------------------------------------------------------------
 async def begin_step(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext):
-    """Adımı ACTIVE yapar; Jira IN_PROGRESS, Kanban DEVELOPMENT ve START_THINKING olayı (idempotent)."""
+    """Makes the step ACTIVE; Jira IN_PROGRESS, Kanban DEVELOPMENT and the START_THINKING event (idempotent)."""
     if record.status in ("ACTIVE", "WAITING_APPROVAL"):
         return
     record.status = "ACTIVE"
     record.started_at = datetime.now(timezone.utc).isoformat()
     record.attempts = 0
-    try:                                       # ajanın önceki adımdan köke bıraktığı geçici betik/zarf dosyaları .fs-workspace/tmp/ altına
+    try:                                       # temporary script/envelope files the agent left in the root from the previous step go under .fs-workspace/tmp/
         from .project_bootstrap import sweep_stray_root_files
         await asyncio.to_thread(sweep_stray_root_files, ctx.project_dir)
     except Exception:
@@ -307,7 +307,7 @@ async def begin_step(hub, run: PipelineRun, record: StepRecord, handler: StepHan
     label = tx("Adım #{n}", n=record.order) + (tx(" (düzeltme {n})", n=record.fix_round) if record.kind == "fix" else "") + f": {ctx.title}"
     await hub.set_agent_status(handler.agent_id, "BUG_FIX" if record.kind == "fix" else "WORKING", what_doing=label)
 
-    if record.kind not in ("plan", "close", "meeting", "review", "diagnose"):    # sprint akış adımlarının Jira maddesi yoktur (issue_id=SPRINT-n); teşhis adımı işin durumunu değiştirmez
+    if record.kind not in ("plan", "close", "meeting", "review", "diagnose"):    # sprint flow steps have no Jira item (issue_id=SPRINT-n); a diagnose step does not change the item's status
         await hub.update_jira_issue(record.issue_id, {
             "status": "IN_PROGRESS", "agent_id": handler.agent_id,
             "audit_action": "FIX_STARTED" if record.kind == "fix" else "STEP_STARTED",
@@ -342,7 +342,7 @@ async def begin_step(hub, run: PipelineRun, record: StepRecord, handler: StepHan
 
 
 async def prepare_step(hub, run: PipelineRun) -> StepPrompt:
-    """Geçerli adım için istemciye verilecek promptu üretir (adım ACTIVE değilse başlatır). Metinler projenin dilinde üretilir (server/i18n.py)."""
+    """Builds the prompt to hand to the client for the current step (starts the step if it is not ACTIVE). Texts are produced in the project language (server/i18n.py)."""
     with I18N.use_lang(I18N.project_lang(hub)):
         return await _prepare_step(hub, run)
 
@@ -352,24 +352,24 @@ async def _prepare_step(hub, run: PipelineRun) -> StepPrompt:
     if record is None:
         raise ValueError("Koşuda işlenecek adım kalmadı.")
     if run.mode == "sprint" and record.kind == "phase" and record.order == 1 and record.status == "PENDING":
-        # Değerlendirme başlamadan önce kuyruğa düşen yüklemeler de bu değerlendirmeye eklenir (ikinci değerlendirme açılmaz, A19)
+        # uploads that queued up before the evaluation started are added to this evaluation as well (no second evaluation is opened, A19)
         pending = (SP.ensure_state(hub).get("pending_intake") or {}).get("spec_ids", [])
         run.intake_spec_ids = list(dict.fromkeys([*run.intake_spec_ids, *pending]))
     handler = handler_for(hub, record)
     ctx = make_context(hub, run, record)
     if record.kind == "review":
-        setattr(ctx, "git_diff", await SCM.diff_text(ctx.project_dir))     # ARCHITECT gözden geçirmesinin girdisi: son etiketten bu yana fark
+        setattr(ctx, "git_diff", await SCM.diff_text(ctx.project_dir))     # input of the ARCHITECT review: the diff since the last tag
     await begin_step(hub, run, record, handler, ctx)
     user_context = handler.build_user_prompt(ctx)
     if record.kind not in ("meeting", "plan", "close"):
-        layout_block = LAY.prompt_section(LAY.layout_of(hub), ctx.docs_root)       # apps/devops/docs düzeni (rol promptundaki örnek yolların önüne geçer)
+        layout_block = LAY.prompt_section(LAY.layout_of(hub), ctx.docs_root)       # apps/devops/docs layout (takes precedence over the example paths in the role prompt)
         if layout_block:
             user_context += "\n\n" + layout_block
-        user_context += "\n\n" + LAY.devops_rule_section(LAY.layout_of(hub), run.project_id)       # kalıcı kural: Docker dosyaları devops/ altında (her kipte)
+        user_context += "\n\n" + LAY.devops_rule_section(LAY.layout_of(hub), run.project_id)       # permanent rule: Docker files live under devops/ (in every mode)
     if record.kind == "task":
         try:
             from . import satisfied as SAT
-            user_context += SAT.context_section(ctx.project_dir, ctx.issue)       # görevin dosyalarından hangisi zaten var / eksik
+            user_context += SAT.context_section(ctx.project_dir, ctx.issue)       # which of the task's files already exist / are missing
         except Exception:
             pass
     if record.kind in ("task", "fix", "phase", "review") and not handler.server_side:
@@ -377,8 +377,8 @@ async def _prepare_step(hub, run: PipelineRun) -> StepPrompt:
             from . import skills as SKL
             skill_block = SKL.prompt_section(hub, handler.agent_id)
             if skill_block:
-                user_context += skill_block                      # ajanın tanımına EK skill rehberleri (tavsiye; görev ve kabul kriterleri önceliklidir)
-        except Exception:                                        # skill bölümü adımı asla düşürmez
+                user_context += skill_block                      # EXTRA skill guides on top of the agent's definition (advisory; the task and acceptance criteria take precedence)
+        except Exception:                                        # the skill section never fails the step
             pass
     notes = [h for h in run.handoffs[-12:] if h.get("to") in (handler.agent_id, "ALL")]
     if notes:
@@ -388,13 +388,13 @@ async def _prepare_step(hub, run: PipelineRun) -> StepPrompt:
     if manager_block:
         user_context += manager_block
         if pending_before:
-            await publish_run(hub, run)     # dashboard'da notların 'iletildi' durumu güncellenir
+            await publish_run(hub, run)     # the notes' 'delivered' state is updated on the dashboard
     contract = handler.output_contract(ctx)
     statement = str(hub.get_settings().get("product_statement") or "").strip()
-    if statement:                                      # yönetici ürün tanımı bağlayıcıdır; şartnamedeki örnekler (ürün adı, sektör, kullanıcı türü) onu kısıtlayamaz
+    if statement:                                      # the manager's product statement is binding; examples in the spec (product name, sector, user type) cannot constrain it
         user_context = (I18N.translate("## Ürün tanımı (yönetici, bağlayıcı)", None) + "\n" + statement + "\n"
                         + I18N.translate("Şartname ve notlardaki örnekler bu tanımı daraltmaz; çelişirse bu tanım geçerlidir.", None) + "\n\n" + user_context)
-    user_context = I18N.directive() + "\n\n" + user_context      # çıktı dili yönergesi: bağlamdaki başlıklar başka dilde olsa da ajan proje dilinde yazar
+    user_context = I18N.directive() + "\n\n" + user_context      # output language directive: even if headings in the context are in another language, the agent writes in the project language
     contract += "\n\n" + I18N.directive()
     record.prompt_chars = len(user_context) + len(contract)
     return StepPrompt(
@@ -407,7 +407,7 @@ async def _prepare_step(hub, run: PipelineRun) -> StepPrompt:
             "issue_id": record.issue_id,
             "agent_id": handler.agent_id,
             "agent_name": hub.agents.get(handler.agent_id, {}).get("name", handler.agent_id),
-            "agent_profile": dict(hub.agents.get(handler.agent_id, {}).get("profile") or {}),     # G6: model / çaba / dil / araç izni ipuçları (istemci uygular)
+            "agent_profile": dict(hub.agents.get(handler.agent_id, {}).get("profile") or {}),     # G6: model / effort / language / tool-permission hints (applied by the client)
             "next_agent_id": handler.next_agent_id,
             "action": handler.action,
             "critical": handler.critical,
@@ -419,10 +419,10 @@ async def _prepare_step(hub, run: PipelineRun) -> StepPrompt:
 
 
 # ---------------------------------------------------------------------------
-# Adım bitişi
+# Step finish
 # ---------------------------------------------------------------------------
 def parse_envelope(hub, run: PipelineRun, record: StepRecord, raw: Any) -> Dict[str, Any]:
-    """Ham çıktıyı (metin/dict) toleranslı ayrıştırıp normalize A2A zarfı döner (hata → StepOutputError)."""
+    """Parses the raw output (text/dict) tolerantly and returns a normalized A2A envelope (error → StepOutputError)."""
     handler = handler_for(hub, record)
     obj, _ = extract_json_block(raw)
     env, warnings = normalize_a2a(
@@ -500,7 +500,7 @@ def _step_info(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, 
 
 
 def _restored_artifacts(project_dir: str, paths: List[Any], limit_files: int = 12, limit_chars: int = 20000) -> List[Dict[str, Any]]:
-    """Adım kaydındaki dosya yollarından onay kartı artefaktları ({name, path, type, content}); içerik diskten (sınırlı) okunur."""
+    """Approval card artifacts ({name, path, type, content}) from the file paths in the step record; content is read (bounded) from disk."""
     out: List[Dict[str, Any]] = []
     for item in paths[:limit_files]:
         if isinstance(item, dict):
@@ -520,7 +520,7 @@ def _restored_artifacts(project_dir: str, paths: List[Any], limit_files: int = 1
 
 
 def step_info_from_record(hub, run: PipelineRun, record: StepRecord) -> Dict[str, Any]:
-    """Teslim edilmiş adımın onay kartı bilgisi, adım kaydından: sunucu yeniden başlayınca onay kapısı bellekten kaybolur, yeniden açılırken kullanılır."""
+    """Approval card info of a delivered step, from the step record: the approval gate is lost from memory when the server restarts; used when it is reopened."""
     agent = hub.agents.get(record.role, {})
     return {
         "run_id": run.run_id, "order": record.order, "issue_id": record.issue_id, "title": record.title or record.issue_id,
@@ -537,21 +537,21 @@ def step_info_from_record(hub, run: PipelineRun, record: StepRecord) -> Dict[str
 
 def should_wait(hub, run: PipelineRun, handler: StepHandler, result: StepResult) -> str:
     """
-    Onay kararı: 'WAIT' (kullanıcı onayı bekle), 'NOTE' (el kaldır, not al ve devam et), 'SKIP' (durma).
-    - auto: hiç durma
-    - critical_only: kritik adımlar (mimari, QA kararı, dağıtım, UAT) ve başarısız adımlar
-    - every_step: her adım
-    - note_and_continue: durmadan her adımı 'kaldırılan eller' listesine yaz; başarısız adımda yine bekle
+    Approval decision: 'WAIT' (wait for user approval), 'NOTE' (raise hand, take a note and continue), 'SKIP' (do not stop).
+    - auto: never stop
+    - critical_only: critical steps (architecture, QA decision, deployment, UAT) and failed steps
+    - every_step: every step
+    - note_and_continue: write every step to the 'raised hands' list without stopping; still wait on a failed step
     """
     if getattr(handler, "no_approval", False):
-        return "SKIP"                    # teşhis adımı: sonuç zaten soru ya da otomatik düzeltmedir, ayrıca onay istemez
+        return "SKIP"                    # diagnose step: its result is already a question or an automatic fix, no extra approval needed
     if getattr(handler, "force_approval", False) and result.status != "FAILED" and run.engine != "template":
-        return "WAIT"                    # tasarım sistemi + ilk ekranlar: otomatik kipte de yönetici onayı (frontend onaysız başlamaz)
-    # AUTO_ALL kararı koşuya özeldir: başka bir koşu (veya sonraki koşu) onay modundan etkilenmez
+        return "WAIT"                    # design system + first screens: manager approval even in auto mode (the frontend does not start without approval)
+    # the AUTO_ALL decision is run-specific: another run (or a later run) is unaffected by the approval mode
     auto_run = getattr(hub, "auto_proceed_run_id", None)
     if hub.auto_proceed_all and (auto_run is None or auto_run == run.run_id):
         return "SKIP"
-    # Koşu kendi bayrağını taşır (start_run: açıkça verilmediyse hub.step_by_step_mode'dan alınır)
+    # The run carries its own flag (start_run: taken from hub.step_by_step_mode if not given explicitly)
     if not run.step_by_step:
         return "SKIP"
     mode = hub.get_settings().get("approval_mode", "every_step")
@@ -570,11 +570,11 @@ def _needs_approval(hub, run: PipelineRun, handler: StepHandler, result: StepRes
 
 
 def _apply_layout(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext, envelope: Dict[str, Any]) -> Dict[str, Any]:
-    """Proje klasör düzeni (apps/devops/docs): LLM teslimi DOĞRULANIR (uymayan yol REJECTED, öneri yolla); şablon motoru, sunucu tarafı adımlar ve
-    `enforce` kapalıyken teslim düzene TAŞINIR. Düz düzende (varsayılan) hiçbir şey değişmez."""
+    """Project folder layout (apps/devops/docs): an LLM delivery is VALIDATED (a non-conforming path is REJECTED, with a suggested path); the template engine, server-side steps and
+    when `enforce` is off the delivery is MOVED to the layout. In the flat layout (default) nothing changes."""
     lay = LAY.layout_of(hub)
     if record.kind != "meeting" and run.engine != "template" and not handler.server_side:
-        # Kalıcı kural: Docker/compose dosyaları her düzen kipinde yalnızca devops/ altında (LLM teslimi reddedilir, öneri yolla)
+        # Permanent rule: Docker/compose files live only under devops/ in every layout mode (an LLM delivery is rejected, with a suggested path)
         pl = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
         bad_docker = LAY.docker_violations(lay, [ctx.r(f["path"]) for f in (pl.get("files") or []) if isinstance(f, dict) and f.get("path")])
         if bad_docker:
@@ -584,8 +584,8 @@ def _apply_layout(hub, run: PipelineRun, record: StepRecord, handler: StepHandle
     payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
     relocating = run.engine == "template" or handler.server_side or not lay.get("enforce")
     if relocating and record.kind == "phase" and record.order == 2 and isinstance(payload.get("verification"), dict):
-        # Şablonun kökte yazdığı doğrulama komutları ana uygulamanın klasöründe koşar (`cd apps/backend && ...`); LLM teslimine dokunulmaz:
-        # onun kökte yazdığı komutlar kullanım anında verify.adapt_saved_commands ile uyarlanır
+        # Verification commands the template writes at the root run in the main app's folder (`cd apps/backend && ...`); the LLM delivery is left untouched:
+        # commands it writes at the root are adapted at use time via verify.adapt_saved_commands
         payload["verification"] = LAY.prefix_verification(payload["verification"], LAY.app_folder(lay, "backend"))
     files = [f for f in (payload.get("files") or []) if isinstance(f, dict) and f.get("path")]
     if not files:
@@ -601,7 +601,7 @@ def _apply_layout(hub, run: PipelineRun, record: StepRecord, handler: StepHandle
 
 
 async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in: int = 0, tokens_out: int = 0) -> StepOutcome:
-    """Zarfı yorumlar, dosyaları yazar, olayları yayınlar, Jira DONE yapar ve onay kapısını değerlendirir."""
+    """Interprets the envelope, writes the files, publishes the events, marks Jira DONE and evaluates the approval gate."""
     record = run.current_step
     if record is None:
         return StepOutcome(status="RUN_COMPLETE", message=tx("Koşu zaten tamamlandı."))
@@ -611,10 +611,10 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     envelope = _apply_layout(hub, run, record, handler, ctx, envelope)
     result = handler.render(ctx, envelope)
 
-    # Bağımlılık denetimi (§7.4 madde 8): onaylı teknoloji / kayıtlı kütüphane dışı ekleme içeren teslim yazılmadan reddedilir
+    # Dependency check (§7.4 item 8): a delivery that adds a technology outside the approved ones / the registered library is rejected before being written
     violations = audit_dependencies(hub.tech_requirements(), ctx.project_dir, result.files)
     if violations:
-        await hub.request_tech_addition(violations)       # yönetici kararıyla zaten onaylı olanlar kütüphane kaydına işlenir (sorulmaz), kalanlar için soru açılır
+        await hub.request_tech_addition(violations)       # those already approved by the manager's decision are recorded in the library (not asked), a question is opened for the rest
         violations = [v for v in violations if not hub._decided_dependency(v["dependency"])]
     if violations:
         errs = [tx("Kayıtsız bağımlılık: '{dep}' ({file}) onaylı teknolojilerde ve mimarın kütüphane kaydında yok. "
@@ -624,7 +624,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         written = write_files(ctx.project_dir, result.files)
     except StepOutputError as e:
         if getattr(e, "secret_findings", None):
-            await _record_delivery_secret(hub, run, record, handler, e.secret_findings)     # G4: yazım anı sır bulgusu
+            await _record_delivery_secret(hub, run, record, handler, e.secret_findings)     # G4: secret finding at write time
         raise
     result.extra["files_written"] = written
     if record.kind in ("task", "fix") and (envelope.get("payload") or {}).get("delete"):
@@ -633,7 +633,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         result.summary = f"{result.summary} " + tx("[{n} dosya silindi]", n=len(deleted))
         await hub.record_task_audit(record.issue_id, handler.agent_id, "FILES_DELETED", notes=(tx("Silinen dosyalar: ") + ", ".join(deleted))[:280])
     lang_findings = LANGCHECK.check_files(ctx.lang, result.files) + LANGCHECK.check_texts(ctx.lang, {"summary": result.summary})
-    if lang_findings:                                                   # karışık dil: yalnızca uyarı (teslim reddedilmez)
+    if lang_findings:                                                   # mixed language: warning only (the delivery is not rejected)
         result.extra["language_warnings"] = lang_findings
         msg = LANGCHECK.warning_text(lang_findings)
         try:
@@ -647,18 +647,18 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         meeting = await MEET.deliver(hub, run, record, envelope.get("payload") or {}, ctx.project_dir)
         if record.work_type == "adhoc":
             from . import sprint_flow as SPF
-            await SPF.apply_adhoc(hub, run, record, envelope.get("payload") or {})     # G3 (§8.4): başlamamış işlerle yer değiştirme
+            await SPF.apply_adhoc(hub, run, record, envelope.get("payload") or {})     # G3 (§8.4): replacement with work that has not started
         result.extra["meeting_id"] = meeting["id"]
         result.summary = f"{result.summary} " + tx("[{id} · {n} karar, {m} soru]", id=meeting['id'], n=len(meeting['decision_ids']), m=len(meeting['question_ids']))
         if meeting.get("file"):
             result.artifacts.append({"name": os.path.basename(meeting["file"]), "path": meeting["file"], "type": "markdown", "content": ""})
     if record.kind == "meeting" or any(os.path.basename(str(w)).lower() == "architecture.md" for w in written):
-        from .doc_sync import sync_architecture       # mimar belgesi yazıldı ya da yeni karar/ADR çıkabilir: güncel karar durumu bölümünü yenile
+        from .doc_sync import sync_architecture       # the architect document was written or a new decision/ADR may result: refresh the current decisions section
         sync_architecture(hub, ctx.project_dir)
     payload = envelope.get("payload") or {}
     settings = hub.get_settings()
 
-    # Şartnameye özgü açık kararlar (PM adımı): soru setine eklenir; kapı bir sonraki LLM adımında açılır
+    # Open decisions specific to the spec (PM step): added to the question set; the gate opens at the next LLM step
     asked = payload.get("decisions_needed")
     if isinstance(asked, list) and asked:
         try:
@@ -666,16 +666,16 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         except Exception:
             pass
 
-    # PM'in notlardan çıkardığı teknoloji ipuçları (alıntısı notlarda doğrulanırsa kullanılır) ve mimarın kütüphane kaydı
+    # Technology hints the PM extracted from the notes (used if the quote is verified in the notes) and the architect's library registry
     if record.kind == "phase" and record.order == 1 and isinstance(payload.get("tech_extraction"), list):
         await hub.update_settings({"tech_extraction_hints": [h for h in payload["tech_extraction"] if isinstance(h, dict)][:30]})
     if record.kind == "phase" and record.order == 2 and isinstance(payload.get("libraries"), list):
         await hub.register_libraries(payload["libraries"])
 
-    # Mimar / DevOps doğrulama ve çalıştırma komutları önerir → proje ayarlarında saklanır (güvenli alt küme)
+    # Architect / DevOps propose verification and run commands → stored in the project settings (safe subset)
     proposed = sanitize_verification(payload.get("verification"))
     if proposed and G.sandbox(hub)["command_policy"] == "allowlist":
-        proposed = await _gate_proposed_commands(hub, run, record, proposed)     # liste dışı komut bir sorudur (§12 madde 1)
+        proposed = await _gate_proposed_commands(hub, run, record, proposed)     # a command outside the list is a question (§12 item 1)
     if proposed and record.kind == "phase" and record.order in (2, 8):
         merged = {**(settings.get("verification") or {}), **proposed}
         await hub.update_settings({"verification": merged})
@@ -685,7 +685,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     result.extra["manager_replies"] = await record_manager_replies(hub, run, record, handler, payload)
     handoff = list(payload.get("handoff") or envelope.get("handoff") or [])
     if isinstance(payload.get("screens"), list) and payload["screens"]:
-        # Frontend ekran sözleşmesi: ekranlar projeye yazılır, Tester'a "neler yapılabilir" devir notu bırakılır (E2E adımı Playwright + görüntü koşar)
+        # Frontend screen contract: screens are written to the project, a "what can be done" handoff note is left for the Tester (the E2E step runs Playwright + screenshots)
         from . import ui_screens as UIS
         saved = UIS.ingest(ctx.project_dir, payload["screens"])
         if saved:
@@ -693,10 +693,10 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
             result.extra["screens"] = saved
     await _record_handoffs(hub, run, record, handler, {**payload, "handoff": handoff}, result)
     if handler.agent_id == "QA" and isinstance(payload.get("bugs"), list) and payload.get("bugs"):
-        # G1: QA bulguları olay değil Jira'da BUG maddesi olur (sprint planı P0 hataları öne alır)
+        # G1: QA findings become BUG items in Jira rather than events (the sprint plan puts P0 bugs first)
         result.extra["bug_issues"] = await _create_bug_issues(hub, run, record, payload["bugs"])
 
-    # G7: QA'nın TEST_DESIGN teslimi → TC-n kimliği, <docs>/tests/TC-n.md, Jira TEST_CASE; belgeler commit'e girer
+    # G7: QA's TEST_DESIGN delivery → TC-n id, <docs>/tests/TC-n.md, Jira TEST_CASE; the documents go into the commit
     if record.kind == "task" and str(ctx.issue.get("work_type") or "") == "TEST_DESIGN" and result.status != "FAILED":
         design = await TST.ingest_design(hub, run, record, payload)
         result.extra["test_design"] = design
@@ -706,21 +706,21 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         result.summary = f"{result.summary} " + tx("✓ {n} test case: {ids}{more}.", n=len(design['created']), ids=', '.join(design['created'][:6]),
                                                    more='…' if len(design['created']) > 6 else '')
 
-    # Token muhasebesi (istemci tahmini yoksa metin uzunluğundan)
+    # Token accounting (from text length if the client gave no estimate)
     t_in = int(tokens_in or 0) or max(0, getattr(record, "prompt_chars", 0) // 4)
     t_out = int(tokens_out or 0) or result.tokens
     if run.engine == "mcp_client" and not int(tokens_out or 0):
-        t_out = max(1, len(json.dumps(payload, ensure_ascii=False)) // 4)   # bildirilmediyse teslim edilen yükün boyutundan (≈4 karakter/token)
+        t_out = max(1, len(json.dumps(payload, ensure_ascii=False)) // 4)   # if not reported, from the size of the delivered payload (≈4 characters/token)
     record.tokens_in, record.tokens_out = t_in, t_out
     if await DRV.check_task_tokens(hub, run, record):
         result.extra["token_limit"] = True
 
     record.artifacts = [a["path"] for a in result.artifacts]
 
-    # --- Sunucu tarafı doğrulama (sözdizimi → kurulum → lint → build → test) ve düzeltme döngüsü ---
+    # --- Server-side verification (syntax → install → lint → build → test) and the fix loop ---
     inserted = 0
     verification: Optional[Dict[str, Any]] = None
-    # Kanıtla kapanış (`payload.already_satisfied`): dosya teslimi yok; kanıt gösterilen testler sunucuca koşar (gerçek test + commit'li test dosyası)
+    # Closing with evidence (`payload.already_satisfied`): no file delivery; the server runs the tests shown as evidence (a real test + a committed test file)
     satisfied_tests = list(result.extra.get("satisfied_tests") or [])
     verify_paths = written or satisfied_tests
     if satisfied_tests and not written:
@@ -740,7 +740,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
                 result.status = "FAILED"
                 result.summary = f"{result.summary} " + tx("✗ Doğrulama {step} adımında kaldı; düzeltme hakkı bitti.", step=verification.get('failed_step'))
         elif verification.get("status") == "PASSED" and record.kind in ("task", "fix"):
-            # Doğrulama geçti: aynı görevin bekleyen düzeltme adımları (önceki başarısız denemelerden, ör. altyapı hatasından kalan) gereksiz
+            # Verification passed: pending fix steps of the same task (left over from earlier failed attempts, e.g. an infrastructure error) are unnecessary
             stale = [s for s in run.steps[run.cursor + 1:] if s.kind == "fix" and s.issue_id == record.issue_id and s.status == "PENDING"]
             if stale:
                 run.steps[:] = [s for s in run.steps if not any(s is x for x in stale)]
@@ -749,12 +749,12 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
                 await hub.record_task_audit(record.issue_id, "SYSTEM", "STALE_FIX_DROPPED",
                                             notes=tx("Doğrulama geçti; {n} bekleyen düzeltme adımı kaldırıldı.", n=len(stale)))
 
-    # --- SCM commit (doğrulama geçtiyse ya da doğrulama yoksa) ---
+    # --- SCM commit (if verification passed or there is no verification) ---
     if (handler.commit_after and settings.get("auto_commit", True) and written
             and (verification is None or verification.get("status") != "FAILED")):
         await commit_step(hub, run, record, handler, ctx)
 
-    # --- Tasarım teslimi tamlık denetimi: dosyalara bakılır (viewport/duyarlılık, durum bölümleri, uç kapsamı, akış haritası); eksik varsa düzeltme turu açılır ---
+    # --- Design delivery completeness check: the files are inspected (viewport/responsiveness, state sections, endpoint coverage, flow map); if anything is missing a fix round is opened ---
     concepts_turn = DC.count_wanted(hub, ctx.issue) > 0 and record.kind == "task"
     if concepts_turn:
         result.extra["concepts"] = DC.concepts_from_design(payload.get("design"), ctx.project_dir, ctx.r)
@@ -766,7 +766,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         redesign = bool(ctx.issue.get("redesign"))
         delivered = {str(w).replace("\\", "/").rsplit("/", 1)[-1] for w in written if "/design/screens/" in str(w).replace("\\", "/")}
         d_issues = DCK.check(ctx.project_dir, ctx.docs_root, payload.get("design") if isinstance(payload.get("design"), dict) else None,
-                             redesign=redesign, only=None if redesign else delivered)       # hedefli teslim: yalnızca yazdığı ekranlar denetlenir
+                             redesign=redesign, only=None if redesign else delivered)       # targeted delivery: only the screens it wrote are checked
         if d_issues:
             text = tx("Tasarım teslimi eksik: ") + " | ".join(d_issues[:12])
             synthetic = {"status": "FAILED", "failed_step": "design_check", "ran_install": False, "summary": text,
@@ -781,13 +781,13 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
             else:
                 result.summary = f"{result.summary} " + tx("⚠ Tasarım teslimi eksik kaldı; düzeltme hakkı bitti: ") + " | ".join(d_issues[:6])
                 result.extra["warnings"] = list(d_issues[:12])
-    # --- Ekran uyumu kabul kapısı: tasarımdan açılan ekran görevi, onaylı mockup ile çalışan ekran karşılaştırılmadan bitmiş sayılmaz (ajan beyanına değil tarayıcıya bakılır) ---
+    # --- Screen conformance acceptance gate: a screen task opened from the design is not considered done until the approved mockup is compared with the running screen (the browser is inspected, not the agent's claim) ---
     if (record.kind in ("task", "fix") and ctx.issue.get("design_screen") and not record.server_side and written and result.status != "FAILED"
             and not result.extra.get("fix_requested") and run.engine != "template" and settings.get("fidelity_gate", True)):
         from . import fidelity as FID
         try:
             gate = await FID.check_screen(hub, ctx.project_dir, ctx.docs_root, ctx.issue)
-        except Exception as e:                       # noqa: BLE001 — denetim altyapısı çökerse görev düşmez, not düşülür
+        except Exception as e:                       # noqa: BLE001 — if the check infrastructure crashes the task does not fail, a note is left
             gate = {"ran": False, "ok": None, "problems": [], "note": str(e)[:160]}
         if gate.get("ran") and gate.get("ok") is False:
             text = tx("Ekran uyumu kabul kapısı geçilmedi: ") + " | ".join(gate["problems"][:6])
@@ -805,7 +805,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
                 result.summary = f"{result.summary} " + tx("✗ Ekran mockup ile uyuşmuyor; düzeltme hakkı bitti, görev bitmiş sayılmaz: ") + " | ".join(gate["problems"][:4])
         elif gate.get("note"):
             result.summary = f"{result.summary} " + tx("(ekran uyumu denetlenemedi: {note})", note=gate["note"])
-    # --- Sır bulgusu ve sıkı DoD (§12 madde 4, §7.7): commit sonrası; ihlal düzeltme turu doğurur ---
+    # --- Secret finding and strict DoD (§12 item 4, §7.7): after the commit; a violation triggers a fix round ---
     if handler.verify_after and not record.server_side and verify_paths and result.status != "FAILED" and not result.extra.get("fix_requested"):
         violation = None
         if record.commit_status == "SECRET":
@@ -843,11 +843,11 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
                 result.status = "FAILED"
                 result.summary = f"{result.summary} " + tx("✗ {reason}; düzeltme hakkı bitti.", reason=violation[1][:160])
 
-    # --- G7: QA adımının doğrulaması (junit) bir TEST_RUN kaydeder: case başına sonuç, başarısız case → BUG ---
+    # --- G7: the QA step's verification (junit) records a TEST_RUN: a result per case, a failed case → BUG ---
     if record.kind == "phase" and record.order == 6 and result.status != "FAILED" and not result.extra.get("fix_requested"):
         try:
             test_run = await TST.record_run(hub, sprint=record.sprint, source="QA", project_dir=ctx.project_dir)
-        except Exception:                                  # test yönetimi QA adımını düşürmez
+        except Exception:                                  # test management does not fail the QA step
             test_run = None
         if test_run:
             result.extra["test_run"] = test_run["id"]
@@ -857,12 +857,12 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     await hub.update_agent_metric(handler.agent_id, tokens_in=t_in, tokens_out=t_out, active_file=result.files[0]["path"] if result.files else None,
                                   status=agent_status)
     if result.extra.get("fix_requested"):
-        # Düzeltmeyi üstlenecek ajan (QA testleri kalınca geliştirici) kartta 'BUG_FIX' görünsün
+        # so that the agent taking over the fix (the developer, once the QA tests remain) shows as 'BUG_FIX' on the card
         fix_rec = run.steps[run.cursor + 1] if run.cursor + 1 < len(run.steps) else None
         if fix_rec is not None and fix_rec.kind == "fix":
             await hub.set_agent_status(fix_rec.role, "BUG_FIX", what_doing=tx("Düzeltme bekliyor: #{n} {title}", n=record.order, title=ctx.title))
 
-    record.status = "FAILED" if result.status == "FAILED" else "DONE"     # G1: başarısız adım kayıtta da FAILED görünür (koşu sürer)
+    record.status = "FAILED" if result.status == "FAILED" else "DONE"     # G1: a failed step also shows as FAILED in the record (the run continues)
     record.finished_at = datetime.now(timezone.utc).isoformat()
     record.summary = result.summary
     record.action = result.action
@@ -871,7 +871,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     last_order = max(o for o in run.orders if o <= 10) if any(o <= 10 for o in run.orders) else record.order
     issue_status = "IN_PROGRESS" if result.extra.get("fix_requested") else "DONE"
     if run.mode == "sprint" and result.status == "FAILED" and not result.extra.get("fix_requested") and record.kind in ("task", "fix"):
-        issue_status = "IN_PROGRESS"   # sprint kapanışı FIX_LIMIT ile taşır; Jira'da DONE görünmez (A3)
+        issue_status = "IN_PROGRESS"   # sprint close carries it over with FIX_LIMIT; it does not show as DONE in Jira (A3)
     if record.kind == "rescope":
         issue_status = "BACKLOG"
     if record.kind not in ("plan", "close", "meeting", "review", "diagnose"):
@@ -891,7 +891,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
             details=tx("Tamamlandı: {title}", title=ctx.title) if issue_status == "DONE" else tx("Düzeltme bekliyor: {title}", title=ctx.title),
         )
 
-    # --- Backlog genişletme (mimari adımı) ve UAT iyileştirme turu (PO adımı) ---
+    # --- Backlog expansion (architecture step) and the UAT improvement round (PO step) ---
     if run.mode == "sprint" and record.kind == "phase" and record.order == 1:
         result.extra["intake_created"] = await expand_intake(hub, run, record, payload)
     if record.kind in ("phase", "structure") and record.order == 2:
@@ -900,7 +900,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         await _apply_rescope(hub, run, record, payload)
     if isinstance(payload.get("preview"), dict) and record.kind in ("task", "fix", "phase"):
         from . import preview as _PV
-        saved = await _PV.save(hub, payload["preview"])           # DevOps önizleme tanımı teslim etti
+        saved = await _PV.save(hub, payload["preview"])           # DevOps delivered the preview definition
         result.extra["preview"] = saved.get("status")
         if saved.get("status") == "SAVED":
             result.summary = f"{result.summary} " + tx("Önizleme tanımı kaydedildi; panodan başlatılabilir.")
@@ -910,11 +910,11 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     if record.kind == "task" and (record.work_type == "DESIGN" or str(ctx.issue.get("work_type") or "") == "DESIGN") and isinstance(payload.get("design"), dict):
         src_url = str(payload["design"].get("source_url") or "").strip()
         if src_url:
-            await hub.update_settings({"claude_design_url": src_url})        # geçerli bir claude.ai bağlantısıysa kaydolur (update_settings süzer)
+            await hub.update_settings({"claude_design_url": src_url})        # saved if it is a valid claude.ai link (update_settings filters)
             if hub.get_settings().get("claude_design_url") == src_url:
                 result.extra["claude_design_url"] = src_url
     if record.kind == "task" and str(ctx.issue.get("work_type") or "") == "DESIGN" and result.status != "FAILED" and isinstance(payload.get("design"), dict):
-        result.extra["design_screen_tasks"] = await expand_design_screens(hub, ctx.issue, payload["design"])      # tasarımdaki her ekran için frontend görevi
+        result.extra["design_screen_tasks"] = await expand_design_screens(hub, ctx.issue, payload["design"])      # a frontend task for every screen in the design
     if record.kind == "task" and (record.work_type == "DECISION_PLAN" or str(ctx.issue.get("work_type") or "") == "DECISION_PLAN") and result.status != "FAILED":
         inserted += await expand_decision_plan(hub, run, record, payload)
     if record.kind == "phase" and record.order == 9 and run.mode == "sprint" and record.sprint and Q.strict(hub):
@@ -925,7 +925,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     elif record.kind == "phase" and record.order == 9 and result.status == "FAILED":
         inserted += await expand_improvements(hub, run, record, payload)
     if record.kind == "phase" and record.order == 9 and result.status == "FAILED":
-        # PO UAT'yi reddetti (kendi kararı ya da sunucunun kanıt denetimi): kabul edilmeyen teslim Jira'da DONE kalamaz ve yönetici onayında DONE'a çevrilemez
+        # PO rejected the UAT (its own decision or the server's evidence check): a delivery that is not accepted cannot stay DONE in Jira nor be turned into DONE on manager approval
         issue_status = "IN_PROGRESS"
         record.action, record.summary = result.action, result.summary
         await hub.update_jira_issue(record.issue_id, {"status": "IN_PROGRESS", "audit_action": "UAT_REJECTED", "audit_notes": result.summary[:280]})
@@ -939,15 +939,15 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     if inserted:
         hub.mark_dirty()
     if run.mode == "sprint":
-        # Dinamik tasarım işi: arayüz işi belirdiği anda (bu adımın sonunda) tasarım yoksa Jira'ya DESIGN görevi düşer; yönetici "Önce yap" ile hemen çalıştırabilir
+        # Dynamic design work: when UI work appears (at the end of this step) and there is no design, a DESIGN task lands in Jira; the manager can run it immediately with "Do first"
         try:
             from . import sprint_flow as _SPF
             design = await _SPF.ensure_design_task(hub)
             if design:
                 result.extra["design_task"] = design["issue_id"]
             from . import hierarchy as _H
-            await _H.link_recent_orphans(hub)               # yeni oluşan bağsız işler en uygun hikâye/epiğe bağlanır
-        except Exception:                                  # tasarım görevi açılamaması adımı düşürmez
+            await _H.link_recent_orphans(hub)               # newly created unlinked items are linked to the best-fitting story/epic
+        except Exception:                                  # failing to open the design task does not fail the step
             pass
 
     if run.mode == "sprint" and record.sprint:
@@ -964,9 +964,9 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
             result.extra["warnings"] = [*(result.extra.get("warnings") or []),
                                         tx("Teslim, revize öncesindeki teslimle %{pct} aynı: ajan talimatı uygulamamış olabilir. Çakışma sorusu açıldı.", pct=int(round(ratio * 100)))]
             await CF.raise_instruction_conflict(hub, run, record, ratio)
-            decision = "WAIT"                 # çakışmada ilerlenmez: yönetici karar verir
+            decision = "WAIT"                 # no progress on conflict: the manager decides
     if result.extra.get("concepts") and DC.current_choice(hub) is None and result.status != "FAILED" and run.engine != "template":
-        decision = "WAIT"                     # konsept seçilmeden adım kapanmaz (otomatik kipte de)
+        decision = "WAIT"                     # the step does not close until a concept is chosen (even in auto mode)
     if decision == "NOTE":
         info = {**_step_info(hub, run, record, handler, result, ctx), "critical": handler.critical}
         await hub.record_task_audit(
@@ -982,7 +982,7 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         run.status = "WAITING_APPROVAL"
         record.status = "WAITING_APPROVAL"
         if issue_status == "DONE" and record.kind not in _NO_ISSUE_KINDS:
-            # Teslim bitti ama yönetici onayı bekliyor: Jira'da "In Review" (onayda DONE olur)
+            # Delivery finished but waiting for manager approval: "In Review" in Jira (becomes DONE on approval)
             await hub.update_jira_issue(record.issue_id, {"status": "IN_REVIEW", "audit_action": "AWAITING_APPROVAL",
                                                           "audit_notes": tx("Adım #{n} yönetici onayı bekliyor.", n=record.order)})
         await hub.broadcast({"type": "STEP_WAITING_APPROVAL", "step_info": hub.pending_step_approval})
@@ -995,10 +995,10 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
 
 
 async def run_server_step(hub, run: PipelineRun) -> StepOutcome:
-    """Sunucu tarafında koşan adımlar (5 handshake, 7 gerçek Playwright): şablon çıktısı + finish_step."""
+    """Steps that run on the server side (5 handshake, 7 real Playwright): template output + finish_step."""
     record = run.current_step
     if record.kind in ("plan", "close"):
-        from . import sprint_flow as SPF   # sprint planı / kapanışı: Jira maddesi olmayan sunucu akış adımları
+        from . import sprint_flow as SPF   # sprint plan / close: server flow steps that have no Jira item
         return await (SPF.run_plan_step if record.kind == "plan" else SPF.run_close_step)(hub, run, record)
     handler = handler_for(hub, record)
     e2e_result = None
@@ -1012,7 +1012,7 @@ async def run_server_step(hub, run: PipelineRun) -> StepOutcome:
 
 
 def detect_run_candidates(project_dir: str) -> List[str]:
-    """Projedeki package.json `start` betiklerinden olası çalıştırma komutları (E2E yapılandırması eksikken kullanıcıya öneri)."""
+    """Possible run commands from the project's package.json `start` scripts (a suggestion for the user when the E2E configuration is missing)."""
     out: List[str] = []
     base = Path(project_dir)
     try:
@@ -1027,10 +1027,10 @@ def detect_run_candidates(project_dir: str) -> List[str]:
 
 
 async def open_fidelity_tasks(hub, report: Dict[str, Any]) -> List[str]:
-    """Ekran uyumu denetiminde eşik altı kalan ekranlar için (açık uyum görevi yoksa) "Ekran uyumu" görevi açar ve sprint kuyruğunda öne alır."""
+    """Opens a "Screen conformance" task (if there is no open conformance task) for screens that fall below the threshold in the conformance check, and puts it first in the sprint queue."""
     ordered = sorted([i for i in hub.jira_issues.values() if i.get("design_screen") and not i.get("deleted")], key=lambda x: int(x.get("order", 0) or 0))
     by_sid: Dict[str, Dict[str, Any]] = {}
-    for i in ordered:                              # ekranın ilk (asıl) görevi; sonrakiler uyum görevleridir
+    for i in ordered:                              # the screen's first (main) task; the later ones are conformance tasks
         by_sid.setdefault(str(i["design_screen"]), i)
     open_redo = {str(i["design_screen"]) for i in ordered if by_sid[str(i["design_screen"])]["id"] != i["id"] and i.get("status") != "DONE"}
     made: List[str] = []
@@ -1062,7 +1062,7 @@ async def open_fidelity_tasks(hub, report: Dict[str, Any]) -> List[str]:
 
 
 def _commit_files(hub, issue_id: str) -> List[str]:
-    """Maddenin commit'lerinde gerçekten değişen dosya yolları (git); commit yoksa boş."""
+    """File paths actually changed in the item's commits (git); empty if there are no commits."""
     import subprocess
     from .proc import hidden
     from .scm import commits_by_issue
@@ -1078,8 +1078,8 @@ def _commit_files(hub, issue_id: str) -> List[str]:
 
 
 async def reopen_screen_tasks(hub) -> List[str]:
-    """Bitmiş ama arayüz kaynağı (tsx/css) teslim etmemiş ekran görevleri için "Ekran uyumu" takip görevi açar ve çalışan sprinte öne alır
-    (bitmiş kaydın sprinti/durumu bozulmaz; eski saha hatası: ekran görevi yalnızca sözleşme yazıp mockup'ı uygulamadan kapanıyordu)."""
+    """Opens a "Screen conformance" follow-up task for finished screen tasks that did not deliver UI source (tsx/css) and puts it first in the running sprint
+    (the finished record's sprint/status is not disturbed; old field bug: a screen task closed after writing only the contract without implementing the mockup)."""
     from . import jira_plus as JPL
     ui_ext = (".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss")
     firsts: Dict[str, str] = {}
@@ -1090,7 +1090,7 @@ async def reopen_screen_tasks(hub) -> List[str]:
     for src in sorted([i for i in hub.jira_issues.values() if i.get("design_screen") and i["id"] in firsts.values() and not i.get("deleted")], key=lambda x: int(x.get("order", 0) or 0)):
         if src.get("status") != "DONE" or src["id"] in redone:
             continue
-        if any(str(a).lower().endswith(ui_ext) for a in _commit_files(hub, src["id"])):      # gerçekten değişen dosyalar (aynı içeriği yeniden yazmak değişiklik sayılmaz)
+        if any(str(a).lower().endswith(ui_ext) for a in _commit_files(hub, src["id"])):      # files actually changed (rewriting the same content does not count as a change)
             continue
         order = max([int(i.get("order", 0) or 0) for i in hub.jira_issues.values()] or [0]) + 1
         iid = f"JIRA-{order}"
@@ -1113,8 +1113,8 @@ async def reopen_screen_tasks(hub) -> List[str]:
 
 
 async def expand_design_screens(hub, design_issue: Dict[str, Any], design: Dict[str, Any]) -> List[str]:
-    """Teslim edilen tasarımdaki her ekran (`design.screens[]`) için bir FRONTEND_DEV görevi açar: mockup'a uygun uygulama + ekran sözleşmesi.
-    Aynı ekran için görev varsa tekrar açılmaz. Görevler tasarım işine bağlıdır (onaylı tasarımdan önce başlamaz); akış haritası (`flows.md`) görev açıklamasına girer."""
+    """Opens a FRONTEND_DEV task for every screen (`design.screens[]`) in the delivered design: implementation matching the mockup + screen contract.
+    Not reopened if a task exists for the same screen. Tasks depend on the design work (they do not start before the approved design); the flow map (`flows.md`) goes into the task description."""
     existing = {str(i.get("design_screen") or "") for i in hub.jira_issues.values() if i.get("design_screen")}
     flows = [f for f in (design.get("flows") or []) if isinstance(f, dict)]
     made: List[str] = []
@@ -1141,7 +1141,7 @@ async def expand_design_screens(hub, design_issue: Dict[str, Any], design: Dict[
         existing.add(sid)
     if made:
         SP.adopt_manual_tasks(hub)
-        try:                    # onaylanan tasarım = uygulama emri: ekran görevleri çalışan sprinte, geçerli adımdan hemen sonra (ilk ekran en önde) alınır
+        try:                    # approved design = implementation order: screen tasks go into the running sprint right after the current step (the first screen at the front)
             from . import sprint_flow as SPF
             for iid in reversed(made):
                 await SPF.expedite_issue(hub, iid, "now")
@@ -1152,8 +1152,8 @@ async def expand_design_screens(hub, design_issue: Dict[str, Any], design: Dict[
 
 async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, Any]:
     """
-    Adım 7: `verification.run` + `health_url` varsa uygulamayı gerçekten başlatır, sağlık adresini bekler,
-    Playwright'ı o uygulamaya karşı koşar ve süreci kapatır. Yoksa `e2e_target_url` ayarına (o da yoksa panoya) düşer.
+    Step 7: if `verification.run` + `health_url` exist, actually starts the app, waits for the health address,
+    runs Playwright against that app and shuts the process down. If they do not exist it falls back to the `e2e_target_url` setting (and to the dashboard if that is missing too).
     """
     from urllib.parse import urlsplit
     from .playwright_tester import run_playwright_e2e_tests
@@ -1168,7 +1168,7 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
     explicit_target = str(settings.get("e2e_target_url") or "").strip()
     can_launch = bool(run_cmd and health and settings.get("auto_verify", True))
     if not can_launch and not explicit_target:
-        # G1: hedef uygulama yoksa E2E panoyu (ya da başka bir şeyi) test edip "geçti" demez: FAILED (APP_NOT_CONFIGURED)
+        # G1: if there is no target app, E2E does not test the dashboard (or anything else) and report "passed": FAILED (APP_NOT_CONFIGURED)
         why = (tx("auto_verify kapalı: uygulama sunucu tarafından başlatılamaz") if (run_cmd and health) else
                tx("verification.run ve health_url tanımlı değil (mimar/DevOps teslimi ya da model penceresi 0c)"))
         hints = detect_run_candidates(project_dir_for(hub, run))
@@ -1216,7 +1216,7 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
     client_app = None
     client_run, client_url = ver.get("client_run"), ver.get("client_url")
     if client_run and client_url and settings.get("auto_verify", True):
-        # Web arayüzü ayrı bir süreçse (örn. Vite): backend ayaktayken arayüz de başlatılır ve ekran görüntüleri arayüz adresine alınır
+        # If the web UI is a separate process (e.g. Vite): the UI is started too while the backend is up, and screenshots are taken at the UI address
         await hub.record_event(
             trace_id=run.run_id, from_agent="DEVOPS", to_agent="E2E_TESTER", action="CLIENT_STARTING", status="IN_PROGRESS",
             payload={"order": 7, "run": client_run, "client_url": client_url},
@@ -1228,7 +1228,7 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
     try:
         ui_probe: Optional[int] = None
         if app is not None and not ver.get("app_url") and client_app is None:
-            # G1: uygulamanın kökünde arayüz var mı? (API-only iskelette kök 404 döner; bu bir kusur değil, UI duman testi uygulanamaz)
+            # G1: is there a UI at the app's root? (a skeleton with only an API returns 404 at the root; this is not a defect, the UI smoke test is not applicable)
             from .app_runner import _probe
             ui_probe = await asyncio.get_running_loop().run_in_executor(None, _probe, target)
         if ui_probe == 404:
@@ -1241,7 +1241,7 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
         else:
             e2e_result = await run_playwright_e2e_tests(target_url=target, test_scenario=scenario,
                                                         project_dir=project_dir_for(hub, run), project_id=run.project_id)
-        from .e2e_scenarios import run_scenarios      # QA'nın kabul kriterlerinden yazdığı senaryolar (varsa) aynı çalışan uygulamaya karşı koşar
+        from .e2e_scenarios import run_scenarios      # scenarios QA wrote from the acceptance criteria (if any) run against the same running app
         sc = await run_scenarios(project_dir_for(hub, run), target, project_id=run.project_id)
         if sc["status"] != "NONE":
             e2e_result["scenarios"] = sc
@@ -1250,11 +1250,11 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
                 e2e_result["status"] = "FAILED"
                 e2e_result["verdict"] = "SCENARIO_FAILED" if e2e_result.get("verdict") in (None, "NO_UI", "VERIFIED_FOR_PRODUCTION") else e2e_result.get("verdict")
                 if client_app is None and not ver.get("client_run") and not ver.get("app_url") and e2e_result["verdict"] == "SCENARIO_FAILED":
-                    # Arayüz senaryoları kaldı ama web arayüzü için çalıştırma ayarı yok: arayüz hiç başlatılmadı (kod hatası değil, yapılandırma eksiği)
+                    # UI scenarios remain but there is no run setting for the web UI: the UI was never started (a configuration gap, not a code error)
                     e2e_result["verdict"] = "CLIENT_NOT_CONFIGURED"
                     e2e_result["engine_error"] = tx("Arayüz senaryoları kaldı ve web arayüzü için verification.client_run / client_url tanımlı değil: arayüz hiç başlatılmadı.")
             elif e2e_result.get("status") == "SKIPPED" and e2e_result.get("verdict") == "NO_UI":
-                e2e_result["status"], e2e_result["verdict"] = "PASSED", "SCENARIOS_PASSED"     # UI yok ama QA senaryoları geçti: gerçek kanıt
+                e2e_result["status"], e2e_result["verdict"] = "PASSED", "SCENARIOS_PASSED"     # no UI but the QA scenarios passed: real evidence
             if record.sprint:
                 SP.ensure_state(hub).setdefault("e2e_evidence", {})[str(record.sprint)] = sc["ac_evidence"]
         try:
@@ -1264,7 +1264,7 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
                 perf = await asyncio.to_thread(TST.perf_smoke, health, cfg["perf_samples"], cfg["perf_p95_ms"])
             await TST.record_run(hub, sprint=record.sprint, source="E2E_TESTER", project_dir=project_dir_for(hub, run),
                                  scenarios=(sc["scenarios"] if sc["status"] != "NONE" else []), perf=perf)
-        except Exception:                                  # test yönetimi E2E sonucunu bozmasın
+        except Exception:                                  # test management must not break the E2E result
             pass
     finally:
         if client_app is not None:
@@ -1276,13 +1276,13 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
 
 
 # ---------------------------------------------------------------------------
-# Tam yaşam döngüsü: doğrulama, düzeltme turu, SCM commit, backlog ve UAT iyileştirme
+# Full lifecycle: verification, fix round, SCM commit, backlog and UAT improvement
 # ---------------------------------------------------------------------------
 VERIFY_HEARTBEAT_S = float(os.environ.get("VERIFY_HEARTBEAT_S", "20"))
 
 
 async def _heartbeat(run: PipelineRun, interval_s: float) -> None:
-    """Doğrulama/kurulum sürerken koşuya düzenli dokunur: süpürücü uzun bir test koşusunu 'terk edilmiş' saymaz."""
+    """Regularly touches the run during verification/installation: the sweeper does not count a long test run as 'abandoned'."""
     try:
         while True:
             await asyncio.sleep(interval_s)
@@ -1292,34 +1292,34 @@ async def _heartbeat(run: PipelineRun, interval_s: float) -> None:
 
 
 def python_isolation(hub) -> str:
-    """G1: proje bağımlılıkları nereye kurulur? 'venv' (projenin .fs-workspace/venv sanal ortamı, varsayılan) | 'host' (FS-SC yorumlayıcısı)."""
+    """G1: where are project dependencies installed? 'venv' (the project's .fs-workspace/venv virtual environment, default) | 'host' (the FS-SC interpreter)."""
     v = (hub.get_settings() or {}).get("python_isolation")
     return v if v in ("venv", "host") else "venv"
 
 
 def verification_commands(hub, project_dir: str) -> Dict[str, str]:
-    """Kayıtlı (mimar/DevOps/kullanıcı) komutlar + proje dosyalarından çıkarsananlar (kayıtlı olan kazanır).
-    Kayıtlı komut kökte koşacak biçimdeyse ama manifestler `apps/<uygulama>` altındaysa sunucunun çıkarsadığı `cd`'li komut kullanılır."""
+    """Registered commands (architect/DevOps/user) + those inferred from the project files (the registered one wins).
+    If the registered command is shaped to run at the root but the manifests are under `apps/<app>`, the server's inferred `cd` command is used."""
     return effective_commands(project_dir, python_isolation(hub), hub.get_settings().get("verification") or {}, LAY.app_roots(LAY.layout_of(hub)))
 
 
 def _fix_count(run: PipelineRun, issue_id: str, sprint: Optional[int] = None) -> int:
-    """Aynı maddenin düzeltme turu sayısı; sprint kipinde yalnızca aynı sprintin turları sayılır (taşınan iş yeni hak kazanır)."""
+    """Number of fix rounds for the same item; in sprint mode only rounds of the same sprint count (carried-over work earns a fresh allowance)."""
     return sum(1 for s in run.steps if s.issue_id == issue_id and s.kind == "fix" and s.sprint == sprint)
 
 
-FULL_VERIFY_EVERY = 5      # artımlı doğrulamada her bu kadar adımda bir tam paket (regresyon ağı)
+FULL_VERIFY_EVERY = 5      # in incremental verification, a full suite every this many steps (regression net)
 
 
 def use_incremental_verify(hub, run: PipelineRun, record: StepRecord, written: List[str]) -> bool:
-    """Artımlı (yalnızca değişen dosyaların testleri) doğrulama kullanılsın mı? Faz adımları, ilk doğrulama ve her 5. adım tam paket koşar."""
+    """Should incremental verification (tests of only the changed files) be used? Phase steps, the first verification and every 5th step run the full suite."""
     if str(hub.get_settings().get("verify_scope", "incremental")) != "incremental":
         return False
     if record.kind not in ("task", "fix") or not written:
         return False
     prior = [s for s in run.steps if s is not record and s.verification and (s.verification or {}).get("status") == "PASSED"]
     if not prior:
-        return False                                                       # ilk geçen doğrulama tam paket olsun (taban çizgisi)
+        return False                                                       # let the first passing verification be the full suite (baseline)
     streak = 0
     for s in reversed(prior):
         if (s.verification or {}).get("scope") == "incremental":
@@ -1331,10 +1331,10 @@ def use_incremental_verify(hub, run: PipelineRun, record: StepRecord, written: L
 
 async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext,
                       written: List[str]) -> Dict[str, Any]:
-    """Teslim sonrası doğrulamayı koşar, kaydı ve panoyu günceller."""
+    """Runs the post-delivery verification, updates the record and the dashboard."""
     commands = verification_commands(hub, ctx.project_dir)
     changed_only = use_incremental_verify(hub, run, record, written)
-    light = bool(hub.get_settings().get("verify_light", True))          # artımlı adımlarda build yok (her 5. adımda tam doğrulama koşar)
+    light = bool(hub.get_settings().get("verify_light", True))          # no build in incremental steps (full verification runs every 5th step)
     manifests = {"requirements.txt", "pyproject.toml", "package.json", "composer.json", "go.mod"}
     touched_manifest = any(os.path.basename(p) in manifests for p in written)
     do_install = bool(commands.get("install")) and (not run.install_done or touched_manifest)
@@ -1343,7 +1343,7 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
                          "commands": planned_commands(ctx.project_dir, commands, do_install, changed_only, written, light),
                          "scope": "incremental" if changed_only else "full", "files": written})
     sb = G.sandbox(hub)
-    hb = asyncio.create_task(_heartbeat(run, VERIFY_HEARTBEAT_S))     # G3: uzun doğrulama kalp atışını aşmasın (koşu ABANDONED olmaz)
+    hb = asyncio.create_task(_heartbeat(run, VERIFY_HEARTBEAT_S))     # G3: a long verification must not exceed the heartbeat (the run does not become ABANDONED)
     try:
         verification = await run_verification(ctx.project_dir, commands, files_written=written, do_install=do_install,
                                               sandbox=sb if sb["mode"] == "container" else None,
@@ -1353,7 +1353,7 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
     finally:
         hb.cancel()
     for r in verification.get("results", []):
-        # Eşleştirme tuzağı: verify.py çıktısı proje dilinde olabilir; dilden bağımsız ölçüt = SKIPPED + komut izin listesi dışında
+        # Matching trap: verify.py output may be in the project language; the language-independent criterion = SKIPPED + command outside the allow list
         if r.get("status") == "SKIPPED" and (str(r.get("output", "")).startswith("İzin listesi dışı") or not G.command_allowed(hub, str(r.get("cmd") or ""))[0]):
             await _ask_allow_command(hub, run, record, r["name"], r["cmd"], r["output"])
     if verification.get("ran_install"):
@@ -1386,14 +1386,14 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
 
 async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext,
                       verification: Dict[str, Any]) -> Optional[StepRecord]:
-    """Doğrulama başarısızsa aynı Jira maddesi için bir düzeltme adımı ekler (tur sınırı dolmadıysa)."""
+    """If verification fails, adds a fix step for the same Jira item (unless the round limit is reached)."""
     max_rounds = int(hub.get_settings().get("max_fix_rounds", 2) or 0)
     if record.sprint and (hub.jira_issues.get(record.issue_id) or {}).get("token_limit_sprint") == record.sprint:
-        return None      # görev kendi token sınırını aştı: durdurulur, sprint kapanışında yeniden kapsamlanmak üzere taşınır
+        return None      # the task exceeded its own token limit: it is stopped and carried over to be re-scoped at sprint close
     from . import stuck as ST
     other = ST.foreign_failure(run, record, verification)
     if other is not None:
-        # Düşen test başka işin (ör. #82 backend paketi) kırığı: bu görevin düzeltme turu harcanmaz, yönetici sorulmaz; iş sprint kapanışında taşınır
+        # The failing test is a break from other work (e.g. the #82 backend package): this task's fix round is not spent, the manager is not asked; the work is carried over at sprint close
         await hub.record_task_audit(record.issue_id, "SYSTEM", "BLOCKED_BY_OTHER_TASK",
                                     notes=tx("Doğrulama başka işte ({other}) kırılan testte düştü; bu işin düzeltme turu harcanmadı, iş taşınacak.", other=other.issue_id))
         if record.sprint:
@@ -1405,7 +1405,7 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
     if run.mode == "sprint" and record.sprint and record.error_sig:
         prev = next((s for s in reversed(run.steps[:run.cursor]) if s.issue_id == record.issue_id and s.sprint == record.sprint and s.error_sig), None)
         if prev is not None and prev.error_sig == record.error_sig:
-            # §12 madde 6: aynı hata imzası art arda iki turda görüldü → kalan turlar harcanmaz, iş mimara döner (yeniden kapsamlama)
+            # §12 item 6: the same error signature seen in two consecutive rounds → remaining rounds are not spent, the work returns to the architect (re-scoping)
             await hub.record_task_audit(record.issue_id, "SYSTEM", "SAME_ERROR_LOOP",
                                         notes=tx("Aynı hata imzası ({sig}) art arda iki turda görüldü; kalan düzeltme turları harcanmadı, iş yeniden kapsamlanmak üzere taşınacak.", sig=record.error_sig))
             await hub.update_jira_issue(record.issue_id, {"fix_limit_sprint": record.sprint, "audit_action": "CARRY_CANDIDATE",
@@ -1427,7 +1427,7 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
         return None
     role = handler.agent_id
     if role not in ("BACKEND_DEV", "FRONTEND_DEV", "DEVOPS"):
-        # QA/doküman adımlarının testleri kalınca düzeltme geliştiriciye gider
+        # if the QA/doc steps' tests remain, the fix goes to the developer
         lay = LAY.layout_of(hub)
         fe_dirs = ("frontend/", "web/", "client/", "app/") + (tuple(f"{lay['apps_dir']}/{v}/" for k, v in lay["roles"].items() if k != "backend") if LAY.is_apps(lay) else ())
         fe = any(p.startswith(fe_dirs) for p in ctx.run.files_written())
@@ -1453,7 +1453,7 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
 
 
 async def commit_step(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext) -> Optional[str]:
-    """SCM ajanı: teslimi git'e commit'ler; sonucu kayda, denetim izine ve panoya yazar."""
+    """SCM agent: commits the delivery to git; writes the result to the record, the audit trail and the dashboard."""
     message = SCM.commit_message(record.kind, record.issue_id, ctx.title, record.fix_round)
     res = await SCM.commit_all(ctx.project_dir, message)
     record.commit_status = res["status"]
@@ -1487,14 +1487,14 @@ def _next_jira_order(hub) -> int:
 
 
 def _norm_title(title: Any) -> str:
-    """Başlık karşılaştırma anahtarı: küçük harf, boşluklar tek, 'sprint N' → 'sprint #' (her sprintte yeniden açılan aynı bulgu aynı anahtara düşer)."""
+    """Title comparison key: lowercase, single spaces, 'sprint N' → 'sprint #' (the same finding reopened every sprint maps to the same key)."""
     import re as _re
     return _re.sub(r"(?i)sprint\s*\d+", "sprint #", " ".join(str(title or "").lower().split()))
 
 
 def _open_duplicate(hub, task: Dict[str, Any], origin: str) -> Optional[Dict[str, Any]]:
-    """Aynı (normalize) başlıkla AÇIK bir iş varsa onu; ya da aynı başlıkla ikiden fazla kez BİTMİŞ iş varsa (kapanıp yeniden açılan bulgu: sonsuz döngü işareti) en yenisini döner.
-    Yönetici, tasarımcı ve elle açılan işler muaftır."""
+    """Returns the OPEN item with the same (normalized) title; or, if there are more than two FINISHED items with the same title (a finding that closes and reopens: an infinite-loop sign), the newest.
+    Manager, designer and manually opened items are exempt."""
     if str(origin or "").upper() in ("MANAGER", "DESIGNER", "HUMAN"):
         return None
     key = _norm_title(task.get("title"))
@@ -1511,7 +1511,7 @@ def _open_duplicate(hub, task: Dict[str, Any], origin: str) -> Optional[Dict[str
 
 
 def _done_duplicate(hub, task: Dict[str, Any], origin: str) -> Optional[Dict[str, Any]]:
-    """Mimar/karar bölümü yeni görev önerir ama aynı başlıklı iş zaten DONE ise o kaydı döner (benzerlik >= 0.88; yalnızca TASK, silinmemiş, ARCHITECT/DECISION kaynağı)."""
+    """The architect/decision section proposes a new task but an item with the same title is already DONE: returns that record (similarity >= 0.88; TASK only, not deleted, ARCHITECT/DECISION source)."""
     if origin not in ("ARCHITECT", "DECISION") or str(task.get("work_type") or "") in ("DESIGN", "BUG"):
         return None
     import difflib
@@ -1529,9 +1529,9 @@ def _done_duplicate(hub, task: Dict[str, Any], origin: str) -> Optional[Dict[str
 
 async def _create_task_issues(hub, run: PipelineRun, tasks: List[Dict[str, Any]], parent_id: str, origin: str,
                               issue_type: str = "TASK") -> List[StepRecord]:
-    """Backlog görevlerini Jira'ya yazar ve koşuya eklenecek adım kayıtlarını üretir."""
+    """Writes the backlog tasks to Jira and produces the step records to add to the run."""
     from . import goals as GL
-    if GL.blocks_new_work(hub, origin):             # açık yönetici hedefi varken mimar/PO/karar bölümü yeni iş açmaz
+    if GL.blocks_new_work(hub, origin):             # no new work from the architect/PO/decision section while an open manager goal exists
         await hub.record_task_audit(parent_id, origin, "GOAL_BLOCKED_NEW_WORK",
                                     notes=tx("Açık hedef varken {n} yeni görev açılmadı: {titles}", n=len(tasks), titles="; ".join(str(t.get("title")) for t in tasks)[:200]))
         return []
@@ -1541,14 +1541,14 @@ async def _create_task_issues(hub, run: PipelineRun, tasks: List[Dict[str, Any]]
     lay, docs_root = LAY.layout_of(hub), hub_docs_path(hub, "")
     for t in tasks:
         dup = _done_duplicate(hub, t, origin) or _open_duplicate(hub, t, origin)
-        if dup:                                      # aynı işin açık ya da bitmiş kaydı var: yeni görev/adım açılmaz (bağımlılıklar mevcut kayda çözülür)
+        if dup:                                      # an open or finished record of the same work exists: no new task/step is opened (dependencies resolve to the existing record)
             key_to_issue[t["task_key"]] = dup["id"]
             await hub.record_task_audit(dup["id"], origin, "DUPLICATE_SKIPPED",
                                         notes=tx("Aynı işi tarif eden yeni görev açılmadı: {title}", title=str(t.get("title"))[:160]))
             continue
         issue_id = f"JIRA-{order}"
         deps = [key_to_issue.get(d, d) for d in t.get("depends_on", [])]
-        # A3: görev anahtarını LLM değil sunucu verir ve proje genelinde artar (LLM'in numarası yalnızca bağımlılık çözmek içindir)
+        # A3: the server, not the LLM, issues the task key and it increases project-wide (the LLM's number is only for resolving dependencies)
         task_key = SP.next_key(hub, "UAT" if origin == "PO" else "T")
         story = hub.jira_issues.get(t.get("story_ref") or "")
         parent = story["id"] if story and str(story.get("kind", "")).lower() == "story" else parent_id
@@ -1572,7 +1572,7 @@ _BUG_PRIORITY = {"CRITICAL": "P0", "HIGH": "P0", "MEDIUM": "P1", "LOW": "P2"}
 
 
 async def _create_bug_issues(hub, run: PipelineRun, record: StepRecord, bugs: List[Any]) -> List[str]:
-    """G1: QA'nın `bugs[]` bulgularını Jira BUG maddesine çevirir (önem → öncelik, origin QA, yeniden üretim/çözüm notu). Aynı başlık tekrar açılmaz."""
+    """G1: turns QA's `bugs[]` findings into Jira BUG items (severity → priority, origin QA, repro/fix note). The same title is not reopened."""
     existing = {str(i.get("title") or "").strip().lower() for i in hub.jira_issues.values()}
     tasks: List[Dict[str, Any]] = []
     for b in bugs[:20]:
@@ -1607,8 +1607,8 @@ async def _create_bug_issues(hub, run: PipelineRun, record: StepRecord, bugs: Li
 
 
 async def fail_step_without_output(hub, run: PipelineRun, record: StepRecord, errors: List[str]) -> StepOutcome:
-    """G1: geçerli çıktı alınamadı ve şablon yedeği kapalı: yer tutucu ÜRETİLMEZ; adım FAILED olur, koşu sonraki adımla sürer
-    (sprint kipinde iş kapanışta FIX_LIMIT ile taşınır ve yeniden kapsamlanır)."""
+    """G1: no valid output was obtained and the template fallback is off: a placeholder is NOT produced; the step becomes FAILED, the run continues with the next step
+    (in sprint mode the work is carried over with FIX_LIMIT at close and re-scoped)."""
     record.status = "FAILED"
     record.finished_at = datetime.now(timezone.utc).isoformat()
     record.action = "LLM_OUTPUT_FAILED"
@@ -1627,7 +1627,7 @@ async def fail_step_without_output(hub, run: PipelineRun, record: StepRecord, er
     await hub.set_agent_status(record.role, "ERROR")
     if record.kind in ("task", "fix") and run.mode == "sprint":
         from . import stuck as ST
-        await ST.raise_question(hub, run, record, "step_failed", str((errors or ["?"])[0])[:200])      # yöneticiye seçenekli soru: böl / atla / yönerge yaz
+        await ST.raise_question(hub, run, record, "step_failed", str((errors or ["?"])[0])[:200])      # a question with options to the manager: split / skip / write a directive
     run.touch()
     await advance_run(hub, run)
     return StepOutcome(status="RUN_COMPLETE" if run.is_terminal else "NEXT",
@@ -1635,7 +1635,7 @@ async def fail_step_without_output(hub, run: PipelineRun, record: StepRecord, er
 
 
 async def expand_backlog(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> int:
-    """Mimarın backlog'unu Jira görevlerine çevirir; koşu devam ediyorsa görev adımlarını el sıkışma (5) adımından önce ekler."""
+    """Turns the architect's backlog into Jira tasks; if the run is ongoing, adds the task steps before the handshake (5) step."""
     if run.mode == "sprint":
         return await expand_backlog_sprint(hub, run, record, payload)
     settings = hub.get_settings()
@@ -1664,14 +1664,14 @@ async def expand_backlog(hub, run: PipelineRun, record: StepRecord, payload: Dic
 
 
 async def expand_improvements(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> int:
-    """PO reddi: `improvements[]` görevleri + QA (6) ve PO (9) adımlarının yeni turu koşuya eklenir (tur sınırı dahilinde)."""
+    """PO rejection: the `improvements[]` tasks + a new round of the QA (6) and PO (9) steps are added to the run (within the round limit)."""
     settings = hub.get_settings()
     max_rounds = int(settings.get("max_uat_rounds", 1) or 0)
     tasks = normalize_improvements(payload.get("improvements"), custom_roles=AR.routing_roles(hub))
     if not tasks:
         return 0
     if run.mode == "sprint":
-        # Sprint kapsamı taahhütten sonra değişmez: iyileştirmeler backlog'a (origin=UAT) yazılır, sonraki sprintin adayıdır (§7.6 sıra 3)
+        # Sprint scope does not change after the commitment: improvements are written to the backlog (origin=UAT) and are a candidate for the next sprint (§7.6 order 3)
         await _create_task_issues(hub, run, tasks, parent_id=record.issue_id, origin="PO", issue_type="FEATURE")
         sp = SP.get_sprint(hub, record.sprint) if record.sprint else None
         if sp is not None:
@@ -1707,7 +1707,7 @@ async def expand_improvements(hub, run: PipelineRun, record: StepRecord, payload
 
 
 # ---------------------------------------------------------------------------
-# İlerleme ve onay kararları
+# Progress and approval decisions
 # ---------------------------------------------------------------------------
 async def advance_run(hub, run: PipelineRun):
     run.approval_token = None
@@ -1719,7 +1719,7 @@ async def advance_run(hub, run: PipelineRun):
 
 
 def needs_decisions(hub, run: PipelineRun, record: StepRecord) -> bool:
-    """Tasarım/kod adımlarına (order >= 2, LLM) geçmeden teknoloji kararları alınmış olmalı."""
+    """Technology decisions must have been made before moving on to design/code steps (order >= 2, LLM)."""
     if record is None or record.order < 2:
         return False
     try:
@@ -1727,12 +1727,12 @@ def needs_decisions(hub, run: PipelineRun, record: StepRecord) -> bool:
             return False
     except Exception:
         return False
-    # F2 (§7.4): kapı yalnızca yönetici onayıyla kapanır; onay modu, AUTO_ALL ve önceden dolu tech_decisions kapıyı geçirmez
+    # F2 (§7.4): the gate closes only with manager approval; approval mode, AUTO_ALL and pre-filled tech_decisions do not let it through
     return not hub.tech_requirements_approved()
 
 
 async def ensure_decisions(hub, run: PipelineRun, record: StepRecord) -> Optional[str]:
-    """Gerekirse teknoloji kapısını açar ve token döner. Hiçbir onay modunda atlanmaz."""
+    """Opens the technology gate if needed and returns the token. Not skipped in any approval mode."""
     if record is None or record.order < 2:
         return None
     try:
@@ -1740,7 +1740,7 @@ async def ensure_decisions(hub, run: PipelineRun, record: StepRecord) -> Optiona
             return None
     except Exception:
         return None
-    # Yeni not / yeni soru geldiyse farkı işle (§7.4 madde 9): onaylı kalem yeni notla çelişirse yeniden sorulur
+    # If a new note / new question arrived, process the difference (§7.4 item 9): an approved item that conflicts with the new note is asked again
     requirements = await hub.ensure_tech_requirements(project_dir_for(hub, run))
     if hub.tech_requirements_approved():
         return None
@@ -1808,7 +1808,7 @@ async def finalize_run(hub, run: PipelineRun, status: Optional[str] = None, reas
 
 
 async def _start_followup(hub, project_id: str) -> None:
-    """Koşu sürerken kuyruğa giren yüklemeler için tek bir ardıl değerlendirme koşusu başlatır."""
+    """Starts a single follow-up evaluation run for uploads that queued while the run was in progress."""
     from .engine.api import LocalRunsApi
     try:
         api = getattr(hub, "_runs_api", None) or LocalRunsApi(hub)
@@ -1818,7 +1818,7 @@ async def _start_followup(hub, project_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Yönetici müdahalesi: notlar ve revize isteği
+# Manager intervention: notes and revise request
 # ---------------------------------------------------------------------------
 MANAGER_NOTE_LIMIT = 100
 MANAGER_NOTE_MAX_CHARS = 2000
@@ -1831,8 +1831,8 @@ def _next_note_id(run: PipelineRun) -> str:
 
 
 async def add_manager_note(hub, run: PipelineRun, text: str, urgent: bool = False, kind: str = "note") -> Dict[str, Any]:
-    """Yöneticinin notunu (ya da revize gerekçesini) koşuya yazar; sonraki `get_next_step` bağlamına 'Yönetici notları' olarak girer.
-    `urgent` ise koşu duraklatılır (istemci yeni adım almaz) ve yönetici devam ettirene kadar bekler."""
+    """Writes the manager's note (or revise reason) to the run; it enters the next `get_next_step` context as 'Manager notes'.
+    If `urgent`, the run is paused (the client gets no new step) and waits until the manager resumes it."""
     text = str(text or "").strip()
     if not text:
         raise ValueError(tx("Not boş olamaz."))
@@ -1865,8 +1865,8 @@ async def add_manager_note(hub, run: PipelineRun, text: str, urgent: bool = Fals
 
 
 def deliver_manager_notes(run: PipelineRun, record: StepRecord) -> str:
-    """Bu adımın bağlamına eklenecek yönetici notları. Bir not ilk teslim edildiği adıma bağlanır:
-    aynı adım tekrar istenirse (submit başarılı olana dek) yine görünür, sonraki adımlara taşınmaz."""
+    """Manager notes to add to this step's context. A note is bound to the step it was first delivered at:
+    if the same step is requested again (until submit succeeds) it is visible again, and it is not carried to later steps."""
     lines: List[str] = []
     for n in run.manager_notes:
         if n.get("superseded") or n.get("delivered_step") not in (None, record.order):
@@ -1894,8 +1894,8 @@ def deliver_manager_notes(run: PipelineRun, record: StepRecord) -> str:
 
 
 async def reset_step(hub, run: PipelineRun, instruction: str) -> Dict[str, Any]:
-    """Onay bekleyen adımı SIFIRLAR: önceki geri bildirimler ve önceki teslim yok sayılır, bekleyen düzeltme adımları silinir, adım yeni talimatla baştan üretilir.
-    Revize önceki teslimi korur; sıfırlama tersine hiçbir şey taşımaz (ajan aynı ekranı tekrarlayıp duruyorsa)."""
+    """RESETS the step awaiting approval: earlier feedback and the earlier delivery are ignored, pending fix steps are deleted, the step is regenerated from scratch with the new instruction.
+    Revise keeps the earlier delivery; reset carries nothing over (if the agent keeps repeating the same screen)."""
     record = run.current_step
     reason = can_revise(hub, run, record)
     instruction = str(instruction or "").strip()
@@ -1921,7 +1921,7 @@ async def reset_step(hub, run: PipelineRun, instruction: str) -> Dict[str, Any]:
 
 
 def can_revise(hub, run: PipelineRun, record: Optional[StepRecord]) -> Optional[str]:
-    """Revize istenebilir mi? Hayırsa kullanıcıya gösterilecek neden döner."""
+    """Can a revise be requested? If not, returns the reason to show the user."""
     if record is None:
         return tx("Revize edilecek adım yok.")
     if run.engine != "mcp_client":
@@ -1939,7 +1939,7 @@ def can_revise(hub, run: PipelineRun, record: Optional[StepRecord]) -> Optional[
 
 
 async def _revert_step_outputs(hub, run: PipelineRun, record: StepRecord) -> int:
-    """Yeniden üretilecek adımın yinelenme riski taşıyan yan etkilerini geri alır (mimar adımının backlog görevleri)."""
+    """Undoes the side effects of the step to be regenerated that risk duplication (the architect step's backlog tasks)."""
     if not (record.kind in ("phase", "structure") and record.order == 2):
         return 0
     doomed = {i["id"] for i in hub.jira_issues.values()
@@ -1959,14 +1959,14 @@ async def _revert_step_outputs(hub, run: PipelineRun, record: StepRecord) -> int
 
 
 async def revise_current_step(hub, run: PipelineRun, record: StepRecord) -> None:
-    """Teslim edilmiş adımı yönetici geri bildirimiyle yeniden üretilmek üzere açar (aynı sıra numarası; istemci `get_next_step` ile alır)."""
+    """Reopens a delivered step to be regenerated with the manager's feedback (same order number; the client picks it up via `get_next_step`)."""
     removed = await _revert_step_outputs(hub, run, record)
     note = next((n for n in reversed(run.manager_notes) if n.get("kind") == "revise" and n.get("for_step") == record.order and "prev_files" not in n), None)
-    if note is not None:                    # revize geçmişi: istendiği andaki önceki teslim (özet + dosyalar); revize bunu aynen korur
+    if note is not None:                    # revise history: the earlier delivery at the moment of the request (summary + files); revise keeps it as is
         note["prev_summary"] = str(record.summary or "")[:600]
         reset = bool(getattr(run, "pending_reset", False))
         note["prev_files"] = [] if reset else [str(a.get("path") if isinstance(a, dict) else a) for a in (record.artifacts or [])][:12]
-        note["reset"] = reset                # sıfırlama: önceki teslim ve geri bildirimler yok sayılır, adım baştan başlar
+        note["reset"] = reset                # reset: the earlier delivery and feedback are ignored, the step starts from scratch
         run.pending_reset = False
         note["prev_finished_at"] = record.finished_at
         from . import conflict as _CF
@@ -1986,7 +1986,7 @@ _NO_ISSUE_KINDS = ("plan", "close", "meeting", "review", "diagnose")
 
 
 async def _settle_issue_after_approval(hub, run: PipelineRun, record) -> None:
-    """Onaydan sonra Jira durumu: IN_REVIEW'daki madde, bekleyen düzeltmesi/başarısız doğrulaması yoksa DONE olur."""
+    """Jira status after approval: an IN_REVIEW item becomes DONE if it has no pending fix / failed verification."""
     if record.kind in _NO_ISSUE_KINDS or record.kind == "rescope":
         return
     issue = hub.jira_issues.get(record.issue_id) or {}
@@ -2001,19 +2001,19 @@ async def _settle_issue_after_approval(hub, run: PipelineRun, record) -> None:
 
 
 async def apply_approval_decision(hub, run: PipelineRun, decision: str) -> str:
-    """Onay kararını koşuya uygular: PROCEED/AUTO_ALL ilerletir; REVISE aynı adımı yeniden açar; REJECTED/TIMEOUT/CANCELLED koşuyu durdurur."""
+    """Applies the approval decision to the run: PROCEED/AUTO_ALL advances; REVISE reopens the same step; REJECTED/TIMEOUT/CANCELLED stops the run."""
     token = run.approval_token
     record = run.current_step
     if token:
         await hub.close_step_approval(token, decision)
     if run.gate_kind == "sprint":
-        # Sprint taahhüt onayı (sprint.commit_approval=manual): onay = taahhüt; adım henüz bitmedi, plan yeniden koşar
+        # Sprint commitment approval (sprint.commit_approval=manual): approval = commitment; the step is not finished yet, the plan runs again
         run.gate_kind, run.approval_token = "", None
         if decision in ("PROCEED", "AUTO_ALL"):
             sp = SP.get_sprint(hub, record.sprint) if record is not None and record.sprint else None
             if sp is not None:
                 sp["commit_approved"] = True
-                # G3: zaman aşımıyla kesinleşen taahhüt (by: TIMEOUT) yönetici onayı gibi görünmez
+                # G3: a commitment finalized by timeout (by: TIMEOUT) does not look like manager approval
                 sp["commit_approval"] = {"mode": sp["commit_approval"].get("mode", "manual"),
                                          "by": "TIMEOUT" if sp["commit_approval"].get("by") == "TIMEOUT" else "MANAGER"}
             run.status = "ACTIVE"
@@ -2025,7 +2025,7 @@ async def apply_approval_decision(hub, run: PipelineRun, decision: str) -> str:
         await finalize_run(hub, run, status=status, reason=f"sprint-commit:{decision}")
         return decision
     if run.gate_kind == "questions":
-        # Engelleyici soru kapısı: onay = sorular cevaplandı. Cevapsız PROCEED/AUTO_ALL kapıyı kapatmaz; plan adımı yeniden koşup kapıyı yeniden açar.
+        # Blocking question gate: approval = questions answered. PROCEED/AUTO_ALL without answers does not close the gate; the plan step runs again and reopens the gate.
         run.gate_kind, run.approval_token = "", None
         if decision in ("PROCEED", "AUTO_ALL"):
             run.status = "ACTIVE"
@@ -2037,8 +2037,8 @@ async def apply_approval_decision(hub, run: PipelineRun, decision: str) -> str:
         await finalize_run(hub, run, status=status, reason=f"questions:{decision}")
         return decision
     if run.gate_kind == "decisions":
-        # Teknoloji kapısı: adım henüz başlamadı. PROCEED/AUTO_ALL kalemleri onaylamaz; onay eksikse sıradaki
-        # ensure_decisions kapıyı yeniden açar (F2, A4).
+        # Technology gate: the step has not started yet. PROCEED/AUTO_ALL does not approve the items; if approval is missing the next
+        # ensure_decisions reopens the gate (F2, A4).
         run.gate_kind, run.approval_token = "", None
         if decision in ("PROCEED", "AUTO_ALL"):
             run.status = "ACTIVE"
@@ -2051,9 +2051,9 @@ async def apply_approval_decision(hub, run: PipelineRun, decision: str) -> str:
         if record is not None and can_revise(hub, run, record) is None:
             await revise_current_step(hub, run, record)
             return decision
-        decision = "REJECTED"     # güvenlik ağı: destek dışı adımda sessizce ilerlemek yerine koşuyu durdurur (kapı hub.approve_step'te kontrol edilir)
+        decision = "REJECTED"     # safety net: stops the run instead of silently advancing on an unsupported step (the gate is checked in hub.approve_step)
     if decision == "AUTO_ALL":
-        # Yalnızca bu koşunun kalan adımları onaysız ilerler; hub'ın onay modu (settings) değişmez
+        # Only this run's remaining steps advance without approval; the hub's approval mode (settings) does not change
         run.step_by_step = False
         hub.auto_proceed_all = True
         hub.auto_proceed_run_id = run.run_id
@@ -2086,7 +2086,7 @@ async def cancel_run(hub, run: PipelineRun, reason: str = "user"):
 
 
 # ---------------------------------------------------------------------------
-# Sprint kipi (F3): epik/hikâye üretimi, görev kırılımı, UAT iyileştirmeleri
+# Sprint mode (F3): epic/story generation, task breakdown, UAT improvements
 # ---------------------------------------------------------------------------
 def _ac_list(raw: Any) -> List[str]:
     out = []
@@ -2099,7 +2099,7 @@ def _ac_list(raw: Any) -> List[str]:
 
 
 async def expand_intake(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> int:
-    """PM çıktısından epik ve hikâye maddeleri üretir. Mevcut maddeleri SİLMEZ (karar 17/19): değişiklik yerinde izlenir ya da yeni madde olur."""
+    """Produces epic and story items from the PM output. Does NOT delete existing items (decision 17/19): a change is tracked in place or becomes a new item."""
     st = SP.ensure_state(hub)
     created = 0
     epics_by_local: Dict[str, str] = {}
@@ -2184,13 +2184,13 @@ def _resolve_story(hub, ref: str, todo: List[Dict[str, Any]]) -> Optional[str]:
 
 
 async def expand_backlog_sprint(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> int:
-    """Sprint kipi: görevler Jira'ya yazılır ama koşuya EKLENMEZ (sprint planı seçer). Kalan hikâyeler için yapılandırma devam adımı eklenir."""
+    """Sprint mode: tasks are written to Jira but NOT added to the run (the sprint plan selects). A configuration continuation step is added for the remaining stories."""
     cap = int(hub.get_settings().get("max_backlog_tasks", 40) or 40)
-    tasks = TST.with_design_task(hub, backlog_for(hub, payload.get("backlog"), cap))      # G7: QA test tasarım görevi (sıkı DoD)
+    tasks = TST.with_design_task(hub, backlog_for(hub, payload.get("backlog"), cap))      # G7: QA test design task (strict DoD)
     todo_before = SP.stories_without_tasks(hub)
     for t in tasks:
         if not t.get("story_ref") and t.get("work_type") in ("SCAFFOLD", "DEVOPS", "DOCS", "REFACTOR"):
-            t["story_ref"] = ""      # proje düzeyi iş: mimari maddesinin altında kalır, hiçbir hikâyenin kırılımı sayılmaz
+            t["story_ref"] = ""      # project-level work: stays under the architecture item, is not counted as any story's breakdown
         else:
             t["story_ref"] = _resolve_story(hub, t.get("story_ref"), todo_before) or ""
     records = await _create_task_issues(hub, run, tasks, parent_id=record.issue_id, origin="ARCHITECT") if tasks else []
@@ -2203,7 +2203,7 @@ async def expand_backlog_sprint(hub, run: PipelineRun, record: StepRecord, paylo
                                             title=tx("Görev kırılımı (devam: {n} hikâye kaldı)", n=len(remaining)))])
         inserted = 1
     elif remaining and todo_before:
-        # Bu adım ilerleme sağlamadı (görev üretmedi): sonsuz döngüyü önlemek için kalanlar işaretlenir ve denetim izine yazılır
+        # This step made no progress (produced no tasks): to prevent an infinite loop the remainder is marked and written to the audit trail
         for s in remaining:
             await hub.update_jira_issue(s["id"], {"structured": True, "audit_action": "STRUCTURE_SKIPPED", "audit_notes": tx("ARCHITECT bu hikâye için görev üretmedi.")})
     await hub.record_event(
@@ -2217,8 +2217,8 @@ async def expand_backlog_sprint(hub, run: PipelineRun, record: StepRecord, paylo
 
 
 async def expand_decision_plan(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> int:
-    """Yönetici kararını bölen mimar adımının görevlerini Jira'ya yazar ve koşuda GEÇERLİ ADIMDAN HEMEN SONRA çalışacak şekilde ekler (karar önceliklidir):
-    sprint kapsamına girer, `expedite=now` işaretlenir, kapsam değişikliği kaydedilir. Görev üretmediyse (boş backlog) hiçbir şey eklenmez."""
+    """Writes the tasks of the architect step that splits a manager decision to Jira and adds them to run IMMEDIATELY AFTER THE CURRENT STEP (the decision takes precedence):
+    they enter the sprint scope, are marked `expedite=now`, and the scope change is recorded. If it produced no tasks (empty backlog) nothing is added."""
     tasks = backlog_for(hub, payload.get("backlog"), 12)
     if not tasks:
         return 0
@@ -2250,8 +2250,8 @@ MANAGER_REPLY_MAX_CHARS = 1500
 
 
 async def record_manager_replies(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, payload: Dict[str, Any]) -> Dict[str, List[str]]:
-    """Ajanın `payload.manager_replies` cevaplarını bu adıma iletilen yönetici notlarına bağlar (MANAGER_REPLY olayı, notta `reply`);
-    cevapsız kalan not için MANAGER_NOTE_UNANSWERED uyarısı yazılır. Yalnızca LLM (mcp_client) koşularında; şablon motoru notları yorumlayamaz."""
+    """Links the agent's `payload.manager_replies` answers to the manager notes delivered to this step (MANAGER_REPLY event, `reply` on the note);
+    a MANAGER_NOTE_UNANSWERED warning is written for a note left unanswered. Only in LLM (mcp_client) runs; the template engine cannot interpret notes."""
     out: Dict[str, List[str]] = {"answered": [], "unanswered": []}
     if run.engine == "template":
         return out
@@ -2288,8 +2288,8 @@ async def record_manager_replies(hub, run: PipelineRun, record: StepRecord, hand
 
 
 async def _record_handoffs(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, payload: Dict[str, Any], result: StepResult) -> None:
-    """Devir notları (§10.8): `payload.handoff[]` AGENT_INTERACTION olayı olarak saklanır ve alıcının sonraki adım bağlamına konur.
-    Şablon motoru gerçek bir not üretmediği için bir önceki adımın dostça özetini sonraki role bırakır."""
+    """Handoff notes (§10.8): `payload.handoff[]` is stored as an AGENT_INTERACTION event and put into the recipient's next-step context.
+    Since the template engine produces no real note, it leaves a friendly summary of the previous step to the next role."""
     if record.kind in ("plan", "close"):
         return
     raw = payload.get("handoff")
@@ -2312,7 +2312,7 @@ async def _record_handoffs(hub, run: PipelineRun, record: StepRecord, handler: S
 
 
 async def _ask_allow_command(hub, run: PipelineRun, record: StepRecord, key: str, cmd: str, why: str) -> None:
-    """İzin listesi dışı komut: engelleyici EXTERNAL_ACTION sorusu (A: izin ver ve önek listeye eklensin, B: reddet). Sprint ortasındaysa sprint BLOCKED olur."""
+    """Command outside the allow list: a blocking EXTERNAL_ACTION question (A: allow and add the prefix to the list, B: reject). If mid-sprint, the sprint becomes BLOCKED."""
     parts = G._strip_cd(cmd)
     prefix = " ".join((parts[-1] if parts else cmd).split()[:2])
     q = await M.open_system_question(
@@ -2328,8 +2328,8 @@ async def _ask_allow_command(hub, run: PipelineRun, record: StepRecord, key: str
 
 
 async def _record_delivery_secret(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, findings: List[Dict[str, Any]]) -> None:
-    """G4 (§12 madde 4): teslimde yüksek güvenli sır → diske yazılmadan reddedildi. Olay + denetim izi; sprintte güvenlik ihlali sayılır
-    (ikinci tekrarda sprint BLOCKED — commit öncesi taramayla aynı kural)."""
+    """G4 (§12 item 4): high-confidence secret in the delivery → rejected before being written to disk. Event + audit trail; counts as a security violation in a sprint
+    (on the second repeat the sprint is BLOCKED — the same rule as the pre-commit scan)."""
     note = "; ".join(f"{f['file']}:{f['line']} {f['kind']} ({f['preview']})" for f in findings[:5])
     await hub.record_event(trace_id=run.run_id, from_agent="SYSTEM", to_agent=handler.agent_id, action="DELIVERY_BLOCKED_SECRET", status="FAILED",
                            payload={"order": record.order, "task_id": record.issue_id, "findings": findings[:5]},
@@ -2346,7 +2346,7 @@ async def _record_delivery_secret(hub, run: PipelineRun, record: StepRecord, han
 
 
 async def _gate_proposed_commands(hub, run: PipelineRun, record: StepRecord, proposed: Dict[str, str]) -> Dict[str, str]:
-    """İzin listesi politikasında LLM'in önerdiği komutlar: izinli olanlar geçer, olmayanlar soruya dönüşür (ayarlara yazılmaz)."""
+    """Commands the LLM proposed under the allow-list policy: allowed ones pass, the rest become a question (not written to settings)."""
     kept: Dict[str, str] = {}
     for key, cmd in proposed.items():
         if key in ("health_url", "app_url"):

@@ -1,12 +1,12 @@
 """
-Token bazlı Onay Kapısı (ApprovalGate).
+Token-based Approval Gate (ApprovalGate).
 
-Human-in-the-loop adım onayı için tek global `asyncio.Event` yerine her bekleyen
-adıma benzersiz bir token ve kendi `asyncio.Future`'ı verilir. Böylece:
-- İki paralel koşu birbirinin onayını çalamaz.
-- Bekleme süresi sınırlandırılabilir (timeout → None döner, karar verilmemiştir).
-- MCP istemcisi kısa yoklamalarla (poll) aynı token'ı bekleyebilir; bekleme
-  süresi dolsa da Future yerinde kalır ve bir sonraki yoklamada tekrar beklenebilir.
+For human-in-the-loop step approval, instead of a single global `asyncio.Event`, each waiting
+step is given a unique token and its own `asyncio.Future`. This way:
+- Two parallel runs cannot steal each other's approval.
+- The wait can be time-limited (timeout → returns None, no decision has been made).
+- The MCP client can wait on the same token with short polls; even if the wait
+  times out the Future stays in place and can be waited on again at the next poll.
 """
 
 import asyncio
@@ -23,15 +23,15 @@ class ApprovalGate:
         self._infos: Dict[str, Dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
-    # Token yaşam döngüsü
+    # Token lifecycle
     # ------------------------------------------------------------------
     @staticmethod
     def mint() -> str:
-        """Yeni benzersiz onay token'ı üretir."""
+        """Generates a new unique approval token."""
         return uuid.uuid4().hex
 
     def register(self, token: str, info: Optional[Dict[str, Any]] = None) -> "asyncio.Future[str]":
-        """Token için bekleyen bir Future kaydeder (idempotent)."""
+        """Registers a waiting Future for the token (idempotent)."""
         fut = self._futures.get(token)
         if fut is None or fut.done():
             loop = asyncio.get_running_loop()
@@ -53,13 +53,13 @@ class ApprovalGate:
         return [t for t, f in self._futures.items() if not f.done()]
 
     # ------------------------------------------------------------------
-    # Bekleme ve çözümleme
+    # Waiting and resolution
     # ------------------------------------------------------------------
     async def wait(self, token: str, timeout: Optional[float] = None) -> Optional[str]:
         """
-        Token çözülene kadar bekler ve kararı döner.
-        Süre dolarsa None döner; Future yerinde kalır (yeniden beklenebilir).
-        """
+                Waits until the token is resolved and returns the decision.
+                Returns None on timeout; the Future stays in place (can be waited on again).
+                """
         fut = self.register(token)
         try:
             if timeout is None:
@@ -69,14 +69,14 @@ class ApprovalGate:
             return None
 
     def peek(self, token: str) -> Optional[str]:
-        """Bloklamadan: karar verildiyse kararı, verilmediyse None döner."""
+        """Non-blocking: returns the decision if one was made, otherwise None."""
         fut = self._futures.get(token)
         if fut is not None and fut.done() and not fut.cancelled():
             return fut.result()
         return None
 
     def resolve(self, token: Optional[str], decision: str) -> bool:
-        """Token'ı verilen kararla çözer. Bekleyen yoksa False döner."""
+        """Resolves the token with the given decision. Returns False if nothing is waiting."""
         if not token:
             return False
         fut = self._futures.get(token)
@@ -86,7 +86,7 @@ class ApprovalGate:
         return True
 
     def resolve_all(self, decision: str) -> int:
-        """Bekleyen tüm token'ları aynı kararla çözer (örn. reset → CANCELLED)."""
+        """Resolves all waiting tokens with the same decision (e.g. reset → CANCELLED)."""
         count = 0
         for token in list(self._futures.keys()):
             if self.resolve(token, decision):
@@ -94,13 +94,13 @@ class ApprovalGate:
         return count
 
     def cancel(self, token: str) -> None:
-        """Token'ı bekleyen listesinden çıkarır (timeout sonrası temizlik)."""
+        """Removes the token from the waiting list (cleanup after timeout)."""
         fut = self._futures.pop(token, None)
         self._infos.pop(token, None)
         if fut is not None and not fut.done():
             fut.cancel()
 
     def forget(self, token: str) -> None:
-        """Çözülmüş token'ı hafızadan siler."""
+        """Deletes the resolved token from memory."""
         self._futures.pop(token, None)
         self._infos.pop(token, None)

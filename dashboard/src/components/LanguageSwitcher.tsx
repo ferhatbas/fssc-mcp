@@ -3,7 +3,7 @@ import { useI18n, SupportedLanguage } from '../i18n';
 import { ChevronDown, Check, Globe } from 'lucide-react';
 
 interface LanguageSwitcherProps {
-  /** 'compact' (üst çubuk dropdown), 'inline' (ConfigMenu içinde yatay butonlar) */
+  /** 'compact' (top bar dropdown), 'inline' (horizontal buttons inside ConfigMenu) */
   variant?: 'compact' | 'inline';
   className?: string;
 }

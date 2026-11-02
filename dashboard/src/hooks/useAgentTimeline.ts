@@ -28,8 +28,8 @@ export interface AgentTimelineData {
 }
 
 /**
- * Seçili ajanın zaman çizelgesini sunucudan (JSONL + bellek) çeker ve canlı olaylarla birleştirir.
- * `liveEvents` hook'un yeniden eskiye sıralı olay dizisidir.
+ * Fetches the selected agent's timeline from the server (JSONL + memory) and merges it with live events.
+ * `liveEvents` is the hook's event array ordered newest to oldest.
  */
 export function useAgentTimeline(agentId: string | null, liveEvents: TelemetryEvent[], projectId?: string) {
   const [data, setData] = useState<AgentTimelineData | null>(null);
@@ -64,7 +64,7 @@ export function useAgentTimeline(agentId: string | null, liveEvents: TelemetryEv
     };
   }, [agentId, projectId, refreshKey]);
 
-  // Canlı olaylar: sunucudan gelen listeyle kimliğe göre tekilleştir (yeniden eskiye)
+  // Live events: dedupe by id against the list from the server (newest to oldest)
   const events = useMemo(() => {
     if (!agentId) return [] as TelemetryEvent[];
     const aid = agentId.toUpperCase();

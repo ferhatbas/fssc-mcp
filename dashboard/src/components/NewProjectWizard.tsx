@@ -21,11 +21,11 @@ interface NewProjectWizardProps {
     Promise<{ id?: string; layout_note?: string; claude_files?: string[] } | void>;
   onUpdateModelConfig: (cfg: Partial<LLMModelConfig>, projectId?: string) => Promise<any>;
   onUpdateSettings: (updates: Partial<EngineSettings>) => Promise<any>;
-  /** Oluşturma bittiğinde (kullanıcı "Kapat" der) menüde gösterilecek not */
+  /** Note to show in the menu when creation finishes (the user clicks "Kapat") */
   onFinished: (layoutNote: string) => void;
 }
 
-/** Yeni proje sihirbazı: 1 Proje (zorunlu) → 2 Yapay zekâ (zorunlu) → 3 Bağlantı özeti ve oluşturma. Mevcut uçları sırayla çağırır. */
+/** New project wizard: 1 Project (required) → 2 AI (required) → 3 Connection summary and creation. Calls the existing endpoints in order. */
 export const NewProjectWizard: React.FC<NewProjectWizardProps> = ({ onClose, onAddProject, onUpdateModelConfig, onUpdateSettings, onFinished }) => {
   const { t } = useI18n();
   const [step, setStep] = useState<1 | 2 | 3>(1);

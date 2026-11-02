@@ -1,4 +1,4 @@
-"""MCP araçlarının ortak, hafif yardımcıları (hub/FastAPI yüklemeden): hem `server.main` hem `server.stdio_proxy` kullanır."""
+"""Shared lightweight helpers of the MCP tools (without loading hub/FastAPI): used by both `server.main` and `server.stdio_proxy`."""
 
 import json
 from typing import Any, Dict, Optional
@@ -9,26 +9,26 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .engine.errors import RunsApiError
 from .i18n import translate as tx, N_
 
-# İş döngüsü araçlarını LocalRunsApi zaten ayrıntılı kaydeder (adım/ajan bilgisiyle); çifte kayıt olmasın
+# LocalRunsApi already logs the work-loop tools in detail (with step/agent info); avoid double logging
 _PULL_LOOP_TOOLS = {"get_next_step", "submit_step_result", "wait_for_approval", "report_thinking"}
 _LOG_ARG_KEYS = ("run_id", "project_id", "question_id", "session_id", "agent_id", "client_name", "steps", "status")
 
 
 def _outcome_of(result: Any) -> str:
-    """Araç sonucunun kısa özeti (günlükte 'sonuç' sütunu)."""
+    """Short summary of the tool result (the 'result' column in the log)."""
     for attr in ("status", "run_status"):
         value = getattr(result, attr, None) if not isinstance(result, dict) else result.get(attr)
         if isinstance(value, str) and value:
             return value[:60]
     if isinstance(result, str):
         first = (result.strip().splitlines() or ["OK"])[0][:80]
-        # JSON metni döndüren araçlarda ilk satır ('{', '[') bir durum değildir
+        # for tools returning JSON text, the first line ('{', '[') is not a status
         return "OK" if first[:1] in ("{", "[") else first
     return "OK"
 
 
 def _plain_result(result: Any) -> Any:
-    """Araç sonucunu günlüğe yazılabilir hale getirir (pydantic → dict)."""
+    """Makes the tool result writable to the log (pydantic -> dict)."""
     if result is None or isinstance(result, (str, int, float, bool, dict, list)):
         return result
     dump = getattr(result, "model_dump", None)
@@ -39,7 +39,7 @@ def _plain_result(result: Any) -> Any:
 
 
 def _client_info(ctx: Optional[Context], client_name: str = "") -> Dict[str, str]:
-    """MCP oturumundaki istemci kimliği (Claude Desktop, Antigravity...) — yoksa argüman."""
+    """Client identity in the MCP session (Claude Desktop, Antigravity...) - otherwise the argument."""
     name, version = "", ""
     try:
         params = ctx.session.client_params if ctx is not None else None
@@ -59,7 +59,7 @@ def _tool_error(e: RunsApiError) -> ToolError:
 
 
 def run_software_company_prompt(project_id: str = "", steps: str = "1-10") -> str:
-    """`run_software_company` isteminin metni."""
+    """Text of the `run_software_company` prompt."""
     return tx("""FS-SC yazılım şirketi pipeline'ını çalıştır. Proje: {project} — Adımlar: {steps}.
 
 Döngü:

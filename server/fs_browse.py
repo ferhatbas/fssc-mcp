@@ -1,9 +1,9 @@
 """
-Klasör gözatıcı (dashboard "Gözat" düğmesi için).
+Folder browser (for the dashboard "Browse" button).
 
-Tarayıcı güvenlik nedeniyle yerel klasörün tam yolunu veremez; bu yüzden proje bağlarken klasör seçimi sunucu tarafında
-yapılır: yalnızca DİZİN adları listelenir (dosya içeriği okunmaz), gizli/sistem klasörleri varsayılan olarak atlanır.
-Sunucu 127.0.0.1'e bağlıdır; bu uç yalnızca aynı makinedeki dashboard tarafından kullanılır.
+For security reasons the browser cannot give the full path of a local folder; so folder selection when attaching a project
+is done on the server side: only DIRECTORY names are listed (file contents are not read), hidden/system folders are skipped by default.
+The server is bound to 127.0.0.1; this endpoint is used only by the dashboard on the same machine.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _is_hidden(path: str, name: str) -> bool:
 
 
 def roots() -> List[Dict[str, str]]:
-    """Sürücüler (Windows) ya da kök dizin (POSIX)."""
+    """Drives (Windows) or the root directory (POSIX)."""
     out: List[Dict[str, str]] = []
     if sys.platform.startswith("win"):
         drives: List[str] = []
@@ -54,7 +54,7 @@ def roots() -> List[Dict[str, str]]:
 
 
 def suggestions() -> List[Dict[str, str]]:
-    """Sık kullanılan başlangıç noktaları: kullanıcı klasörü, depo kökünün üstü, Masaüstü/Belgeler."""
+    """Commonly used starting points: the user folder, the parent of the repo root, Desktop/Documents."""
     home = os.path.expanduser("~")
     repo_parent = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     cands = [(tx("Kullanıcı klasörü"), home), (tx("Projeler (depo üstü)"), repo_parent),
@@ -63,7 +63,7 @@ def suggestions() -> List[Dict[str, str]]:
 
 
 def browse(path: Optional[str], show_hidden: bool = False, limit: int = 400) -> Dict[str, Any]:
-    """Verilen klasörün alt klasörlerini döner; yol boşsa sürücüler/öneriler."""
+    """Returns the subfolders of the given folder; if the path is empty, drives/suggestions."""
     if not path or not str(path).strip():
         return {"path": "", "parent": None, "dirs": [], "roots": roots(), "suggestions": suggestions(), "is_root_list": True}
     raw = str(path).strip().strip('"')

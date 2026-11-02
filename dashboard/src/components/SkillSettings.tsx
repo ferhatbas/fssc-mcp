@@ -9,7 +9,7 @@ interface Overview { enabled: boolean; max_chars: number; roles: RoleItem[]; ski
 
 const MAX_PER_ROLE = 4;
 
-/** Ajan yetenekleri: ajanın kendi tanımına EK skill rehberleri (aitmpl.com/skills). Rol başına en çok 4; seçim yoksa katalog varsayılanı. */
+/** Agent skills: skill guides ADDED to the agent's own definition (aitmpl.com/skills). At most 4 per role; if none is selected, the catalog default. */
 export const SkillSettings: React.FC<{ inputCls: string; fixedRole?: string }> = ({ inputCls, fixedRole }) => {
   const { t } = useI18n();
   const [ov, setOv] = useState<Overview | null>(null);

@@ -1,9 +1,9 @@
-"""Teknoloji / mimari kararları kapısı.
+"""Technology / architecture decisions gate.
 
-Pipeline, tasarım (adım 2) ve kod üretimi adımlarına geçmeden önce kullanıcıya teknoloji seçimlerini sorar:
-dil/çatı, veritabanı, istemci, kimlik doğrulama, barındırma, gerçek zamanlı katman, test araçları + serbest notlar.
-PM adımı (LLM) şartnameye özgü açık soruları `payload.decisions_needed` ile ekleyebilir. Cevaplar projenin
-`.fs-workspace/settings.json` dosyasında (`tech_decisions`) saklanır ve sonraki tüm adımların bağlamına enjekte edilir.
+Before moving on to design (step 2) and code-generation steps, the pipeline asks the user for technology choices:
+language/framework, database, client, authentication, hosting, real-time layer, test tools + free notes.
+The PM step (LLM) can add spec-specific open questions with `payload.decisions_needed`. The answers are stored in the project's
+`.fs-workspace/settings.json` file (`tech_decisions`) and injected into the context of all later steps.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _now() -> str:
 
 
 def normalize_question(q: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """LLM'den gelen serbest biçimli soruyu şemaya oturtur; geçersizse None."""
+    """Fits a free-form question from the LLM to the schema; None if invalid."""
     if not isinstance(q, dict):
         return None
     qid = str(q.get("id") or q.get("key") or "").strip().lower().replace(" ", "_")
@@ -60,7 +60,7 @@ def normalize_question(q: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def merge_questions(spec_questions: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """Varsayılan soru seti + şartnameye özgü sorular (aynı id varsa şartnamedeki kazanır)."""
+    """Default question set + spec-specific questions (if the same id exists, the one in the spec wins)."""
     merged: Dict[str, Dict[str, Any]] = {q["id"]: {**q, "question": tx(q["question"]), "why": tx(q["why"]), "source": "default"} for q in DEFAULT_TECH_QUESTIONS}
     for raw in spec_questions or []:
         q = normalize_question(raw)
@@ -89,7 +89,7 @@ def is_answered(decisions: Optional[Dict[str, Any]]) -> bool:
 
 
 def decisions_context(questions: List[Dict[str, Any]], decisions: Optional[Dict[str, Any]]) -> str:
-    """Adım promptlarına eklenecek Markdown bölümü."""
+    """Markdown section to add to step prompts."""
     if not is_answered(decisions):
         return ""
     label = {q["id"]: q["question"] for q in questions}

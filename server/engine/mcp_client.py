@@ -1,9 +1,9 @@
 """
-McpClientEngine — çekme (pull) modeli.
+McpClientEngine - pull model.
 
-Döngü yoktur: MCP istemcisi (Claude Desktop / Antigravity) `next_step` ile adımı ve promptu alır,
-adımı kendi modeliyle üretir, `submit` ile JSON zarfını geri verir. Onay gerektiğinde dashboard'dan
-verilen karar anında uygulanır; istemci `poll_approval` ile kısa yoklamalarla bekler.
+There is no loop: the MCP client (Claude Desktop / Antigravity) gets the step and prompt via `next_step`,
+produces the step with its own model, and returns the JSON envelope via `submit`. When approval is needed, the decision
+given from the dashboard is applied instantly; the client waits with short polls via `poll_approval`.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ class McpClientEngine:
         self._sweeper: Optional[asyncio.Task] = None
 
     # ------------------------------------------------------------------
-    # Yaşam döngüsü
+    # Lifecycle
     # ------------------------------------------------------------------
     def _touch(self, run: PipelineRun, client: Optional[Dict[str, str]] = None):
         run.touch()
@@ -72,9 +72,9 @@ class McpClientEngine:
                 run.client_version = client["version"]
 
     def _revive_if_abandoned(self, run: PipelineRun):
-        """Terk edilmiş koşuyu kaldığı adımdan canlandırır. Terk anında imleçten sonrasındaki adımlar SKIPPED yapılmıştı; geri alınır.
-        İmleçteki adım teslim edilmiş (finished_at) ve yönetici onayı beklerken sunucu yeniden başlamışsa yeniden ÇALIŞTIRILMAZ:
-        onay bekler halde döner (kapıyı `reopen_gate` açar). İmleçten önceki SKIPPED adımlar gerçekten atlanmıştı (ör. token sınırı); dokunulmaz."""
+        """Revives the abandoned run from where it left off. The steps after the cursor at the time of abandonment had been marked SKIPPED; this is undone.
+        If the step at the cursor was delivered (finished_at) and the server restarted while awaiting manager approval, it is NOT RE-RUN:
+        it comes back awaiting approval (`reopen_gate` opens the gate). SKIPPED steps before the cursor were genuinely skipped (e.g. token limit); they are left alone."""
         if run.status == "ABANDONED":
             run.status = "ACTIVE"
             run.finished_at = None
@@ -90,7 +90,7 @@ class McpClientEngine:
             self.hub.active_run_id = run.run_id
 
     async def reopen_gate(self, run: PipelineRun) -> None:
-        """Onay bekleyen adımın kapısı (bellekteki token) sunucu yeniden başlayınca kaybolur: aynı adım yeniden onaya sunulur (dashboard kartı geri gelir)."""
+        """The gate of the step awaiting approval (the in-memory token) is lost when the server restarts: the same step is presented for approval again (the dashboard card comes back)."""
         hub = self.hub
         if run.status != "WAITING_APPROVAL" or run.gate_kind not in ("", "step") or hub.gate.is_pending(run.approval_token):
             return
@@ -107,7 +107,7 @@ class McpClientEngine:
         await P.publish_run(hub, run)
 
     def _attach_decision_callback(self, run: PipelineRun, token: str):
-        """Dashboard onayı gelir gelmez (istemci yoklamasa bile) kararı koşuya uygular."""
+        """Applies the decision to the run as soon as the dashboard approval arrives (even if the client does not poll)."""
         fut = self.hub.gate.register(token)
 
         def _on_done(f: "asyncio.Future[str]"):
@@ -123,12 +123,12 @@ class McpClientEngine:
         fut.add_done_callback(_on_done)
 
     # ------------------------------------------------------------------
-    # Araç uygulamaları
+    # Tool implementations
     # ------------------------------------------------------------------
     async def next_step(self, run: PipelineRun, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         res = await self._next_step(run, client)
         if not res.get("display_md"):
-            # Her yanıtta sunucunun hazır anlatımı bulunur (§9.5): bekleme, bitiş, duraklatma ve iptal durumları da
+            # Every response carries the server's ready-made narration (§9.5): waiting, finished, paused and cancelled states too
             label = {"RUN_COMPLETE": N_("koşu tamamlandı"), "WAITING_APPROVAL": N_("yönetici onayı/cevabı bekleniyor"), "PAUSED": N_("koşu duraklatıldı"),
                      "CANCELLED": N_("koşu iptal edildi")}.get(res.get("status"))
             label = tx(label) if label else str(res.get("status"))
@@ -159,7 +159,7 @@ class McpClientEngine:
         if run.status in ("COMPLETED", "FAILED"):
             return {"status": "RUN_COMPLETE", "run_id": run.run_id, "run_status": run.status, "message": tx("Koşu tamamlandı.")}
         if run.status == "WAITING_APPROVAL":
-            # Sunucu yeniden başladıysa token kaybolmuş olabilir: yeniden onaya sun
+            # The token may have been lost if the server restarted: present for approval again
             await self.reopen_gate(run)
             return {
                 "status": "WAITING_APPROVAL", "run_id": run.run_id, "order": run.current_step.order if run.current_step else None,
@@ -167,7 +167,7 @@ class McpClientEngine:
                 "message": tx("Adım kullanıcı onayı bekliyor. `wait_for_approval(run_id)` çağır."),
             }
 
-        # Sunucu tarafı adımları (handshake, gerçek Playwright) burada koşup geçilir
+        # Server-side steps (handshake, real Playwright) run here and are passed
         while not run.is_terminal:
             record = run.current_step
             if record is None:
@@ -191,7 +191,7 @@ class McpClientEngine:
                 return self._paused_response(run)
             if record.kind == "task" and record.status == "PENDING":
                 from .. import satisfied as SAT
-                if await SAT.try_close(hub, run, record):      # görev zaten karşılanıyor (dosyalar commit'li + doğrulama geçti): ajana iş verilmez
+                if await SAT.try_close(hub, run, record):      # the task is already satisfied (files committed + verification passed): the agent is not given work
                     continue
             token = await P.ensure_decisions(hub, run, record)
             if token:
@@ -227,7 +227,7 @@ class McpClientEngine:
         return {"status": "RUN_COMPLETE", "run_id": run.run_id, "run_status": run.status, "message": tx("Koşu tamamlandı.")}
 
     async def _fail_exhausted(self, run: PipelineRun, record) -> Dict[str, Any]:
-        """G1: deneme hakkı bitti; ürün koşusunda yer tutucu ÜRETİLMEZ, adım FAILED olur ve koşu sonraki adımla sürer."""
+        """G1: attempts exhausted; in a product run NO placeholder is PRODUCED, the step becomes FAILED and the run continues with the next step."""
         hub = self.hub
         outcome = await P.fail_step_without_output(hub, run, record, list(record.validation_errors))
         nxt = run.current_step if (run.current_step and not run.is_terminal) else None
@@ -268,7 +268,7 @@ class McpClientEngine:
             record.validation_errors = list(e.errors)[:5]
             hub.mark_dirty()
             if record.attempts >= MAX_STEP_ATTEMPTS and hub.get_settings().get("llm_fallback"):
-                # Deneme kipi (llm_fallback=true): şablon çıktısıyla ilerle, denetim kaydı düş
+                # Trial mode (llm_fallback=true): proceed with the template output, write an audit record
                 ctx = P.make_context(hub, run, record)
                 handler = P.handler_for(hub, record)
                 envelope = await template_provider.complete(ctx, handler)
@@ -292,7 +292,7 @@ class McpClientEngine:
             record.validation_errors = list(e.errors)[:5]
             hub.mark_dirty()
             if record.attempts >= MAX_STEP_ATTEMPTS:
-                # Teslim sonrası doğrulama (zorunlu belge eksik vb.) da sınırsız reddedilmez: istemci ne olursa olsun adım düşer (saha: 10+ boş deneme)
+                # Post-delivery verification (e.g. missing required document) is not rejected without limit either: whatever the client does, the step drops (field: 10+ empty attempts)
                 return await self._fail_exhausted(run, record)
             return {"status": "REJECTED", "run_id": run.run_id, "order": record.order, "attempt": record.attempts,
                     "validation_errors": record.validation_errors, "message": str(e)}
@@ -326,7 +326,7 @@ class McpClientEngine:
         elif status in ("WAITING_APPROVAL", "RUN_COMPLETE"):
             DRV.release_lease(hub, run.run_id)
         if status == "NEXT" and nxt is not None:
-            # İstemci modeli çıktı kesik/uzun diye turu kendiliğinden bitirmesin: koşu sunucuda sürüyor
+            # The client model must not end the round on its own because the output was truncated/long: the run continues on the server
             message = f"{message} | " + tx("Koşu SÜRÜYOR (sıradaki adım #{n}): kullanıcıya sormadan ve durum özeti beklemeden hemen get_next_step çağır.", n=nxt.order)
         written = list(extra.get("files_written") or [])
         display = DISP.step_end_md(hub, run, record, record.role, summary=record.summary, written=written, verification=record.verification,
@@ -356,9 +356,9 @@ class McpClientEngine:
         }
 
     def _boundary_reason(self, run: PipelineRun, record) -> Optional[str]:
-        """§9.4: geliştirmeden değerlendirmeye geçerken ya da oturum adım sınırı dolunca oturum biter (bağımsız değerlendirme, §6.6)."""
+        """§9.4: the session ends when moving from development to evaluation or when the session step limit is reached (independent evaluation, §6.6)."""
         if not DRV.runner_cfg(self.hub).get("session_boundaries"):
-            return None          # oturum sınırları kapalı (varsayılan): ajan koşu bitene ya da bloke olana kadar sürer
+            return None          # session limits off (default): the agent continues until the run finishes or is blocked
         nxt = next((s for s in run.steps[run.cursor:] if not s.server_side and s.kind not in ("plan", "close")), None)
         dev = record.role in DRV.DEV_ROLES or record.kind in ("task", "fix")
         if dev and nxt is not None and (nxt.kind == "meeting" or nxt.role in DRV.EVAL_ROLES or (nxt.kind == "phase" and nxt.order in (6, 9))):
@@ -375,7 +375,7 @@ class McpClientEngine:
         self._touch(run, client)
         timeout = max(1.0, min(float(timeout_s or 30.0), 45.0))
         deadline = asyncio.get_running_loop().time() + timeout
-        # Duraklatılmış koşu: devam (resume) veya iptal gelene kadar bekle
+        # Paused run: wait until resume or cancel arrives
         if run.paused and run.status != "WAITING_APPROVAL":
             while run.paused and not run.is_terminal:
                 if asyncio.get_running_loop().time() >= deadline:
@@ -411,7 +411,7 @@ class McpClientEngine:
         await P.cancel_run(self.hub, run, reason)
 
     # ------------------------------------------------------------------
-    # Terk edilmiş koşu süpürücüsü
+    # Abandoned-run sweeper
     # ------------------------------------------------------------------
     def start_sweeper(self, interval_s: float = 60.0):
         if self._sweeper is None or self._sweeper.done():
@@ -510,7 +510,7 @@ class McpClientEngine:
             timeout = max(RUN_HEARTBEAT_TIMEOUT_S, DRV.abandon_after_s(self.hub)) if run.mode == "sprint" else RUN_HEARTBEAT_TIMEOUT_S
             if (now - last).total_seconds() > timeout:
                 if run.approval_token and run.status == "WAITING_APPROVAL":
-                    # Onay bekleyen koşu terk edilmiş sayılmaz; kullanıcı hâlâ onaylayabilir
+                    # A run awaiting approval is not considered abandoned; the user can still approve
                     continue
                 run.finish("ABANDONED", reason="heartbeat-timeout")
                 DRV.release_lease(self.hub, run.run_id)

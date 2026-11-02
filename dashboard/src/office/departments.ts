@@ -1,7 +1,4 @@
-/**
- * Departman tanımları (server/teams.py DEPARTMENTS ile aynı sıra ve roller).
- * Ofis görünümü senkron bir yerleşim ister; Petek görünümü ise sunucudan /api/teams ile çeker.
- */
+/**\n * Department definitions (same order and roles as server/teams.py DEPARTMENTS).\n * The office view needs a synchronous layout; the honeycomb view instead fetches it from the server via /api/teams.\n */
 export interface DepartmentDef {
   id: 'ANALIZ' | 'YAZILIM' | 'TEST' | 'DESTEK';
   label: string;

@@ -14,7 +14,7 @@ import {
 
 interface EventLogProps {
   events: TelemetryEvent[];
-  /** Projeler arası mesaj rozetini göstermek için aktif proje kimliği */
+  /** Active project id, used to show the cross-project message badge */
   currentProjectId?: string;
 }
 

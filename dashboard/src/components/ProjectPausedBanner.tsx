@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 
 interface PausedInfo { status: string; sprints: number; limit: number; budget: number; reason?: { code: string; detail: string } | null }
 
-/** Proje seviyesinde duraklatma göstergesi: sprint bütçesi (`max_sprints`) dolunca proje PAUSED olur ve yeni sprint planlanmaz; bu şerit nedenini söyler ve tek tıkla sürdürür. */
+/** Project-level pause indicator: when the sprint budget (`max_sprints`) is exhausted the project becomes PAUSED and no new sprint is planned; this strip states the reason and resumes with one click. */
 export const ProjectPausedBanner: React.FC = () => {
   const { t } = useI18n();
   const [info, setInfo] = useState<PausedInfo | null>(null);
@@ -18,7 +18,7 @@ export const ProjectPausedBanner: React.FC = () => {
       const budget = Number(a?.autonomy?.budget?.max_sprints) || 0;
       const cfg = Number(s?.settings?.max_sprints) || 0;
       setInfo({ reason: s?.state?.pause_reason || null, status: String(s?.state?.project_status || ''), sprints: (s?.state?.sprints || []).length, limit: Math.min(cfg || budget, budget || cfg), budget });
-    } catch { /* sunucu yoksa şerit gösterilmez */ }
+    } catch { /* the strip is not shown if there is no server */ }
   }, []);
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export const ProjectPausedBanner: React.FC = () => {
         {err && <span className="text-err">{err}</span>}
         {full ? (
           <button disabled={busy} onClick={async () => {
-            // Sınır iki yerde durur: sprint ayarı (max_sprints) ve özerklik bütçesi; ikisi de artırılır, sonra proje sürdürülür
+            // The limit lives in two places: the sprint setting (max_sprints) and the autonomy budget; both are raised, then the project is resumed
             const next = Math.min(Math.max(info.limit, info.sprints) + 10, 100);
             await post('/api/settings/sprint', { max_sprints: next });
             if (info.budget < next) await post('/api/settings/autonomy', { budget: { max_sprints: next } });

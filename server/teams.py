@@ -1,9 +1,9 @@
 """
-Takımlar ve departmanlar (Petek topolojisi ve ofis odaları için ortak model).
+Teams and departments (shared model for the Petek topology and the office rooms).
 
-Bir takım = bir projenin ajan grubu; departmanlar (Analiz / Yazılım / Test / Destek) altıgen kümelerdir.
-Varsayılanlar DEPARTMENTS sabitinden türetilir; kullanıcı `POST /api/teams` ile üzerine yazabilir
-(proje ayarlarında `settings["teams"]` olarak saklanır).
+A team = a project's group of agents; departments (Analysis / Software / Test / Support) are hexagon clusters.
+Defaults are derived from the DEPARTMENTS constant; the user can override them with `POST /api/teams`
+(stored in the project settings as `settings["teams"]`).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ FALLBACK_DEPARTMENT = "YAZILIM"
 
 
 def default_team(project_id: str, project_name: str, agents: Dict[str, Dict[str, Any]], partners: Optional[List[str]] = None) -> Dict[str, Any]:
-    """Projenin ajanlarını departmanlara dağıtarak varsayılan takımı üretir (bilinmeyen roller → YAZILIM)."""
+    """Builds the default team by distributing the project's agents across departments (unknown roles -> YAZILIM)."""
     assigned = set()
     departments = []
     for dept in DEPARTMENTS:
@@ -52,7 +52,7 @@ def default_team(project_id: str, project_name: str, agents: Dict[str, Dict[str,
 
 
 def normalize_team(team: Dict[str, Any], agents: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-    """Kullanıcı tanımlı takımı doğrular: bilinmeyen departmanlar atılır, atanmamış ajanlar YAZILIM'a eklenir."""
+    """Validates the user-defined team: unknown departments are dropped, unassigned agents are added to YAZILIM."""
     known = {d["id"]: d for d in DEPARTMENTS}
     out = copy.deepcopy(team)
     depts = []
@@ -79,7 +79,7 @@ def normalize_team(team: Dict[str, Any], agents: Dict[str, Dict[str, Any]]) -> D
 
 
 def teams_for_hub(hub, include_partners: bool = True) -> List[Dict[str, Any]]:
-    """Aktif projenin takımı (ayarlardaki özel tanım veya varsayılan) + isteğe bağlı partner projelerin takımları."""
+    """The active project's team (custom definition in the settings or the default) + optionally the partner projects' teams."""
     pid = hub.active_project_id
     proj = hub.projects.get(pid, {})
     custom = (hub.get_settings().get("teams") or [])

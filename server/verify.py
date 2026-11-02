@@ -1,23 +1,23 @@
 """
-Sunucu tarafı doğrulama (verification) koşucusu.
+Server-side verification runner.
 
-Bir geliştirme adımı (iskelet, backlog görevi, düzeltme, QA testleri) dosyalarını yazdıktan sonra sunucu
-projenin gerçek komutlarını koşar: sözdizimi denetimi, bağımlılık kurulumu, lint/build ve test süiti.
-Sonuç nesnel bir karar verir (PASSED / FAILED / SKIPPED) ve çıktı özeti bir sonraki düzeltme adımının
-bağlamına eklenir. Komutlar önce mimarın (adım 2) önerdiği `verification` ayarından, yoksa proje
-dosyalarından (requirements.txt, package.json, composer.json, go.mod) çıkarsanır.
+After a development step (skeleton, backlog task, fix, QA tests) has written its files, the server
+runs the project's real commands: syntax check, dependency install, lint/build and the test suite.
+The result gives an objective verdict (PASSED / FAILED / SKIPPED) and an output summary is added to the
+context of the next fix step. Commands come first from the `verification` setting proposed by the architect (step 2), otherwise
+they are inferred from the project files (requirements.txt, package.json, composer.json, go.mod).
 
-G1 (gerçek kanıt):
-- Python bağımlılıkları FS-SC'nin yorumlayıcısına değil projenin kendi sanal ortamına kurulur
-  (`.fs-workspace/venv`, `--system-site-packages` ile host'taki pytest görünür; ayar `python_isolation`: venv | host).
-- pytest `-x` ile ilk hatada durmaz (`--maxfail=25`) ve junit XML üretir; başarısız testler ad ad düzeltme bağlamına gider.
-- Her komutun TAM çıktısı `.fs-workspace/verify/<etiket>-<ad>.log` dosyasına yazılır; bellekteki kopya kırpılsa da
-  düzeltme adımı dosyanın sonunu okur.
-- Zaman aşımında yalnızca kabuk değil süreç ağacı öldürülür.
+G1 (real evidence):
+- Python dependencies are installed into the project's own virtual environment, not FS-SC's interpreter
+  (`.fs-workspace/venv`, host pytest is visible via `--system-site-packages`; setting `python_isolation`: venv | host).
+- pytest does not stop at the first failure with `-x` (`--maxfail=25`) and produces junit XML; failed tests go into the fix context by name.
+- The FULL output of every command is written to `.fs-workspace/verify/<label>-<name>.log`; even if the in-memory
+  copy is truncated, the fix step reads the end of the file.
+- On timeout the whole process tree is killed, not just the shell.
 
-Güvenlik: komutlar kullanıcının makinesinde, proje klasöründe koşar. LLM'den gelen komutlar basit bir yasak listesinden
-ve (varsayılan) izin listesinden geçer (`sandbox.command_policy`). `sandbox.mode=container` (G4): kurulum/lint/build/test
-tek bir konteynerde koşar (proje /work; kurulum sonraki komutlara kalır; pip/npm önbelleği hacimde); Docker yoksa host'a düşülmez.
+Security: commands run on the user's machine, in the project folder. Commands from the LLM pass through a simple deny list
+and (by default) an allow list (`sandbox.command_policy`). `sandbox.mode=container` (G4): install/lint/build/test
+run in a single container (project at /work; the install persists for later commands; pip/npm cache in a volume); without Docker it does not fall back to the host.
 """
 
 from __future__ import annotations
@@ -45,11 +45,11 @@ VENV_DIR = os.path.join(".fs-workspace", "venv")
 JUNIT_NAME = "junit.xml"
 ISOLATION_MODES = ("venv", "host")
 
-# Komut sırası: kurulum → sözdizimi → lint → build → test
+# Command order: install → syntax → lint → build → test
 COMMAND_ORDER = ("install", "syntax", "lint", "build", "test")
-COMMAND_KEYS = ("install", "lint", "build", "test", "run", "health_url", "app_url", "client_run", "client_url")   # client_*: web arayüzü (E2E ekran görüntüleri bu adrese alınır)
+COMMAND_KEYS = ("install", "lint", "build", "test", "run", "health_url", "app_url", "client_run", "client_url")   # client_*: web UI (E2E screenshots are taken at this address)
 
-# LLM kaynaklı komutlar için yasak kalıplar (basit, savunmacı)
+# Forbidden patterns for LLM-originated commands (simple, defensive)
 _DENY = re.compile(
     r"(rm\s+-rf\s+[/~]|rmdir\s+/s|del\s+/[sq]|format\s+[a-z]:|shutdown|reboot|mkfs|dd\s+if=|:\(\)\s*\{|curl[^|]*\|\s*(ba)?sh|wget[^|]*\|\s*(ba)?sh|>\s*/dev/sd|reg\s+delete|powershell[^\n]*remove-item[^\n]*-recurse)",
     re.I,
@@ -67,7 +67,7 @@ def is_command_safe(cmd: str) -> bool:
 
 
 def sanitize_verification(raw: Any) -> Dict[str, str]:
-    """LLM'den/ayarlardan gelen doğrulama sözlüğünü bilinen anahtarlara ve güvenli komutlara indirger."""
+    """Reduces the verification dict coming from the LLM/settings to known keys and safe commands."""
     out: Dict[str, str] = {}
     if not isinstance(raw, dict):
         return out
@@ -105,17 +105,17 @@ def _quote(path: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Python yalıtımı: proje başına sanal ortam (G1)
+# Python isolation: per-project virtual environment (G1)
 # ---------------------------------------------------------------------------
 def venv_python(project_dir: str) -> str:
-    """Projenin sanal ortam yorumlayıcısının yolu (var olmayabilir; `ensure_venv` oluşturur)."""
+    """Path of the project's virtual-environment interpreter (may not exist; `ensure_venv` creates it)."""
     base = os.path.join(os.path.abspath(project_dir), VENV_DIR)
     return os.path.join(base, "Scripts", "python.exe") if sys.platform.startswith("win") else os.path.join(base, "bin", "python")
 
 
 def ensure_venv(project_dir: str, timeout_s: float = 180.0) -> Dict[str, Any]:
-    """Sanal ortamı yoksa oluşturur (`--system-site-packages`: host'taki pytest/playwright görünür, proje bağımlılıkları host'a bulaşmaz).
-    Dönüş: {ok, python, created, error}. Eşzamanlı çağrılarda ikinci çağrı var olanı kullanır."""
+    """Creates the virtual environment if it is missing (`--system-site-packages`: host pytest/playwright are visible, project dependencies do not leak into the host).
+        Returns: {ok, python, created, error}. With concurrent calls the second one uses the existing one."""
     py = venv_python(project_dir)
     if os.path.isfile(py):
         return {"ok": True, "python": py, "created": False, "error": None}
@@ -131,7 +131,7 @@ def ensure_venv(project_dir: str, timeout_s: float = 180.0) -> Dict[str, Any]:
 
 
 def _py(project_dir: Optional[str] = None, isolation: str = "host") -> str:
-    """Komutlarda kullanılacak Python: yalıtım `venv` ise projenin sanal ortamı, değilse FS-SC'yi çalıştıran yorumlayıcı."""
+    """The Python used in commands: the project's virtual environment if isolation is `venv`, otherwise the interpreter running FS-SC."""
     if isolation == "venv" and project_dir:
         return _quote(venv_python(project_dir))
     exe = sys.executable or "python"
@@ -143,13 +143,13 @@ def _cd_prefix(sub: str) -> str:
 
 
 def _cd_back(sub: str) -> str:
-    """`apps/backend` → `../..`: `cd apps/backend`'in tersi."""
+    """`apps/backend` → `../..`: the inverse of `cd apps/backend`."""
     return "/".join([".."] * len([p for p in str(sub).replace("\\", "/").split("/") if p and p != "."]))
 
 
 def _chain(parts: List[Any]) -> str:
-    """Klasör başına komutları tek zincire birleştirir. `cd` kabukta kalıcı olduğundan, sonrasında başka komut gelen her alt klasör
-    parçası köke döner (`cd apps/backend && npm test && cd ../.. && cd apps/web && npm test`); yoksa ikinci `cd apps/web` yanlış yerden çözülürdü."""
+    """Joins the commands per folder into a single chain. Since `cd` persists in the shell, every subfolder segment followed by another command
+        returns to the root (`cd apps/backend && npm test && cd ../.. && cd apps/web && npm test`); otherwise the second `cd apps/web` would resolve from the wrong place."""
     out: List[str] = []
     for i, (sub, cmd) in enumerate(parts):
         seg = f"{_cd_prefix(sub)}{cmd}"
@@ -159,11 +159,11 @@ def _chain(parts: List[Any]) -> str:
     return " && ".join(out)
 
 
-APP_CONTAINER_DIRS = ("apps", "packages", "services")      # içindeki her klasör ayrı bir uygulamadır (apps/backend, apps/web ...)
+APP_CONTAINER_DIRS = ("apps", "packages", "services")      # every folder inside is a separate application (apps/backend, apps/web ...)
 
 
 def _manifest_dirs(project_dir: str, app_roots: Any = ()) -> List[str]:
-    """Kök + bir seviye alt klasörler (frontend/, backend/ gibi) + uygulama kök klasörlerinin (apps/ ...) altındaki uygulamalar — manifest aranacak yerler."""
+    """Root + one-level subfolders (such as frontend/, backend/) + applications under the application root folders (apps/ ...) — places to look for manifests."""
     dirs = ["."]
     containers = set(APP_CONTAINER_DIRS) | set(app_roots or ())
     try:
@@ -200,7 +200,7 @@ def junit_path(project_dir: str) -> str:
 
 
 def pytest_command(project_dir: str, sub: str = ".", isolation: str = "host", cd: bool = True) -> str:
-    """pytest: ilk hatada DURMAZ (düzeltme adımı tüm başarısız testleri görsün), junit XML üretir. `cd=False`: klasör önekini çağıran ekler."""
+    """pytest: does NOT stop at the first failure (so the fix step sees all failed tests), produces junit XML. `cd=False`: the caller adds the folder prefix."""
     py = _py(project_dir, isolation)
     return f"{_cd_prefix(sub) if cd else ''}{py} -m pytest -q --no-header -p no:cacheprovider --maxfail=25 --junitxml={_quote(junit_path(project_dir))}"
 
@@ -211,8 +211,8 @@ def _tsc_available(base: str) -> bool:
 
 
 def infer_commands(project_dir: str, isolation: str = "host", app_roots: Any = ()) -> Dict[str, str]:
-    """Proje dosyalarından kurulum/lint/test/build komutlarını çıkarsar (yalnızca mevcut araçlar için). `app_roots`: apps düzeninin uygulama kök klasörü.
-    Birden çok klasörde manifest varsa komutlar `cd <klasör> && ... && cd <geri> && cd <diğer klasör> && ...` zinciriyle birleşir."""
+    """Infers install/lint/test/build commands from project files (only for tools that exist). `app_roots`: the application root folders of the apps layout.
+        If several folders have manifests, the commands are joined with a `cd <folder> && ... && cd <back> && cd <other folder> && ...` chain."""
     cmds: Dict[str, List[Any]] = {"install": [], "lint": [], "build": [], "test": []}
     py = _py(project_dir, isolation)
     for sub in _manifest_dirs(project_dir, app_roots):
@@ -249,13 +249,13 @@ def infer_commands(project_dir: str, isolation: str = "host", app_roots: Any = (
     return {k: _chain(v) for k, v in cmds.items() if v}
 
 
-# Kökte çalışacak biçimde yazılmış (cd yok) araç komutları: yalnızca sunucunun çıkarsama bildiği araçlar düzene uyarlanır
+# Tool commands written to run at the root (no cd): only tools the server knows how to infer are adapted to the layout
 _ROOT_BOUND_TOOLS = {"python", "py", "pip", "pytest", "ruff", "npm", "npx", "yarn", "pnpm", "node", "composer", "phpunit", "go"}
 _HAS_CD = re.compile(r"(?i)(?:^|[;&|]\s*)(?:cd|pushd)\s|--prefix\b|--cwd\b|--directory\b|\s-C\s")
 
 
 def _first_tool(cmd: str) -> str:
-    """Komutun ilk sözcüğündeki aracın adı: `"C:/Py 312/python.exe" -m pytest` → `python`, `python3.12` → `python`."""
+    """Name of the tool in the command's first word: `"C:/Py 312/python.exe" -m pytest` → `python`, `python3.12` → `python`."""
     m = re.match(r'^\s*(?:"([^"]+)"|(\S+))', str(cmd))
     exe = (m.group(1) or m.group(2)) if m else ""
     base = re.sub(r"\.(exe|cmd|bat)$", "", os.path.basename(exe.replace("\\", "/")).lower())
@@ -267,7 +267,7 @@ ROOT_PROJECT_FILES = PY_MANIFESTS + ("package.json", "composer.json", "go.mod", 
 
 
 def root_has_project_files(project_dir: str) -> bool:
-    """Depo kökünde komutların bağlanacağı bir manifest/Makefile ya da test klasörü var mı? (apps düzeninde yoktur.)"""
+    """Does the repo root have a manifest/Makefile or test folder the commands can bind to? (Not in the apps layout.)"""
     try:
         if any(os.path.isfile(os.path.join(project_dir, n)) for n in ROOT_PROJECT_FILES):
             return True
@@ -277,10 +277,10 @@ def root_has_project_files(project_dir: str) -> bool:
 
 
 def adapt_saved_commands(saved: Dict[str, str], inferred: Dict[str, str], project_dir: str) -> Dict[str, str]:
-    """Kayıtlı (mimar / şablon / kullanıcı) komutlar kökte koşacak biçimdeyse ama depo kökünde hiç proje dosyası yoksa (apps/ düzeni:
-    manifestler `apps/backend` gibi alt klasörlerde), komut kökte çalışamaz (`requirements.txt` bulunamaz, `import src` çözülmez).
-    O anahtar için sunucunun proje dosyalarından çıkardığı `cd`'li komut kullanılır; karşılığı yoksa (manifest henüz yazılmamış) komut atlanır.
-    `cd`/`--prefix` içeren ve araç olmayan (make, bash ...) komutlara dokunulmaz."""
+    """If the registered (architect / template / user) commands are written to run at the root but the repo root has no project files at all (apps/ layout:
+        manifests are in subfolders such as `apps/backend`), the command cannot run at the root (`requirements.txt` not found, `import src` not resolved).
+        For that key, the `cd`-based command the server inferred from the project files is used; if there is no counterpart (manifest not written yet) the command is skipped.
+        Commands that contain `cd`/`--prefix` and non-tool commands (make, bash ...) are left alone."""
     if not saved or root_has_project_files(project_dir):
         return dict(saved or {})
     out: Dict[str, str] = {}
@@ -293,15 +293,15 @@ def adapt_saved_commands(saved: Dict[str, str], inferred: Dict[str, str], projec
 
 
 def effective_commands(project_dir: str, isolation: str, saved: Any, app_roots: Any = ()) -> Dict[str, str]:
-    """Çalışacak komutlar: proje dosyalarından çıkarsananlar + kayıtlı olanlar (kayıtlı kazanır; kökte çalışamayacak olanlar düzene uyarlanır)."""
+    """Commands to run: those inferred from project files + registered ones (registered wins; ones that cannot run at the root are adapted to the layout)."""
     inferred = infer_commands(project_dir, isolation, app_roots)
     clean = {k: v for k, v in sanitize_verification(saved).items() if k in ("install", "lint", "build", "test")}
     return {**inferred, **adapt_saved_commands(clean, inferred, project_dir)}
 
 
 def has_python_project(project_dir: str, files_written: Optional[List[str]] = None, max_depth: int = 4) -> bool:
-    """Projede Python var mı? Yazılan bir `.py` dosyası ya da (en çok 4 seviye) bir Python manifesti / `.py` dosyası.
-    Node/Go/PHP projesi için boş bir sanal ortam kurulmaz ve "yalıtım: venv" yazılmaz (saha notu C3)."""
+    """Is there Python in the project? A written `.py` file or (up to 4 levels deep) a Python manifest / `.py` file.
+        For a Node/Go/PHP project no empty virtual environment is created and "isolation: venv" is not written (field note C3)."""
     if any(str(f).lower().endswith(".py") for f in (files_written or [])):
         return True
     root = os.path.abspath(project_dir)
@@ -322,7 +322,7 @@ def has_python_project(project_dir: str, files_written: Optional[List[str]] = No
 
 
 def syntax_checks(project_dir: str, files: List[str], isolation: str = "host") -> List[Dict[str, Any]]:
-    """Yazılan dosyalar için hızlı sözdizimi denetimleri (py_compile, node --check, php -l, json). TypeScript `tsc --noEmit` lint adımındadır."""
+    """Quick syntax checks for written files (py_compile, node --check, php -l, json). TypeScript `tsc --noEmit` is in the lint step."""
     results: List[Dict[str, Any]] = []
     py = _py(project_dir, isolation)
     for rel in files:
@@ -349,9 +349,9 @@ def syntax_checks(project_dir: str, files: List[str], isolation: str = "host") -
 
 def subprocess_env(project_dir: Optional[str] = None, isolation: str = "host") -> Dict[str, str]:
     """
-    Alt süreç ortamı. Yalıtım `venv` ise projenin sanal ortamı PATH'in başına gelir (`python`/`pip`/`pytest` oraya çözülür);
-    değilse FS-SC'yi çalıştıran yorumlayıcının klasörü (makinede birden çok Python varsa belirsizlik kalkar).
-    """
+        Subprocess environment. If isolation is `venv`, the project's virtual environment goes at the head of PATH (`python`/`pip`/`pytest` resolve there);
+        otherwise the folder of the interpreter running FS-SC (removes ambiguity when the machine has several Pythons).
+        """
     env = {**os.environ, "CI": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"}
     if isolation == "venv" and project_dir and os.path.isfile(venv_python(project_dir)):
         venv_root = os.path.join(os.path.abspath(project_dir), VENV_DIR)
@@ -367,7 +367,7 @@ def subprocess_env(project_dir: Optional[str] = None, isolation: str = "host") -
 
 
 def _kill_tree(proc: asyncio.subprocess.Process) -> None:
-    """Zaman aşımında süreç AĞACINI öldürür (yalnızca kabuk değil: pytest/npm/node alt süreçleri de)."""
+    """On timeout kills the process TREE (not only the shell: pytest/npm/node child processes too)."""
     try:
         if sys.platform.startswith("win"):
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=30, **hidden())
@@ -388,11 +388,11 @@ _COMMAND_ENV: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.Con
 
 
 async def run_command(cmd: str, cwd: str, timeout_s: float, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """Tek bir kabuk komutunu koşar; çıktıyı kırpar; zaman aşımında süreç ağacını öldürür.
-    Ortam: açıkça verilen `env`, yoksa `run_verification`'ın bağlam değişkeni (yalıtım), yoksa host ortamı."""
+    """Runs a single shell command; truncates the output; on timeout kills the process tree.
+        Environment: the explicitly passed `env`, otherwise `run_verification`'s context variable (isolation), otherwise the host environment."""
     t0 = time.time()
     env = env or _COMMAND_ENV.get() or subprocess_env()
-    kwargs: Dict[str, Any] = hidden()                  # Windows: pencere açma (komutun alt süreçleri gizli konsolu devralır)
+    kwargs: Dict[str, Any] = hidden()                  # Windows: do not open a window (the command's subprocesses inherit the hidden console)
     if not sys.platform.startswith("win"):
         kwargs["start_new_session"] = True
     try:
@@ -428,17 +428,17 @@ def _classify(name: str, res: Dict[str, Any]) -> str:
     code = res.get("exit_code")
     if code == 0:
         return "PASSED"
-    # pytest 5 = hiç test toplanmadı → başarısızlık değil
+    # pytest 5 = no tests collected → not a failure
     if name == "test" and code == 5:
         return "SKIPPED"
     return "FAILED"
 
 
 # ---------------------------------------------------------------------------
-# junit XML (pytest --junitxml): test bazında sonuç → düzeltme bağlamı ve AC kanıtı
+# junit XML (pytest --junitxml): per-test results → fix context and AC evidence
 # ---------------------------------------------------------------------------
 def junit_results(path: str) -> Optional[Dict[str, Any]]:
-    """{total, passed, failed, errors, skipped, cases: [{id, file, name, status, message}]}; dosya yoksa None."""
+    """{total, passed, failed, errors, skipped, cases: [{id, file, name, status, message}]}; None if there is no file."""
     if not path or not os.path.isfile(path):
         return None
     try:
@@ -466,7 +466,7 @@ def junit_results(path: str) -> Optional[Dict[str, Any]]:
 
 
 def _write_log(log_dir: Optional[str], tag: str, name: str, res: Dict[str, Any]) -> Optional[str]:
-    """Komutun TAM çıktısını dosyaya yazar; dönüş: proje köküne göreli yol (ya da None)."""
+    """Writes the FULL output of the command to a file; returns the path relative to the project root (or None)."""
     if not log_dir:
         return None
     try:
@@ -494,9 +494,9 @@ async def run_verification(
     changed_only: bool = False,
     light: bool = False,
 ) -> Dict[str, Any]:
-    """Doğrulama paketini koşar (komut ortamı bağlam değişkeniyle taşınır; `run_command` imzası eski çağıranlar için değişmez).
-    `changed_only`: artımlı kip — jest yalnızca değişen dosyalarla ilgili testleri koşar, yalnızca test eklendiyse build atlanır.
-    `light`: hafif kip (artımlı kipte) — build de atlanır; build her 5. adımdaki tam doğrulamada ve sprint kapanışında koşar."""
+    """Runs the verification suite (the command environment is carried via a context variable; the `run_command` signature is unchanged for old callers).
+        `changed_only`: incremental mode — jest runs only tests related to the changed files, the build is skipped only if tests were added.
+        `light`: light mode (in incremental mode) — the build is skipped too; the build runs in the full verification every 5th step and at sprint closing."""
     token = _COMMAND_ENV.set(None)
     try:
         out = await _run_verification_impl(project_dir, commands, files_written, do_install, sandbox, command_filter, isolation, log_dir, tag, changed_only, light)
@@ -520,11 +520,11 @@ async def _run_verification_impl(
     light: bool = False,
 ) -> Dict[str, Any]:
     """
-    Doğrulama paketini koşar. Dönüş:
-    {status: PASSED|FAILED|SKIPPED, results: [{name, cmd, exit_code, duration_ms, output, status, log_file?}], summary: str,
-     failed_step: name|None, ran_install: bool, tests: {...}|None, failed_tests: [...], isolation: str}
-    `isolation` sonuçta host | venv | container (konteyner kipinde venv kurulmaz; yalıtım konteynerin kendisidir).
-    """
+        Runs the verification suite. Returns:
+        {status: PASSED|FAILED|SKIPPED, results: [{name, cmd, exit_code, duration_ms, output, status, log_file?}], summary: str,
+         failed_step: name|None, ran_install: bool, tests: {...}|None, failed_tests: [...], isolation: str}
+        `isolation` in the result is host | venv | container (no venv is created in container mode; the container itself is the isolation).
+        """
     results: List[Dict[str, Any]] = []
     isolation = isolation if isolation in ISOLATION_MODES else "host"
     container_on = bool(sandbox and sandbox.get("mode") == "container")
@@ -537,10 +537,10 @@ async def _run_verification_impl(
         return {"status": "FAILED", "results": results, "failed_step": step, "ran_install": False, "isolation": label,
                 "summary": _summary("FAILED", results, step), "tests": None, "failed_tests": []}
 
-    # 0) Python yalıtımı: sanal ortam (bir kez oluşturulur) — konteyner kipinde gereksiz
+    # 0) Python isolation: virtual environment (created once) — unnecessary in container mode
     host_isolation = "host" if container_on else isolation
     if host_isolation == "venv" and not await asyncio.to_thread(has_python_project, project_dir, files_written):
-        host_isolation = label = "none"            # Python yok (Node/Go/PHP projesi): boş sanal ortam kurulmaz
+        host_isolation = label = "none"            # No Python (Node/Go/PHP project): an empty virtual environment is not created
     if host_isolation == "venv":
         venv = await asyncio.to_thread(ensure_venv, project_dir)
         if not venv["ok"]:
@@ -549,7 +549,7 @@ async def _run_verification_impl(
             return _fail("venv")
     _COMMAND_ENV.set(subprocess_env(project_dir, host_isolation))
 
-    # 1) Sözdizimi denetimleri (hızlı, her zaman; host'ta — yalnızca derleme, kod çalıştırmaz)
+    # 1) Syntax checks (fast, always; on the host — compile only, runs no code)
     failed: Optional[str] = None
     for chk in syntax_checks(project_dir, files_written or [], host_isolation):
         if chk.pop("pending", False):
@@ -562,7 +562,7 @@ async def _run_verification_impl(
     if failed:
         return _fail(failed)
 
-    # 2) Komutlar — PASSED yalnızca gerçek bir lint/build/test komutu geçtiyse; sadece sözdizimi/kurulum → SKIPPED
+    # 2) Commands — PASSED only if a real lint/build/test command passed; only syntax/install → SKIPPED
     junit_file = junit_path(project_dir)
     container_started = False
     if container_on:
@@ -571,7 +571,7 @@ async def _run_verification_impl(
             results.append({"name": "container", "cmd": "docker info", "exit_code": 126, "duration_ms": 0, "timed_out": False, "status": "FAILED",
                             "output": tx("sandbox.mode=container ama Docker kullanılamıyor; komutlar host'ta KOŞTURULMADI.")})
             return _fail("container")
-        await run_command(G.container_stop_cmd(project_dir), project_dir, 60.0)          # bayat oturum varsa kapat
+        await run_command(G.container_stop_cmd(project_dir), project_dir, 60.0)          # close a stale session if there is one
         start = await run_command(G.container_start_cmd(project_dir, (sandbox or {}).get("image", "")), project_dir, 180.0)
         if start.get("exit_code") != 0:
             results.append({**start, "name": "container", "status": "FAILED",
@@ -596,7 +596,7 @@ _TEST_ONLY = re.compile(r"(\.(spec|test)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_te
 
 
 def only_test_files(files: List[str]) -> bool:
-    """Teslimdeki tüm dosyalar test dosyası mı? (yalnızca test eklendiyse build yeniden koşmaz)"""
+    """Are all files in the delivery test files? (the build is not re-run if only tests were added)"""
     return bool(files) and all(_TEST_ONLY.search(str(f).replace("\\", "/")) for f in files)
 
 
@@ -605,7 +605,7 @@ _GENERIC_STEMS = {"index", "main", "app", "module", "setup", "types", "type", "u
 
 
 def _all_specs(base: str) -> List[str]:
-    """Uygulama klasöründeki tüm spec dosyaları (klasöre göre göreli, `/` ayraçlı)."""
+    """All spec files in the application folder (relative to the folder, `/`-separated)."""
     out: List[str] = []
     for dp, dns, fns in os.walk(base):
         dns[:] = [d for d in dns if d not in _IGNORED_DIRS and not d.startswith(".")]
@@ -616,8 +616,8 @@ def _all_specs(base: str) -> List[str]:
 
 
 def select_specs(specs: List[str], changed: List[str]) -> List[str]:
-    """Değişen dosyalar için "gerekli testler": değişen spec'in kendisi; değişen kaynak için aynı klasördeki spec'ler ve adını (kök sözcüğünü) anan spec'ler.
-    Geçişli ilişki (`--findRelatedTests`) bilerek kullanılmaz: main/app.module/controller gibi merkez dosyalar neredeyse tüm paketi çekiyordu (adım #95: 229 sn)."""
+    """The "required tests" for changed files: the changed spec itself; for a changed source, the specs in the same folder and the specs that mention its name (root word).
+        The transitive relation (`--findRelatedTests`) is deliberately not used: hub files such as main/app.module/controller pulled in almost the whole package (step #95: 229 s)."""
     picked: set = set()
     spec_set = set(specs)
     for c in changed:
@@ -634,14 +634,14 @@ def select_specs(specs: List[str], changed: List[str]) -> List[str]:
 
 
 def is_noop_test(cmd: str) -> bool:
-    """Komut yalnızca "değişiklik yok, testi atla" yer tutucularından (`cd x && node -e "process.exit(0)"`) oluşuyorsa True: gerçek test koşmamıştır."""
+    """True if the command consists only of "no change, skip the test" placeholders (`cd x && node -e "process.exit(0)"`): no real test ran."""
     parts = [p.strip() for p in re.split(r"&&", str(cmd or "")) if p.strip()]
     return bool(parts) and all(p.startswith("cd ") or p == 'node -e "process.exit(0)"' for p in parts) and any(p.startswith("node -e") for p in parts)
 
 
 def scoped_test_command(cmd: str, written: List[str], project_dir: str) -> Optional[str]:
-    """Artımlı doğrulama: jest komutunu yalnızca değişen dosyalarla ilgili spec'lere daraltır (`--runTestsByPath`; bkz. `select_specs`).
-    Daraltılamıyorsa (jest dışı, `cd` yok, eşleşen spec yok) None döner ve tam paket koşar. Değişikliği olmayan uygulamanın testi atlanır."""
+    """Incremental verification: narrows the jest command to specs related to the changed files only (`--runTestsByPath`; see `select_specs`).
+        If it cannot be narrowed (not jest, no `cd`, no matching spec) it returns None and the full suite runs. An application without changes has its test skipped."""
     if "npm test --silent" not in cmd:
         return None
     changed = [str(w).replace("\\", "/") for w in written]
@@ -652,10 +652,10 @@ def scoped_test_command(cmd: str, written: List[str], project_dir: str) -> Optio
         sub = m.group("sub").replace("\\", "/").rstrip("/")
         files = [c[len(sub) + 1:] for c in changed if c.startswith(sub + "/") and _JS_FILE.search(c)]
         if not files:
-            return f'cd {sub} && node -e "process.exit(0)"'            # bu uygulamada değişiklik yok: testi atlanır
+            return f'cd {sub} && node -e "process.exit(0)"'            # no change in this application: test skipped
         picked = select_specs(_all_specs(os.path.join(project_dir, *sub.split("/"))), files)
         if not picked:
-            fell_back = True                                          # eşleşen spec yok: bu uygulama için tam paket
+            fell_back = True                                          # no matching spec: full suite for this application
             return m.group(0)
         return f"cd {sub} && npm test --silent -- --runTestsByPath " + " ".join(_quote(f) for f in picked)
     out = _NPM_TEST.sub(rep, cmd)
@@ -663,13 +663,13 @@ def scoped_test_command(cmd: str, written: List[str], project_dir: str) -> Optio
 
 
 def with_junit(cmd: str, junit_file: str) -> str:
-    """`pytest` çağrısına `--junitxml` ekler (zaten varsa dokunmaz): bayat olmayan junit, test/AC kanıtının ve test case sonuçlarının kaynağıdır.
-    Zincirde (`cd x && python -m pytest -q && ...`) yalnızca pytest parçasına eklenir."""
+    """Adds `--junitxml` to the `pytest` call (leaves it alone if already present): a non-stale junit is the source of test/AC evidence and test case results.
+        In a chain (`cd x && python -m pytest -q && ...`) it is added only to the pytest part."""
     if "--junitxml" in cmd or not re.search(r"\bpytest\b", cmd):
         return cmd
     def add(m):
         core = m.group(1).rstrip()
-        return f"{core} --junitxml={_quote(junit_file)}{m.group(1)[len(core):]}"      # sondaki boşluk (`&&` öncesi) korunur
+        return f"{core} --junitxml={_quote(junit_file)}{m.group(1)[len(core):]}"      # the trailing space (before `&&`) is preserved
     return _PYTEST_SEGMENT.sub(add, cmd, count=1)
 
 
@@ -679,7 +679,7 @@ _MANIFESTS = ("package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.
 
 
 def planned_commands(project_dir: str, commands: Dict[str, str], do_install: bool, changed_only: bool, written: List[str], light: bool) -> Dict[str, str]:
-    """Bu doğrulamada GERÇEKTEN koşacak komutlar (panoya gösterilen plan): atlanan kurulum (önbellek) ve build yazılmaz, artımlı test daraltılmış hâliyle yazılır."""
+    """The commands that will ACTUALLY run in this verification (the plan shown on the dashboard): skipped installs (cache) and builds are not listed, the incremental test is listed in its narrowed form."""
     out: Dict[str, str] = {}
     for name in COMMAND_ORDER:
         cmd = (commands or {}).get(name)
@@ -700,8 +700,8 @@ def planned_commands(project_dir: str, commands: Dict[str, str], do_install: boo
 
 
 def install_signature(project_dir: str, cmd: str) -> Optional[str]:
-    """Kurulum komutunun çalışacağı klasörlerdeki bağımlılık bildirimlerinin özeti. Bağımlılık klasörü (node_modules/vendor) yoksa ya da bildirim yoksa None:
-    kurulum atlanamaz. Aynı özet = bağımlılıklar değişmedi, her adımda yeniden kurmaya gerek yok."""
+    """Summary of the dependency manifests in the folders where the install command will run. None if the dependency folder (node_modules/vendor) is missing or there is no manifest:
+        the install cannot be skipped. The same summary = dependencies unchanged, no need to reinstall at every step."""
     import hashlib
     dirs = [d for d in re.findall(r"cd\s+([^\s&;|]+)\s*&&", cmd) if not d.startswith("..") and not os.path.isabs(d)] or ["."]
     h = hashlib.sha1()
@@ -771,23 +771,23 @@ async def _run_commands(project_dir: str, commands: Dict[str, str], do_install: 
         if command_filter is not None:
             ok, bad = command_filter(cmd)
             if not ok:
-                # İzin listesi dışı komut koşmaz (§12 madde 1): sonuç SKIPPED, ayrıca bir soru açılır
+                # A command outside the allow list does not run (§12 item 1): result SKIPPED, and a question is opened
                 results.append({"name": name, "cmd": cmd, "exit_code": None, "duration_ms": 0, "status": "SKIPPED",
                                 "output": tx("İzin listesi dışı komut parçası: ") + "; ".join(bad)[:300]})
                 continue
         if incremental_files is not None and name == "build" and (test_only or light):
-            continue                                   # yalnızca test eklendi ya da hafif kip: build tam doğrulamaya (her 5. adım, faz, sprint sonu) kalır
+            continue                                   # only tests were added or light mode: the build is left to the full verification (every 5th step, phase, sprint end)
         full_cmd = cmd
         if incremental_files is not None and name == "test":
             narrowed = scoped_test_command(cmd, incremental_files, project_dir)
             if narrowed:
                 cmd, scope = narrowed, "incremental"
         if name == "test" and not container_on:
-            cmd = with_junit(cmd, junit_file)         # mimar/şablonun yazdığı çıplak pytest de junit üretsin (case ve kriter kanıtı junit'ten gelir)
+            cmd = with_junit(cmd, junit_file)         # a bare pytest written by the architect/template should also produce junit (case and criterion evidence come from junit)
         shown_cmd = cmd
         noop_test = name == "test" and is_noop_test(cmd)
         if container_on:
-            # G4: komut, proje içindeki bir kabuk betiğiyle konteynerde koşar (kurulum sonraki komutlara kalır; alıntılama derdi yok)
+            # G4: the command runs in the container via a shell script inside the project (the install persists for later commands; no quoting trouble)
             from . import guard as G
             inner = G.containerize_command(cmd, project_dir)
             fname = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{tag}-{name}")[:100] + ".sh"
@@ -799,12 +799,12 @@ async def _run_commands(project_dir: str, commands: Dict[str, str], do_install: 
             cmd = G.container_exec_cmd(project_dir, (VERIFY_DIR + "/" + fname).replace("\\", "/"))
         if name == "test" and os.path.isfile(junit_file):
             try:
-                os.remove(junit_file)      # bayat sonuç yeni koşuya karışmasın
+                os.remove(junit_file)      # stale result should not mix into the new run
             except OSError:
                 pass
         res = await run_command(cmd, project_dir, INSTALL_TIMEOUT_S if name == "install" else VERIFY_TIMEOUT_S)
         if name == "test" and scope == "incremental" and res.get("exit_code") not in (0, None) and "No tests found" in str(res.get("output") or ""):
-            # değişen dosyayla ilişkili test bulunamadı: tam paket koşar (testsiz teslim "geçti" sayılmasın)
+            # no test related to the changed file was found: the full suite runs (a delivery without tests must not count as "passed")
             cmd, scope = full_cmd, "full"
             if not container_on:
                 cmd = with_junit(cmd, junit_file)
@@ -813,7 +813,7 @@ async def _run_commands(project_dir: str, commands: Dict[str, str], do_install: 
         res["cmd"] = shown_cmd
         res["status"] = _classify(name, res)
         if noop_test:
-            res["noop"] = True                         # hiçbir test koşmadı (değişen kodda test gerektiren dosya yok): "test geçti" sayılmaz
+            res["noop"] = True                         # no test ran (no file in the changed code needs a test): does not count as "tests passed"
         log_file = _write_log(log_dir, tag, name, res)
         if log_file:
             res["log_file"] = os.path.relpath(log_file, project_dir).replace("\\", "/")
@@ -864,7 +864,7 @@ def _log_tail(project_dir: Optional[str], rel: Optional[str], limit: int) -> str
 
 
 def failure_excerpt(verification: Optional[Dict[str, Any]], limit: int = 3500, project_dir: Optional[str] = None) -> str:
-    """Düzeltme adımının bağlamı için: başarısız testlerin listesi (junit) + başarısız komutun çıktısının SONU (özet satırları orada)."""
+    """For the fix step's context: the list of failed tests (junit) + the END of the failed command's output (the summary lines are there)."""
     if not verification:
         return ""
     parts: List[str] = []
@@ -883,7 +883,7 @@ def failure_excerpt(verification: Optional[Dict[str, Any]], limit: int = 3500, p
 
 
 def public_summary(verification: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """MCP istemcisine/panoya dönecek kısa özet (büyük çıktılar kırpılır; tam günlük dosya yolunda)."""
+    """Short summary to return to the MCP client/dashboard (large outputs are truncated; the full log is at the file path)."""
     if not verification:
         return None
     return {

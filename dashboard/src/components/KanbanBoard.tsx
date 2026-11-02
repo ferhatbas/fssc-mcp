@@ -144,7 +144,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ tasks, issues = [], on
         })}
       </div>
 
-      {/* Sütun listesi penceresi: dar alanda 24 kartı okumak zor olduğundan tümü liste halinde */}
+      {/* Column list window: reading 24 cards in a narrow area is hard, so all are shown as a list */}
       {openCol && (() => {
         const col = COLUMNS.find(c => c.id === openCol)!;
         const all = tasks.filter(tk => tk.state === openCol);

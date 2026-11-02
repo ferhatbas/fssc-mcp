@@ -1,9 +1,9 @@
 """
-Ortak pytest fixture'ları.
+Shared pytest fixtures.
 
-Tüm testler izole bir `TelemetryHub` ile çalışır: kayıt dosyası ve varsayılan proje
-klasörü geçici dizinlerdedir; `server.main.hub` bu örnekle değiştirilir. Böylece test
-koşmak gerçek `history/projects_registry.json` dosyasına dokunmaz.
+All tests run with an isolated `TelemetryHub`: the registry file and the default project
+folder are in temporary directories; `server.main.hub` is replaced with this instance. That way
+running tests never touches the real `history/projects_registry.json` file.
 """
 
 import os
@@ -15,13 +15,13 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-# Statik klasörler (uploads/, reports/screenshots/) import anında oluşturulur;
-# testlerde geçici bir veri dizinine yönlendirilir. server.* modülleri bundan sonra import edilmeli.
+# Static folders (uploads/, reports/screenshots/) are created at import time;
+# in tests they are redirected to a temporary data directory. server.* modules must be imported after this.
 _DATA_DIR = os.environ.setdefault("AGY_DATA_DIR", os.path.join(ROOT, ".pytest_data"))
 os.makedirs(_DATA_DIR, exist_ok=True)
 
-# VERİ KAYBI ÖNLEMİ: `server.telemetry` içe aktarılınca modül düzeyinde bir TelemetryHub kurulur ve registry + varsayılan proje (../demo_project)
-# diske yazılır. Bu yollar HER ZAMAN geçici dizine zorlanır (kullanıcının gerçek ortamında ayarlı olsa bile).
+# DATA-LOSS GUARD: when `server.telemetry` is imported a module-level TelemetryHub is built and the registry + default project (../demo_project)
+# are written to disk. These paths are ALWAYS forced to a temporary directory (even if set in the user's real environment).
 os.environ["AGY_REGISTRY_PATH"] = os.path.join(_DATA_DIR, "sandbox_history", "projects_registry.json")
 os.environ["AGY_DEFAULT_PROJECT"] = os.path.join(_DATA_DIR, "sandbox_default_project")
 
@@ -30,7 +30,7 @@ from server.telemetry import TelemetryHub  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def isolated_agent_registry(tmp_path, monkeypatch):
-    """G6: şirket geneli ajan kaydı (agents/registry.json) testlerde geçici dosyaya yazılır; gerçek kayda dokunulmaz."""
+    """G6: the company-wide agent registry (agents/registry.json) is written to a temporary file in tests; the real registry is not touched."""
     path = tmp_path / "global_agents" / "registry.json"
     monkeypatch.setenv("FSSC_AGENT_REGISTRY", str(path))
     return path
@@ -38,7 +38,7 @@ def isolated_agent_registry(tmp_path, monkeypatch):
 
 @pytest.fixture
 def tmp_project(tmp_path):
-    """Pipeline çıktılarının yazılacağı geçici hedef proje klasörü."""
+    """Temporary target project folder that pipeline outputs are written to."""
     project_dir = tmp_path / "target_project"
     project_dir.mkdir()
     return str(project_dir)
@@ -46,16 +46,16 @@ def tmp_project(tmp_path):
 
 @pytest.fixture
 async def hub(tmp_path, tmp_project):
-    """Geçici registry ve hedef projeyle izole TelemetryHub (yazıcı gecikmesi 0); kapanışta flush edilir."""
+    """TelemetryHub isolated with a temporary registry and target project (writer delay 0); flushed on teardown."""
     registry = tmp_path / "history" / "projects_registry.json"
     instance = TelemetryHub(
         registry_path=str(registry),
         default_project_path=tmp_project,
         flush_delay_s=0.0,
     )
-    # Teknoloji kararları kapısı (adım >= 2) genel testleri engellemesin: önerilenler hazır cevaplanmış gelsin.
-    # Kapının kendisi tests/test_decisions.py içinde ayrıca test edilir (orada temizlenir).
-    # F2: kapıyı yalnızca onaylı bir tech_requirements kaydı geçirir (önceden dolu tech_decisions kapıyı geçirmez).
+    # Keep the technology decisions gate (step >= 2) from blocking general tests: the recommended ones come pre-answered.
+    # The gate itself is tested separately in tests/test_decisions.py (cleared there).
+    # F2: only an approved tech_requirements record passes the gate (pre-filled tech_decisions does not pass it).
     from server.decisions import DEFAULT_TECH_QUESTIONS, auto_answers, make_decisions
     from server.tech_requirements import apply_approval, build_requirements
     approved_req = build_requirements(DEFAULT_TECH_QUESTIONS, "", "", tmp_project)
@@ -65,16 +65,16 @@ async def hub(tmp_path, tmp_project):
         **(instance.settings or {}),
         "tech_requirements": approved_req,
         "tech_decisions": make_decisions(DEFAULT_TECH_QUESTIONS, auto_answers(DEFAULT_TECH_QUESTIONS), "", "user"),
-        # Tam yaşam döngüsü yan etkileri (gerçek test/build komutları, git commit) genel testlerde kapalı;
-        # tests/test_lifecycle.py bunları açıkça açar.
+        # Full lifecycle side effects (real test/build commands, git commit) are off in general tests;
+        # tests/test_lifecycle.py turns them on explicitly.
         "auto_verify": False,
         "auto_commit": False,
-        # Sprint kipi varsayılanda açık; genel testler sabit 1-10 akışı bekler (sprint testleri kendi açar).
+        # Sprint mode is on by default; general tests expect the fixed 1-10 flow (sprint tests turn it on themselves).
         "sprint": {"enabled": False},
-        # G1: sıkı DoD ve proje sanal ortamı varsayılanda açık; genel testler eski (hızlı) davranışı bekler, G1 testleri kendi açar.
+        # G1: strict DoD and the project virtual environment are on by default; general tests expect the old (fast) behaviour, G1 tests turn them on themselves.
         "autonomy": {"strict_dod": False},
         "python_isolation": "host",
-        # Arayüz işi varken otomatik tasarım görevi (DESIGNER) genel testlerde kapalı; tests/test_designer.py açıkça açar.
+        # While there is UI work the automatic design task (DESIGNER) is off in general tests; tests/test_designer.py turns it on explicitly.
         "design_first": False,
     }
     yield instance
@@ -83,7 +83,7 @@ async def hub(tmp_path, tmp_project):
 
 @pytest.fixture
 def patched_main(hub, monkeypatch):
-    """server.main (ve runner'ın varsayılan hub'ı) izole hub'ı kullansın."""
+    """Make server.main (and the runner's default hub) use the isolated hub."""
     import server.main as main_module
     import server.telemetry as telemetry_module
 
@@ -94,7 +94,7 @@ def patched_main(hub, monkeypatch):
 
 @pytest.fixture
 def client(patched_main):
-    """FastAPI TestClient (lifespan dahil)."""
+    """FastAPI TestClient (including lifespan)."""
     from fastapi.testclient import TestClient
 
     with TestClient(patched_main.app) as c:

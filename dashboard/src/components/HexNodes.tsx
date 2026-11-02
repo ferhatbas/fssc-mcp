@@ -7,7 +7,7 @@ import { useAgentMeshContext } from './agentMeshContext';
 import { HEX_CLIP } from '../topology/hexLayout';
 import { useI18n } from '../i18n';
 
-/** Altıgen zemin + kenarlık: clip-path CSS kenarlığı kestiği için SVG çokgen kullanılır */
+/** Hexagonal background + border: an SVG polygon is used because clip-path clips the CSS border */
 const HexShape: React.FC<{ fill: string; stroke: string; strokeWidth?: number; dashed?: boolean; className?: string }> = ({ fill, stroke, strokeWidth = 1.5, dashed, className }) => (
   <svg className={`absolute inset-0 w-full h-full ${className || ''}`} viewBox="0 0 100 86.6" preserveAspectRatio="none" aria-hidden>
     <polygon
@@ -27,7 +27,7 @@ const SHORT: Record<string, string> = {
   E2E_TESTER: 'E2E', DEVOPS: 'DO', REPORTER: 'RP', DOCUMENTOR: 'DC', SCM: 'SCM',
 };
 
-/** Takım altıgeni (grup): dış çerçeve + ad etiketi */
+/** Team hexagon (group): outer frame + name label */
 export const TeamHexNode = memo(({ data }: NodeProps) => {
   const { t } = useI18n();
   const d = data as { label: string; readOnly?: boolean; projectId?: string };
@@ -49,7 +49,7 @@ export const TeamHexNode = memo(({ data }: NodeProps) => {
 });
 TeamHexNode.displayName = 'TeamHexNode';
 
-/** Departman altıgeni (dekoratif grup): renkli zemin + etiket */
+/** Department hexagon (decorative group): colored background + label */
 export const DeptHexNode = memo(({ data }: NodeProps) => {
   const { t } = useI18n();
   const d = data as { label: string; color: string; count: number; deptId?: string };
@@ -64,7 +64,7 @@ export const DeptHexNode = memo(({ data }: NodeProps) => {
 });
 DeptHexNode.displayName = 'DeptHexNode';
 
-/** Toplantı odası altıgeni: müzakere / onay sırasında yanıp söner */
+/** Meeting room hexagon: blinks during deliberation / approval */
 export const MeetingHexNode = memo(({ data }: NodeProps) => {
   const { t } = useI18n();
   const d = data as { label: string; active?: boolean; reason?: string };
@@ -87,7 +87,7 @@ export const MeetingHexNode = memo(({ data }: NodeProps) => {
 });
 MeetingHexNode.displayName = 'MeetingHexNode';
 
-/** Ajan altıgeni: kompakt (ikon, kısa ad, durum noktası, token) — canlı veri AgentMeshContext'ten */
+/** Agent hexagon: compact (icon, short name, status dot, tokens) — live data from AgentMeshContext */
 export const HexAgentNode = memo(({ data, selected }: NodeProps) => {
   const { t } = useI18n();
   const d = data as { agentId: string; agent?: Agent; color: string; readOnly?: boolean; gathered?: boolean };
@@ -108,7 +108,7 @@ export const HexAgentNode = memo(({ data, selected }: NodeProps) => {
           background: isSelected ? 'color-mix(in oklab, var(--ac) 22%, var(--panel))' : active ? 'color-mix(in oklab, var(--ok) 14%, var(--panel))' : 'var(--panel)',
         }}
       />
-      {/* Kenarlık: clip-path border'ı kestiği için ikinci bir katman */}
+      {/* Border: a second layer because clip-path clips the border */}
       <div
         className="absolute inset-0"
         style={{

@@ -1,4 +1,4 @@
-"""Ekran sözleşmeleri (e2e/screens) proje kökünde kalır; yanlışlıkla apps/<uygulama>/e2e altına taşınmış olanlar köke geri alınır."""
+"""Screen contracts (e2e/screens) stay in the project root; ones mistakenly moved under apps/<app>/e2e are moved back to the root."""
 import os
 import time
 

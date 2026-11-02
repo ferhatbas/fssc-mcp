@@ -1,9 +1,9 @@
 """
-Pipeline Koşu Modeli (PipelineRun / StepRecord).
+Pipeline run model (PipelineRun / StepRecord).
 
-Bir koşu; seçilen Jira adımlarının sıralı listesi, imleç (cursor) ve durum makinesidir.
-Motor bağımsızdır: hem süreç içi şablon motoru hem de Claude Desktop / Antigravity gibi
-MCP istemcilerinin çektiği (pull) adımlar aynı kaydı günceller.
+A run is the ordered list of the selected Jira steps, a cursor and a state machine.
+It is engine-independent: both the in-process template engine and the steps pulled by
+MCP clients such as Claude Desktop / Antigravity update the same record.
 """
 
 from __future__ import annotations
@@ -41,21 +41,21 @@ class StepRecord:
     server_side: bool = False
     validation_errors: List[str] = field(default_factory=list)
     prompt_chars: int = 0
-    # Tam yaşam döngüsü alanları
-    kind: str = "phase"              # 'phase' (1-10 fazı) | 'task' (backlog görevi) | 'fix' (doğrulama sonrası düzeltme)
-    title: str = ""                  # görev/adım başlığı (dinamik adımlarda Jira başlığı)
-    fix_round: int = 0               # bu adım kaçıncı düzeltme turu (0 = asıl uygulama)
-    round: int = 1                   # faz adımı kaçıncı kez koşuyor (PO reddi sonrası 2. tur gibi)
-    verification: Optional[Dict[str, Any]] = None  # sunucu tarafı doğrulama özeti (test/build/lint)
-    commit: Optional[str] = None     # SCM commit kısa hash'i
-    # Sprint kipi (F3): iş türü ve ait olduğu sprint. kind: 'plan' | 'close' | 'rescope' | 'structure' sunucu/akış adımlarıdır
+    # Full lifecycle fields
+    kind: str = "phase"              # 'phase' (phases 1-10) | 'task' (backlog task) | 'fix' (fix after verification)
+    title: str = ""                  # task/step title (the Jira title for dynamic steps)
+    fix_round: int = 0               # which fix round this step is (0 = the original implementation)
+    round: int = 1                   # how many times the phase step is running (e.g. 2nd round after a PO rejection)
+    verification: Optional[Dict[str, Any]] = None  # server-side verification summary (test/build/lint)
+    commit: Optional[str] = None     # SCM commit short hash
+    # Sprint mode (F3): work kind and the sprint it belongs to. kind: 'plan' | 'close' | 'rescope' | 'structure' are server/flow steps
     work_type: str = ""
     sprint: Optional[int] = None
-    # F6: kalite kapıları
+    # F6: quality gates
     commit_status: str = ""          # COMMITTED | NOTHING | SKIPPED | FAILED | SECRET
-    dod: Optional[List[Dict[str, Any]]] = None   # sıkı DoD koşulları (autonomy.strict_dod)
-    error_sig: str = ""              # başarısız doğrulamanın hata imzası (döngü kırıcı)
-    commit_note: str = ""            # commit durdu/atlandıysa nedeni (ör. sır bulgusu)
+    dod: Optional[List[Dict[str, Any]]] = None   # strict DoD conditions (autonomy.strict_dod)
+    error_sig: str = ""              # error signature of the failed verification (loop breaker)
+    commit_note: str = ""            # reason if the commit was stopped/skipped (e.g. secret finding)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -85,28 +85,28 @@ class PipelineRun:
     cancel_reason: str = ""
     step_by_step: bool = True
     project_dir: str = ""
-    paused: bool = False  # kullanıcı duraklattı: istemciye yeni adım verilmez
+    paused: bool = False  # paused by the user: no new step is given to the client
     pause_reason: str = ""
-    gate_kind: str = ""  # açık onay kapısının türü: 'step' | 'decisions'
-    # Tam yaşam döngüsü durumu
-    backlog_expanded: bool = False   # mimari adımından sonra backlog görevleri koşuya eklendi mi
-    install_done: bool = False       # bağımlılık kurulumu bu koşuda bir kez yapıldı mı
-    uat_round: int = 0               # PO reddi sonrası açılan iyileştirme turu sayısı
-    fix_rounds_total: int = 0        # koşu boyunca açılan toplam düzeltme adımı
-    # Sprint kipi (F3)
-    mode: str = "legacy"             # 'legacy' (sabit 1-10 + backlog) | 'sprint' (yükleme ile başlayan dinamik plan)
-    intake_spec_ids: List[str] = field(default_factory=list)  # bu koşunun değerlendirdiği yüklemeler
-    handoffs: List[Dict[str, Any]] = field(default_factory=list)  # F4: roller arası devir notları (son 60)
-    # Claude Desktop sürücüsü (F5)
-    runner_claimed: bool = False     # claim_work ile üstlenildi (oturum sınırı yalnızca bu koşularda zorunludur)
-    session_steps: int = 0           # bu oturumda tamamlanan adım sayısı
-    session_boundary: bool = False   # oturum sınırı kondu: taze oturum (claim_work) gerekir
-    # Yönetici müdahalesi: dashboard'dan bırakılan notlar ve revize istekleri (bir sonraki adımın bağlamına konur)
+    gate_kind: str = ""  # type of the open approval gate: 'step' | 'decisions'
+    # Full lifecycle state
+    backlog_expanded: bool = False   # whether backlog tasks were added to the run after the architecture step
+    install_done: bool = False       # whether dependency installation was done once in this run
+    uat_round: int = 0               # number of improvement rounds opened after a PO rejection
+    fix_rounds_total: int = 0        # total fix steps opened during the run
+    # Sprint mode (F3)
+    mode: str = "legacy"             # 'legacy' (fixed 1-10 + backlog) | 'sprint' (dynamic plan starting with the intake)
+    intake_spec_ids: List[str] = field(default_factory=list)  # the intakes this run evaluated
+    handoffs: List[Dict[str, Any]] = field(default_factory=list)  # F4: handoff notes between roles (last 60)
+    # Claude Desktop driver (F5)
+    runner_claimed: bool = False     # claimed via claim_work (the session boundary is mandatory only in these runs)
+    session_steps: int = 0           # number of steps completed in this session
+    session_boundary: bool = False   # the session boundary was set: a fresh session (claim_work) is needed
+    # Manager intervention: notes and revision requests left from the dashboard (put into the next step's context)
     manager_notes: List[Dict[str, Any]] = field(default_factory=list)
-    last_decision: str = ""          # son onay kararı ('REVISE' ise istemci aynı adımı yeniden alır)
+    last_decision: str = ""          # last approval decision (if 'REVISE' the client gets the same step again)
 
     # ------------------------------------------------------------------
-    # Yardımcılar
+    # Helpers
     # ------------------------------------------------------------------
     @property
     def is_terminal(self) -> bool:
@@ -129,13 +129,13 @@ class PipelineRun:
         return any(s.order == order for s in self.steps)
 
     def insert_after_cursor(self, records: List["StepRecord"]) -> int:
-        """Yeni adımları geçerli adımın hemen arkasına ekler; ekleme konumunu döner."""
+        """Inserts new steps right after the current step; returns the insertion position."""
         idx = min(self.cursor + 1, len(self.steps))
         self.steps[idx:idx] = list(records)
         return idx
 
     def insert_before_order(self, records: List["StepRecord"], order: int) -> int:
-        """Yeni adımları, imleçten sonra gelen ilk `order` adımından önce (yoksa sona) ekler."""
+        """Inserts new steps before the first `order` step after the cursor (at the end if none)."""
         idx = len(self.steps)
         for i in range(self.cursor + 1, len(self.steps)):
             if self.steps[i].order >= order:
@@ -145,7 +145,7 @@ class PipelineRun:
         return idx
 
     def files_written(self) -> List[str]:
-        """Koşu boyunca yazılan dosya yolları (sıralı, tekrarsız)."""
+        """File paths written during the run (ordered, without duplicates)."""
         seen: List[str] = []
         for s in self.steps:
             for a in s.artifacts or []:
@@ -157,10 +157,10 @@ class PipelineRun:
         self.last_seen = _now()
 
     def advance(self) -> None:
-        """İmleci bir sonraki (SKIPPED olmayan) adıma taşır; adım kalmadıysa koşuyu tamamlar."""
+        """Moves the cursor to the next (non-SKIPPED) step; completes the run if no steps remain."""
         self.cursor += 1
         while self.cursor < len(self.steps) and self.steps[self.cursor].status == "SKIPPED":
-            self.cursor += 1      # G3: atlanmış adımlar (ör. token sınırı iptali) yeniden istemciye verilmez
+            self.cursor += 1      # G3: skipped steps (e.g. token limit cancellation) are not handed to the client again
         if self.cursor >= len(self.steps):
             self.finish("COMPLETED")
         else:
@@ -171,7 +171,7 @@ class PipelineRun:
         self.finished_at = _now()
         if reason:
             self.cancel_reason = reason
-        # Bekleyen adımlar dokunulmadan kalır (SKIPPED işaretlenir)
+        # Pending steps are left untouched (marked SKIPPED)
         for s in self.steps[self.cursor:]:
             if s.status in ("PENDING", "ACTIVE", "WAITING_APPROVAL") and status != "COMPLETED":
                 s.status = "SKIPPED" if status in ("CANCELLED", "ABANDONED") else s.status
@@ -182,7 +182,7 @@ class PipelineRun:
         d["is_terminal"] = self.is_terminal
         failed = sum(1 for s in self.steps if s.status == "FAILED")
         d["failed_steps"] = failed
-        # G1: koşu "bitti" ile "hatasız bitti" ayrılır (E2E/UAT/çıktı hatası olan adımlar FAILED kalır)
+        # G1: the run distinguishes "finished" from "finished without errors" (steps with E2E/UAT/output errors stay FAILED)
         d["outcome"] = (("with_failures" if failed else "success") if self.status == "COMPLETED" else None)
         d["progress"] = {
             "done": sum(1 for s in self.steps if s.status == "DONE"),
@@ -212,12 +212,12 @@ def build_run(
     step_by_step: bool = True,
     server_side_orders: Optional[set] = None,
 ) -> PipelineRun:
-    """Seçilen Jira maddelerinden (order/JIRA-x) sıralı bir koşu kaydı üretir."""
+    """Builds an ordered run record from the selected Jira items (order/JIRA-x)."""
     normalized = {str(k).upper().replace("JIRA-", "") for k in (selected or [])}
     chosen: List[Dict[str, Any]] = []
     for issue in issues:
         if str(issue.get("kind", "")).lower() in ("epic", "story"):
-            continue   # epik/hikâye maddeleri (sprint kipi) çalıştırılabilir iş değildir
+            continue   # epic/story items (sprint mode) are not runnable work
         order_str = str(issue.get("order", ""))
         issue_key = str(issue.get("id", "")).upper().replace("JIRA-", "")
         if not normalized or order_str in normalized or issue_key in normalized:

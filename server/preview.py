@@ -1,8 +1,8 @@
-"""Önizleme ortamı: o ana kadar geliştirilen uygulamayı yönetici elle deneyebilsin diye sürekli çalışan, yönetici denetiminde bir ortam.
+"""Preview environment: a continuously running, manager-controlled environment so the manager can try the application developed so far by hand.
 
-DevOps ajanı `preview` tanımını yazar (servisler, komutlar, port, sağlık yolu, test kullanıcısı; `payload.preview` ya da `devops/preview.json`).
-FS-SC tanımı doğrular (komutlar izin listesinden geçer), servisleri başlatır/durdurur/yeniden derler, durumu ve günlüğü panoya verir.
-Sprint kapanışı demo kapısıdır: tanım yoksa DevOps'a iş açılır, varsa ve `auto_refresh` açıksa önizleme son değişikliklerle yeniden derlenir.
+The DevOps agent writes the `preview` definition (services, commands, port, health path, test user; `payload.preview` or `devops/preview.json`).
+FS-SC validates the definition (commands pass through the allow list), starts/stops/rebuilds the services, and gives the status and log to the dashboard.
+Sprint close is the demo gate: if there is no definition a task is opened for DevOps; if there is one and `auto_refresh` is on, the preview is rebuilt with the latest changes.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _slug(value: Any, fallback: str) -> str:
 
 
 def sanitize(raw: Any) -> Dict[str, Any]:
-    """Tanımı temizler: port zorunlu (sağlık yoklaması için), cwd proje içinde, komutlar kısa; geçersiz servis atılır."""
+    """Cleans the definition: port is required (for the health probe), cwd inside the project, commands short; an invalid service is dropped."""
     raw = raw if isinstance(raw, dict) else {}
     services: List[Dict[str, Any]] = []
     seen: set = set()
@@ -74,7 +74,7 @@ def sanitize(raw: Any) -> Dict[str, Any]:
 
 
 def config(hub) -> Tuple[Dict[str, Any], str]:
-    """Geçerli tanım ve kaynağı: pano ayarı, yoksa projedeki devops/preview.json, yoksa boş."""
+    """The effective definition and its source: dashboard setting, else devops/preview.json in the project, else empty."""
     cfg = sanitize((hub.get_settings() or {}).get("preview"))
     if cfg["services"]:
         return cfg, "settings"
@@ -89,7 +89,7 @@ def config(hub) -> Tuple[Dict[str, Any], str]:
 
 
 def detect(pd: str) -> Dict[str, Any]:
-    """Tanım yokken öneri: kökteki ve apps/*/ altındaki package.json `start`/`dev` betikleri (yönetici kaydetmeden çalıştırılmaz)."""
+    """Suggestion when there is no definition: `start`/`dev` scripts of package.json at the root and under apps/*/ (not run until the manager saves them)."""
     services: List[Dict[str, Any]] = []
     port = 3000
     base = os.path.abspath(pd or ".")
@@ -264,7 +264,7 @@ async def _launch(hub, svc: Dict[str, Any], rebuild: bool) -> None:
 
 
 async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
-    """Tanımlı servisleri başlatır (rebuild: önce durdurur, kurulum/derleme adımlarını yeniden koşar). Hemen döner; durum `status` ile izlenir."""
+    """Starts the defined services (rebuild: stops first, re-runs the install/build steps). Returns immediately; the status is followed with `status`."""
     cfg, _ = config(hub)
     if not cfg["services"]:
         return {"status": "NO_CONFIG", "message": tx("Önizleme tanımı yok: DevOps tanımlasın ya da önerilen tanımı kaydedin."), "suggestion": detect(project_dir(hub))}
@@ -473,7 +473,7 @@ def logs(hub, name: str, limit: int = 6000) -> str:
 
 
 async def save(hub, raw: Any, write_file: bool = True) -> Dict[str, Any]:
-    """Tanımı (DevOps teslimi ya da yönetici düzenlemesi) doğrulayıp ayarlara ve `devops/preview.json` dosyasına yazar."""
+    """Validates the definition (DevOps delivery or manager edit) and writes it to the settings and to `devops/preview.json`."""
     cfg = sanitize(raw)
     if not cfg["services"]:
         return {"status": "INVALID", "error": tx("Geçerli servis yok: her servis için `run` komutu ve `port` zorunlu.")}
@@ -490,7 +490,7 @@ async def save(hub, raw: Any, write_file: bool = True) -> Dict[str, Any]:
 
 
 async def refresh_after_sprint(hub) -> bool:
-    """Sprint kapanışı: tanım varsa ve `auto_refresh` açıksa önizleme son değişikliklerle yeniden derlenir (arka planda)."""
+    """Sprint close: if there is a definition and `auto_refresh` is on, the preview is rebuilt with the latest changes (in the background)."""
     cfg, _ = config(hub)
     if not cfg["services"] or not cfg["auto_refresh"]:
         return False

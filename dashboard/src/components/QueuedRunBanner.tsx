@@ -7,7 +7,7 @@ import { ApiUsageStrip } from './ApiUsageStrip';
 
 type TFn = (key: string, params?: Record<string, string | number>, fallback?: string) => string;
 
-/** Adım türü rozeti: backlog görevi / düzeltme turu (fazlar rozetsiz) */
+/** Step type badge: backlog task / fix round (phases have no badge) */
 const KindBadge: React.FC<{ step: StepRecord }> = ({ step }) => {
   const { t } = useI18n();
   if (step.kind === 'fix') {
@@ -22,7 +22,7 @@ const KindBadge: React.FC<{ step: StepRecord }> = ({ step }) => {
   return null;
 };
 
-/** Doğrulama (test/build) ve commit rozetleri */
+/** Verification (test/build) and commit badges */
 const VerifyBadge: React.FC<{ step: StepRecord }> = ({ step }) => {
   const { t } = useI18n();
   const v = step.verification;
@@ -52,12 +52,12 @@ interface QueuedRunBannerProps {
   onCancel: (runId: string) => Promise<any>;
   onPause?: (runId: string) => Promise<any>;
   onResume?: (runId: string) => Promise<any>;
-  /** Terk edilmiş koşu (sunucu yeniden başladı / istemci koptu): kaldığı adımdan sürdür ya da baştan başlat */
+  /** Abandoned run (server restarted / client disconnected): resume from where it stopped or restart from scratch */
   onResumeAbandoned?: (runId: string) => Promise<any>;
   onRestartFresh?: (runId: string, confirmName: string) => Promise<any>;
-  /** Yönetici müdahalesi: not bir sonraki adımın bağlamına girer; urgent koşuyu duraklatır */
+  /** Manager intervention: the note goes into the next step's context; urgent pauses the run */
   onSendNote?: (runId: string, text: string, urgent: boolean) => Promise<any>;
-  /** İstemcinin son report_thinking metni (ayrıntı panelinde gösterilir) */
+  /** The client's latest report_thinking text (shown in the detail panel) */
   liveThinking?: LiveThinking | null;
 }
 
@@ -79,7 +79,7 @@ const elapsed = (t: TFn, from?: string | null, to?: string | null) => {
   return sec < 60 ? t('run.qb.sec', { s: sec }, `${sec} sn`) : t('run.qb.minSec', { m: Math.floor(sec / 60), s: sec % 60 }, `${Math.floor(sec / 60)} dk ${sec % 60} sn`);
 };
 
-// label = Türkçe yedek; görünen metin run.qb.status.<KOD>
+// label = Turkish fallback; the displayed text is run.qb.status.<CODE>
 const STATUS_META: Record<string, { label: string; cls: string; icon: React.ReactNode }> = {
   QUEUED: { label: 'KUYRUKTA — yapay zekâ istemcisi bekleniyor', cls: 'bg-warnd text-warn border-warn/40', icon: <Clock className="w-3.5 h-3.5" /> },
   ACTIVE: { label: 'AKTİF — istemci adımları üretiyor', cls: 'bg-okd text-ok border-ok/40', icon: <Activity className="w-3.5 h-3.5 animate-pulse" /> },
@@ -126,7 +126,7 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
     }
   };
   const [copied, setCopied] = useState(false);
-  const [open, setOpen] = useState(false); // ayrıntı paneli
+  const [open, setOpen] = useState(false); // detail panel
   const idx = run.progress.current_index;
   const current = (typeof idx === 'number' && run.steps[idx])
     || run.steps.find(s => s.status === 'ACTIVE' || s.status === 'WAITING_APPROVAL')
@@ -139,13 +139,13 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
   ].filter(Boolean).join(' · ');
   const thinking = liveThinking && liveThinking.run_id === run.run_id ? liveThinking : null;
   const [cancelling, setCancelling] = useState(false);
-  const [armed, setArmed] = useState(false); // iki tıkla iptal (native confirm yerine)
-  // "Baştan başlat" iki aşamalıdır (proje silmedeki gibi): 1) ne kaybedileceği, 2) proje adını yazarak onay
+  const [armed, setArmed] = useState(false); // cancel with two clicks (instead of a native confirm)
+  // "Restart from scratch" has two stages (as in project deletion): 1) what will be lost, 2) confirm by typing the project name
   const [restartStep, setRestartStep] = useState<0 | 1 | 2>(0);
   const [restartName, setRestartName] = useState('');
   const [resumeError, setResumeError] = useState('');
 
-  // Sunucu iş itemez (çekme modeli): koşu AKTİF olsa da sıradaki adımı çeken bir Claude oturumu yoksa ilerlemez
+  // The server cannot push work (pull model): even if the run is ACTIVE, it does not progress unless a Claude session is pulling the next step
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 15000);
@@ -181,7 +181,7 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* clipboard engellenmiş olabilir */
+      /* clipboard may be blocked */
     }
   };
 
@@ -229,7 +229,7 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
     }
   };
 
-  // Eylem düğmeleri üst çubuktaki sayaçların altındaki yuvaya (#run-actions-slot) taşınır; yuva yoksa satırın sonunda kalır
+  // The action buttons move to the slot (#run-actions-slot) under the counters in the top bar; if there is no slot they stay at the end of the row
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setSlot(document.getElementById('run-actions-slot')); }, []);
   const actionButtons = (
@@ -460,7 +460,7 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
 
     {open && (
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 border-t border-line pt-2">
-        {/* Şu anki adım + canlı düşünce */}
+        {/* Current step + live thinking */}
         <div className="space-y-2 min-w-0">
           <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-ink3">{t('run.qb.currentStep', undefined, 'Şu anki adım')}</div>
           {current ? (
@@ -486,7 +486,7 @@ export const QueuedRunBanner: React.FC<QueuedRunBannerProps> = ({ run, projectNa
           ) : null}
         </div>
 
-        {/* Adım listesi */}
+        {/* Step list */}
         <div className="min-w-0">
           <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-ink3 mb-1">{t('run.qb.steps', undefined, 'Adımlar')} ({run.progress.done}/{run.progress.total})</div>
           <div className="space-y-1 max-h-48 overflow-auto pr-1">

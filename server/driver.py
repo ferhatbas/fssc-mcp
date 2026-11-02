@@ -1,7 +1,7 @@
-"""Claude Desktop sürücüsü (F5, belge §9, §3.5): `claim_work`, kira, oturum sınırı, bütçe / takılma denetimi, otonomiyi durdurma.
+"""Claude Desktop driver (F5, doc §9, §3.5): `claim_work`, lease, session boundary, budget / stall monitoring, stopping autonomy.
 
-Sunucu istemciye iş yollayamaz (çekme modeli); runner (Claude Desktop yerel zamanlanmış görevi) her çalıştırmada taze bir oturumla
-`claim_work` çağırır. Hangi işin ne zaman yapılacağına sunucu karar verir (§9.6): runner yalnızca üretir.
+The server cannot send work to the client (pull model); the runner (Claude Desktop's local scheduled task) calls `claim_work` in every run with a fresh session.
+The server decides which work is done and when (§9.6): the runner only produces.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from . import sprint as SP
 from .i18n import translate as tx, N_
 
 DEFAULT_RUNNER: Dict[str, Any] = {"interval_min": 10, "interval_paused_min": 30, "max_steps_per_session": 8, "abandon_factor": 3,
-                                  "session_boundaries": False}     # False: oturum sınırı (SESSION_BOUNDARY) yok; ajan koşu bitene/bloke olana kadar sürer
+                                  "session_boundaries": False}     # False: no session boundary (SESSION_BOUNDARY); the agent continues until the run finishes or is blocked
 DEFAULT_DISPLAY: Dict[str, Any] = {"verbosity": "summary"}
 DEV_ROLES = {"BACKEND_DEV", "FRONTEND_DEV", "DEVOPS"}
 EVAL_ROLES = {"QA", "PO", "ARCHITECT_REVIEW"}
@@ -28,7 +28,7 @@ def _iso() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Ayarlar
+# Settings
 # ---------------------------------------------------------------------------
 def sanitize_runner(raw: Any, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
@@ -62,18 +62,18 @@ def display_cfg(hub) -> Dict[str, Any]:
 
 
 def abandon_after_s(hub) -> float:
-    """Sprint koşularında terk süresi runner aralığının en az üç katıdır (§9.3 madde 5)."""
+    """In sprint runs the abandonment timeout is at least three times the runner interval (§9.3 item 5)."""
     c = runner_cfg(hub)
     return float(c["abandon_factor"] * c["interval_min"] * 60)
 
 
 def lease_ttl_s(hub) -> float:
-    """Kira ömrü: runner aralığının 1,5 katı; her araç çağrısında yenilenir. Ölen oturum en çok bu kadar bekletir."""
+    """Lease lifetime: 1.5 times the runner interval; renewed on every tool call. A dead session blocks at most this long."""
     return max(90.0, 1.5 * runner_cfg(hub)["interval_min"] * 60)
 
 
 # ---------------------------------------------------------------------------
-# Runner durumu ve kira (§9.3 madde 4: proje başına tek etkin oturum)
+# Runner state and lease (§9.3 item 4: a single active session per project)
 # ---------------------------------------------------------------------------
 def runner_state(hub) -> Dict[str, Any]:
     st = getattr(hub, "runner", None)
@@ -136,10 +136,10 @@ def runner_status(hub) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Koşu bekçisi: koşu kopunca (istemci oturumu sustu) belirli aralıkla yoklar ve ilerletir
+# Run watchdog: when the run drops (client session went silent), polls at a set interval and advances it
 # ---------------------------------------------------------------------------
 def job_run(hub):
-    """Bekçinin izlediği "iş": yöneticinin başlattığı etkin koşu; yoksa en ilerlemiş terk edilmiş MCP koşusu."""
+    """The "work" the watchdog monitors: the active run started by the manager; if none, the most advanced abandoned MCP run."""
     pid = hub.active_project_id
     run = hub.active_run_for(pid)
     if run is not None:
@@ -148,7 +148,7 @@ def job_run(hub):
 
 
 def schedule_hint(hub) -> Optional[Dict[str, Any]]:
-    """Koşu başlatma yanıtına eklenen kısa ipucu: izlenen iş var ve zamanlanmış görev çalışmıyor görünüyorsa yapay zekâ göreve talimatlardan bakıp görevi kurar."""
+    """A short hint added to the run-start response: if there is monitored work and the scheduled task seems not to be running, the AI looks at the task instructions and sets up the task."""
     try:
         s = runner_schedule(hub)
     except Exception:  # noqa: BLE001
@@ -161,7 +161,7 @@ def schedule_hint(hub) -> Optional[Dict[str, Any]]:
 
 
 def is_paused(hub) -> bool:
-    """Uygulama (proje) ya da izlenen koşu duraklatıldı mı? Duraklatılmışken bekçi daha seyrek yoklar."""
+    """Is the application (project) or the monitored run paused? While paused, the watchdog polls less often."""
     if SP.ensure_state(hub).get("project_status") == "PAUSED":
         return True
     run = job_run(hub)
@@ -169,7 +169,7 @@ def is_paused(hub) -> bool:
 
 
 def check_interval_min(hub) -> int:
-    """Bekçinin yoklama aralığı (dk): duraklatılmışsa `interval_paused_min` (örn. 30), değilse `interval_min` (örn. 10)."""
+    """The watchdog's polling interval (min): `interval_paused_min` (e.g. 30) if paused, otherwise `interval_min` (e.g. 10)."""
     c = runner_cfg(hub)
     return int(c["interval_paused_min"] if is_paused(hub) else c["interval_min"])
 
@@ -182,7 +182,7 @@ def _suggested_cron(minutes: int) -> str:
 
 
 def runner_schedule(hub) -> Dict[str, Any]:
-    """Zamanlanmış görev kurmak/güncellemek için tek kaynak (MCP aracı `get_runner_schedule`, pano ekranı): aralıklar, duraklatma, izlenen iş, sonraki yoklama."""
+    """Single source for creating/updating the scheduled task (MCP tool `get_runner_schedule`, dashboard screen): intervals, pause, monitored work, next poll."""
     from . import claude_bridge as CB
     c = runner_cfg(hub)
     paused = is_paused(hub)
@@ -197,7 +197,7 @@ def runner_schedule(hub) -> Dict[str, Any]:
     bridge = CB.bridge(hub)
     rs = runner_status(hub)
     proj = hub.projects.get(hub.active_project_id) or {}
-    # Zamanlanmış görev (Claude Desktop) sunucudan görülemez; claim_work çağrılarının tazeliği "görev var ve çalışıyor" göstergesidir
+    # The scheduled task (Claude Desktop) is not visible from the server; the freshness of claim_work calls is the indicator of "task exists and is running"
     need_task = bool(job) and not rs["fresh"] and not paused
     return {"runner_fresh": bool(rs["fresh"]), "runner_last_seen": rs["last_seen"], "task_name": f"FS-SC koşu bekçisi · {proj.get('name') or hub.active_project_id}",
             "task_prompt": CB.scheduled_task_prompt(),
@@ -209,7 +209,7 @@ def runner_schedule(hub) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Bütçe ve takılma (§3.5)
+# Budget and stalls (§3.5)
 # ---------------------------------------------------------------------------
 def budget(hub) -> Dict[str, int]:
     return M.autonomy(hub)["budget"]
@@ -223,7 +223,7 @@ def _minutes(a: Optional[str], b: Optional[str]) -> float:
 
 
 def sprint_usage(hub, run, n: int) -> Dict[str, Any]:
-    """Sprintin harcaması. Etkin süre: adım üretilirken ya da doğrulanırken geçen süre; onay/soru beklemesi sayılmaz (§3.5)."""
+    """Sprint spend. Active time: time spent while a step is being produced or verified; waiting for approval/questions does not count (§3.5)."""
     steps = [s for s in run.steps if s.sprint == n]
     active = sum(_minutes(s.started_at, s.finished_at) for s in steps if s.finished_at)
     now = _iso()
@@ -237,14 +237,14 @@ def task_tokens(run, issue_id: str, sprint: Optional[int]) -> int:
 
 
 async def check_task_tokens(hub, run, record) -> bool:
-    """Görev kendi token sınırını aştıysa durdurulur ve yeniden kapsamlanmak üzere taşınır (TOKEN_LIMIT, §7.8)."""
+    """If a task exceeds its own token limit it is stopped and carried over to be re-scoped (TOKEN_LIMIT, §7.8)."""
     if run.mode != "sprint" or not record.sprint or record.kind not in ("task", "fix"):
         return False
     limit = budget(hub)["max_tokens_per_task"]
     used = task_tokens(run, record.issue_id, record.sprint)
     if used <= limit:
         return False
-    for s in run.steps:     # bekleyen düzeltme turları iptal
+    for s in run.steps:     # pending fix rounds are cancelled
         if s.issue_id == record.issue_id and s.kind == "fix" and s.status == "PENDING":
             s.status = "SKIPPED"
     await hub.update_jira_issue(record.issue_id, {"token_limit_sprint": record.sprint, "audit_action": "TOKEN_LIMIT_REACHED",
@@ -253,7 +253,7 @@ async def check_task_tokens(hub, run, record) -> bool:
 
 
 async def block_sprint(hub, run, sp: Dict[str, Any], reason: str, detail: str) -> None:
-    """Sprint BLOCKED: o projede başka hiçbir adım ilerlemez; neden ve harcama yönetici özetinde görünür (§3.4)."""
+    """Sprint BLOCKED: no other step in that project advances; the reason and spend appear in the manager summary (§3.4)."""
     prev = sp["status"]
     SP.set_sprint_status(hub, sp, "BLOCKED", blocked={"reason": reason, "since": _iso(), "previous_status": prev, "detail": detail})
     run.paused, run.pause_reason = True, f"BLOCKED:{reason}"
@@ -269,7 +269,7 @@ async def block_sprint(hub, run, sp: Dict[str, Any], reason: str, detail: str) -
 
 
 async def enforce_budgets(hub, run, record, progress: bool, failed: bool, neutral: bool = False) -> Optional[str]:
-    """Her LLM/sunucu adımından sonra: sayaçları günceller, uyarır, sınır aşılırsa sprinti BLOCKED yapar. Dönüş: neden kodu ya da None."""
+    """After every LLM/server step: updates the counters, warns, and sets the sprint to BLOCKED if a limit is exceeded. Returns: reason code or None."""
     if run.mode != "sprint" or not record.sprint:
         return None
     sp = SP.get_sprint(hub, record.sprint)
@@ -277,7 +277,7 @@ async def enforce_budgets(hub, run, record, progress: bool, failed: bool, neutra
         return None
     sp.setdefault("no_progress_steps", 0)
     sp.setdefault("failed_steps_in_row", 0)
-    if not neutral:          # başka işin kırdığı testte düşen adım bu işin başarısızlığı değildir: art arda başarısızlık / ilerlemesizlik sayaçlarına dokunmaz
+    if not neutral:          # a step that failed on a test broken by other work is not this work's failure: it does not touch the consecutive-failure / no-progress counters
         sp["no_progress_steps"] = 0 if progress else int(sp.get("no_progress_steps", 0)) + 1
         sp["failed_steps_in_row"] = int(sp.get("failed_steps_in_row", 0)) + 1 if failed else 0
     b = budget(hub)
@@ -305,14 +305,14 @@ async def enforce_budgets(hub, run, record, progress: bool, failed: bool, neutra
         reason, detail = "STALLED", tx("art arda {n} adımda ilerleme yok (sınır {limit})", n=sp['no_progress_steps'], limit=b['stall_steps'])
     if reason:
         await block_sprint(hub, run, sp, reason, detail)
-        # Sprint art arda başarısızlık / ilerlemesizlik yüzünden durdu: yönetici hata görüp bütçe artırmak zorunda kalmasın, sistem takılan işi bulup seçenekli soruyu kendisi açar
+        # The sprint stopped due to consecutive failures / no progress: so the manager does not have to spot the error and raise the budget, the system finds the stuck work and opens the question with options itself
         if reason == "STALLED" or int(sp.get("failed_steps_in_row", 0)) >= b["max_consecutive_failed_steps"]:
             await _ask_about_failed_task(hub, run, record.sprint)
     return reason
 
 
 async def _ask_about_failed_task(hub, run, n: int) -> Optional[str]:
-    """Art arda başarısızlık yüzünden duran sprintte son başarısız işi bulur ve yöneticiye seçenekli soru açar (bütçeyi artırıp aynı işi tekrarlamak yerine)."""
+    """In a sprint stopped by consecutive failures, finds the last failed work and opens a question with options for the manager (instead of raising the budget and repeating the same work)."""
     from . import stuck as ST
     for s in reversed(run.steps[:run.cursor + 1]):
         v = s.verification if isinstance(s.verification, dict) else {}
@@ -326,7 +326,7 @@ async def _ask_about_failed_task(hub, run, n: int) -> Optional[str]:
 
 
 async def unblock_sprint(hub, n: int) -> Dict[str, Any]:
-    """Yönetici sınırı artırdıktan (ya da kararını verdikten) sonra sprinti sürdürür. Sınır hâlâ aşılıyorsa reddedilir."""
+    """Resumes the sprint after the manager has raised the limit (or made their decision). Rejected if the limit is still exceeded."""
     sp = SP.get_sprint(hub, n)
     if sp is None or sp["status"] != "BLOCKED" or not sp.get("blocked"):
         raise ValueError(tx("Sprint {n} BLOCKED değil.", n=n))
@@ -353,7 +353,7 @@ async def unblock_sprint(hub, n: int) -> Dict[str, Any]:
 
 
 async def cancel_sprint(hub, n: int) -> Dict[str, Any]:
-    """Sprinti olduğu yerde kapatır: bitmeyen işler `NOT_STARTED` ile backlog'a döner, koşu iptal edilir."""
+    """Closes the sprint where it stands: unfinished work returns to the backlog as `NOT_STARTED`, the run is cancelled."""
     sp = SP.get_sprint(hub, n)
     if sp is None:
         raise ValueError(tx("Sprint {n} bulunamadı.", n=n))
@@ -376,7 +376,7 @@ async def cancel_sprint(hub, n: int) -> Dict[str, Any]:
 
 
 async def stop_autonomy(hub) -> Dict[str, Any]:
-    """"Otonomiyi durdur" düğmesi: L0 ön ayarını yazar ve etkin koşuyu duraklatır; hiçbir şey silinmez."""
+    """The "Stop autonomy" button: writes the L0 preset and pauses the active run; nothing is deleted."""
     await hub.update_settings(M.preset_updates("L0"))
     run = hub.active_run_for(hub.active_project_id)
     if run is not None:
@@ -389,7 +389,7 @@ async def stop_autonomy(hub) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# L3 ön koşulları (§3.1)
+# L3 prerequisites (§3.1)
 # ---------------------------------------------------------------------------
 async def l3_preconditions(hub) -> List[Dict[str, Any]]:
     from . import scm as SCM
@@ -404,7 +404,7 @@ async def l3_preconditions(hub) -> List[Dict[str, Any]]:
     from . import guard as G
     sb = G.sandbox(hub)
     ccfg = CB.sanitize_claude((hub.get_settings() or {}).get("claude"))
-    auto_ok = bool(ccfg.get("auto_runner")) and bool(CB.cli_status(ccfg.get("cli") or "claude").get("ok"))      # G3 otomatik runner
+    auto_ok = bool(ccfg.get("auto_runner")) and bool(CB.cli_status(ccfg.get("cli") or "claude").get("ok"))      # G3 automatic runner
     docker_ok = G.docker_available()
     return [
         {"key": "verification_test", "ok": has_test, "text": tx("`verification.test` tanımlı (yoksa doğrulama SKIPPED olur ve hiçbir şey denetlenmez)"),
@@ -435,10 +435,10 @@ async def apply_preset(hub, level: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# claim_work (§9.3): runner'ın ilk çağrısı
+# claim_work (§9.3): the runner's first call
 # ---------------------------------------------------------------------------
 def _blocked_sprint(hub) -> Optional[Dict[str, Any]]:
-    """Yönetici kararı bekleyen engelli sprint. Eksik mimar gözden geçirmesi koşuya zaten planlandıysa (review_planned) yönetici beklenmez: iş sürer."""
+    """A blocked sprint awaiting a manager decision. If the missing architect review is already planned into the run (review_planned), the manager is not waited for: work continues."""
     def needs_manager(s: Dict[str, Any]) -> bool:
         b = s.get("blocked") or {}
         return not (b.get("reason") == "PRECONDITION_LOST" and b.get("review_planned"))
@@ -450,7 +450,7 @@ def _open_work(hub) -> bool:
 
 
 def claimable_work(hub) -> Dict[str, Any]:
-    """G3: `claim_work` ön koşullarının yan etkisiz kopyası (otomatik runner bunu yoklar): üstlenilebilir iş var mı, yoksa neden?"""
+    """G3: a side-effect-free copy of the `claim_work` preconditions (the automatic runner polls this): is there work that can be claimed, and if not, why?"""
     pid = hub.active_project_id
     state = SP.ensure_state(hub)
     if state["project_status"] in ("DONE", "PAUSED"):
@@ -481,8 +481,8 @@ def _done_steps(run) -> int:
 
 
 def abandoned_runs(hub, pid: Optional[str] = None, mode: Optional[str] = None) -> List[Any]:
-    """Terk edilmiş (sunucu yeniden başladı / istemci koptu) MCP koşuları: en çok ilerlemiş önce, eşitlikte en yeni.
-    Taze ama boş bir koşu, ilerlemiş eskisinin önüne geçmez (aksi halde iş "baştan başlıyor")."""
+    """Abandoned (server restarted / client disconnected) MCP runs: most advanced first, newest on ties.
+    A fresh but empty run does not take precedence over an advanced older one (otherwise the work "starts over")."""
     pid = pid or hub.active_project_id
     runs = [r for r in hub.runs.values()
             if r.project_id == pid and r.status == "ABANDONED" and r.engine == "mcp_client" and (mode is None or r.mode == mode)]
@@ -491,8 +491,8 @@ def abandoned_runs(hub, pid: Optional[str] = None, mode: Optional[str] = None) -
 
 async def resume_abandoned(hub, api, pid: Optional[str] = None, mode: Optional[str] = None, client: Optional[Dict[str, str]] = None,
                            prefer: Optional[Any] = None, accept: Optional[Any] = None) -> Optional[Any]:
-    """Terk edilmiş koşuyu kaldığı adımdan sürdürür (yeni koşu kurmaz) [A10]. `prefer`: açıkça seçilen koşu; `accept`: aday süzgeci.
-    Tek koşu kuralı: aynı proje ve kipteki diğer terk edilmiş koşular iptal edilir; yoksa biri sonradan canlandırılınca iki koşu birden etkin olur."""
+    """Resumes the abandoned run from where it left off (does not set up a new run) [A10]. `prefer`: the explicitly chosen run; `accept`: candidate filter.
+    Single-run rule: other abandoned runs of the same project and mode are cancelled; otherwise when one is revived later, two runs would be active at once."""
     from . import pipeline as P
     cands = [r for r in abandoned_runs(hub, pid, mode) if accept is None or accept(r)]
     if prefer is not None:
@@ -508,13 +508,13 @@ async def resume_abandoned(hub, api, pid: Optional[str] = None, mode: Optional[s
     if client and client.get("name"):
         run.client_name = client.get("name", "")
         run.client_version = client.get("version", "")
-    await api.mcp.reopen_gate(run)            # onay beklerken terk edilen adım onay bekler halde döner (yeniden çalışmaz)
+    await api.mcp.reopen_gate(run)            # a step abandoned while awaiting approval comes back still awaiting approval (it does not run again)
     await P.publish_run(hub, run)
     return run
 
 
 async def claim_work(hub, api, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """Bekleyen iş varsa koşuyu ve kirayı verir; yoksa `IDLE`, sprint/koşu durmuşsa `BLOCKED` döner. Boş ya da bloke çalıştırma tek çağrıyla biter."""
+    """If there is pending work, returns the run and the lease; otherwise returns `IDLE`, or `BLOCKED` if the sprint/run has stopped. An empty or blocked run ends in a single call."""
     seen(hub, client)
     st = runner_state(hub)
     st["claims"] = int(st.get("claims", 0)) + 1
@@ -540,7 +540,7 @@ async def claim_work(hub, api, client: Optional[Dict[str, str]] = None) -> Dict[
                      "usage": None})
     run = hub.active_run_for(pid)
     if run is None:
-        # Terk edilmiş koşu kaldığı adımdan sürer [A10]; birden çoksa en çok ilerleyeni (taze ama boş koşu öne geçmez)
+        # An abandoned run resumes from where it left off [A10]; if there are several, the most advanced one (a fresh but empty run does not take precedence)
         run = await resume_abandoned(hub, api, pid)
         if run is None and SP.enabled(hub) and (state.get("pending_intake") or (_open_work(hub) and state["project_status"] == "ACTIVE" and SP.cfg(hub)["auto_chain"])):
             started = await api.start_sprint_run(project_id=pid, engine="mcp_client", with_intake=bool(state.get("pending_intake")), client=client)

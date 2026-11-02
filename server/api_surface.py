@@ -1,7 +1,7 @@
-"""Backend uç noktalarının çıkarılması: tasarım ajanına "hangi uçlar var, hangi ekranlar bunları kullanmalı" bilgisini verir.
+"""Extraction of backend endpoints: gives the design agent the information "which endpoints exist, which screens should use them".
 
-Kaynaklar (varsa): OpenAPI belgesi (`<docs>/openapi_spec.json`) ve backend kaynak kodundaki yönlendirme bildirimleri
-(NestJS `@Controller/@Get...`, Express `router.get(...)`, FastAPI `@app.get(...)`). Mevcut ekran mockup'ları ve istemci ekran dosyaları da listelenir.
+Sources (if present): the OpenAPI document (`<docs>/openapi_spec.json`) and the routing declarations in the backend source code
+(NestJS `@Controller/@Get...`, Express `router.get(...)`, FastAPI `@app.get(...)`). Existing screen mockups and client screen files are also listed.
 """
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ def collect(project_dir: str, docs_root: str) -> Dict[str, Any]:
 
 
 def markdown(project_dir: str, docs_root: str, limit: int = 6500) -> str:
-    """Tasarım görevinin bağlamına girecek bölüm: uç noktalar (ilk yol bölümüne göre gruplu), mevcut mockup'lar ve istemci ekranları."""
+    """The section that goes into the design task's context: endpoints (grouped by the first path segment), existing mockups and client screens."""
     data = collect(project_dir, docs_root)
     eps = data["endpoints"]
     if not eps:

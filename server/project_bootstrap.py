@@ -1,8 +1,8 @@
-"""Hedef projeyi Claude'un doğrudan açabileceği hale getirir: `.mcp.json` + `CLAUDE.md` içindeki işaretli FS-SC bloğu.
+"""Makes the target project directly openable by Claude: `.mcp.json` + the marked FS-SC block inside `CLAUDE.md`.
 
-Proje her bağlandığında (`POST /api/projects/add`) yeniden yazılır; FS-SC deposu taşınsa bile bir sonraki bağlanışta yollar düzelir.
-`.mcp.json` makineye özel yol taşır: `.gitignore`'a girer (scm.FSSC_IGNORE_LINES). `CLAUDE.md` bloğu yol içermez, commit'lenebilir.
-Blok ajan bağlamından süzülür (`strip_block`): ajanlar kendilerine yazılmış sürücü talimatını okumasın.
+Rewritten every time the project is connected (`POST /api/projects/add`); even if the FS-SC repo is moved, the paths are fixed on the next connection.
+`.mcp.json` carries a machine-specific path: it goes into `.gitignore` (scm.FSSC_IGNORE_LINES). The `CLAUDE.md` block has no path and can be committed.
+The block is filtered out of the agent context (`strip_block`): so agents do not read the driver instructions written for themselves.
 """
 
 import json
@@ -37,8 +37,8 @@ _STRAY = re.compile(r"^(?:(?:build_step|complete_build_step|build|complete_build
 
 
 def rehome_misplaced_contracts(project_dir: str) -> list:
-    """Eski düzen hatası: `e2e/screens/*.json` ekran sözleşmeleri uygulama klasörüne (`apps/web/e2e/screens/`) taşınmıştı, oysa sunucu bunları proje kökünde okur.
-    Yanlış yerdekini köke taşır (köktekinden yeniyse üzerine yazar, değilse siler) ve boş kalan klasörü kaldırır."""
+    """Old layout bug: the `e2e/screens/*.json` screen contracts had been moved into the app folder (`apps/web/e2e/screens/`), but the server reads them at the project root.
+    Moves the misplaced ones to the root (overwrites if newer than the one at the root, otherwise deletes) and removes the folder left empty."""
     moved = []
     root = os.path.abspath(project_dir)
     apps = os.path.join(root, "apps")
@@ -71,7 +71,7 @@ def rehome_misplaced_contracts(project_dir: str) -> list:
 
 
 def sweep_stray_root_files(project_path: str) -> list:
-    """Ajanın proje köküne bıraktığı geçici betik/zarf dosyalarını `.fs-workspace/tmp/` altına taşır (git'te izlenenlere dokunmaz)."""
+    """Moves the temp script/envelope files the agent left in the project root under `.fs-workspace/tmp/` (does not touch those tracked in git)."""
     root = os.path.abspath(project_path)
     moved = []
     rehome_misplaced_contracts(root)
@@ -87,12 +87,12 @@ def sweep_stray_root_files(project_path: str) -> list:
             tracked = subprocess.run(["git", "ls-files", "--error-unmatch", n], cwd=root, capture_output=True, **hidden()).returncode == 0
         except Exception:
             tracked = True
-        if tracked:                                  # önceki commit'lere girmiş geçici dosya: izlemeden çıkar (dosya taşınır, commit silmeyi kaydeder)
+        if tracked:                                  # temp file that entered earlier commits: untrack it (the file is moved, the commit records the deletion)
             try:
                 subprocess.run(["git", "rm", "-q", "--cached", "--", n], cwd=root, capture_output=True, **hidden())
             except Exception:
                 continue
-        if time.time() - os.path.getmtime(src) < 180:      # izli ya da az önce yazılmış (ajan hâlâ çalıştırıyor olabilir) dosyaya dokunma
+        if time.time() - os.path.getmtime(src) < 180:      # do not touch a tracked or just-written file (the agent may still be running it)
             continue
         dst_dir = os.path.join(root, *TMP_DIR.split("/"))
         os.makedirs(dst_dir, exist_ok=True)
@@ -127,7 +127,7 @@ Dashboard: http://127.0.0.1:{SERVER_PORT}
 
 
 def strip_block(text: str) -> str:
-    """Ajan bağlamı için FS-SC sürücü bloğunu çıkarır."""
+    """Extracts the FS-SC driver block for the agent context."""
     return _BLOCK_RE.sub("", text or "")
 
 
@@ -144,29 +144,29 @@ def _write_if_changed(path: str, content: str) -> bool:
 
 
 def bootstrap_project(project_path: str, project_id: str) -> Dict[str, Any]:
-    """Idempotent: `.mcp.json` tümüyle FS-SC'nindir (yeniden yazılır); CLAUDE.md'de yalnızca işaretli blok eklenir/güncellenir."""
+    """Idempotent: `.mcp.json` belongs entirely to FS-SC (rewritten); in CLAUDE.md only the marked block is added/updated."""
     root = os.path.abspath(project_path)
     changed = []
     if _write_if_changed(os.path.join(root, ".mcp.json"), json.dumps(mcp_config(), ensure_ascii=False, indent=2) + "\n"):
         changed.append(".mcp.json")
 
-    # Antigravity (Gemini): aynı MCP ayarı `.agents/mcp_config.json`, aynı kural bloğu GEMINI.md içinde (Claude ile Antigravity aynı klasörde dönüşümlü kullanılabilir)
+    # Antigravity (Gemini): same MCP setting in `.agents/mcp_config.json`, same rule block in GEMINI.md (Claude and Antigravity can be used alternately in the same folder)
     ag_dir = os.path.join(root, ".agents")
     os.makedirs(ag_dir, exist_ok=True)
     if _write_if_changed(os.path.join(ag_dir, "mcp_config.json"), json.dumps(mcp_config(), ensure_ascii=False, indent=2) + "\n"):
         changed.append(".agents/mcp_config.json")
 
-    try:                                          # .fs-workspace/tmp/ ve kök geçici desenleri git dışı (ilk commit'i beklemeden)
+    try:                                          # .fs-workspace/tmp/ and root temp patterns are kept out of git (without waiting for the first commit)
         from .scm import ensure_gitignore
         if os.path.isdir(os.path.join(root, '.git')) and ensure_gitignore(root):
             changed.append('.gitignore')
     except Exception:
         pass
-    os.makedirs(os.path.join(root, *TMP_DIR.split("/")), exist_ok=True)      # ajan geçici dosyaları için hazır klasör
+    os.makedirs(os.path.join(root, *TMP_DIR.split("/")), exist_ok=True)      # ready folder for the agent's temp files
     if sweep_stray_root_files(root):
         changed.append(TMP_DIR)
     block = claude_block(project_id)
-    # Meta Muse Code (ve AGENTS.md okuyan istemciler): her klasör düzeyinde AGENTS.md CLAUDE.md'den önceliklidir, bu yüzden blok orada da bulunur
+    # Meta Muse Code (and clients that read AGENTS.md): at each folder level AGENTS.md takes precedence over CLAUDE.md, so the block is present there too
     for name in ("CLAUDE.md", "GEMINI.md", "AGENTS.md"):
         md_path = os.path.join(root, name)
         try:

@@ -1,6 +1,6 @@
-"""Tasarım konseptleri: tasarımcı yönetici seçsin diye birkaç farklı konsept sunar; seçim kalıcı karar olur, sonraki tasarım ve frontend adımlarına bağlayıcı bağlam girer.
+"""Design concepts: the designer presents a few different concepts for the manager to choose from; the choice becomes a permanent decision and binding context enters later design and frontend steps.
 
-Seçim `design_choice` olarak tasarım maddesine yazılır. Revize, önceki teslimi aynen korur (pipeline.deliver_manager_notes) ve seçilen konseptten sapmaz.
+The choice is written to the design item as `design_choice`. A revision keeps the previous delivery as is (pipeline.deliver_manager_notes) and does not deviate from the chosen concept.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ CONTENT_LIMIT = 60000
 
 
 def count_wanted(hub, issue: Dict[str, Any]) -> int:
-    """Bu tasarım adımında kaç konsept istenir (0 = istenmez): yalnızca henüz konsept seçilmemiş, yenileme olmayan DESIGN işlerinde."""
+    """How many concepts are requested in this design step (0 = none): only for DESIGN items that have no concept chosen yet and are not refreshes."""
     if str((issue or {}).get("work_type") or "") != "DESIGN" or (issue or {}).get("redesign") or (issue or {}).get("design_choice"):
         return 0
     try:
@@ -26,7 +26,7 @@ def count_wanted(hub, issue: Dict[str, Any]) -> int:
 
 
 def current_choice(hub) -> Optional[Dict[str, Any]]:
-    """Projede seçilmiş konsept (en son seçim)."""
+    """The concept chosen in the project (the latest choice)."""
     picks = [i["design_choice"] for i in hub.jira_issues.values() if isinstance(i.get("design_choice"), dict) and not i.get("deleted")]
     return max(picks, key=lambda c: str(c.get("chosen_at") or "")) if picks else None
 
@@ -40,7 +40,7 @@ def _read(project_dir: str, rel: str, limit: int = CONTENT_LIMIT) -> str:
 
 
 def concepts_from_design(design: Any, project_dir: str, resolve=lambda p: p) -> List[Dict[str, Any]]:
-    """Teslimdeki `design.concepts[]` → onay kartı için {id, title, summary, file, content}."""
+    """`design.concepts[]` in the delivery → {id, title, summary, file, content} for the approval card."""
     out: List[Dict[str, Any]] = []
     raw = (design or {}).get("concepts") if isinstance(design, dict) else None
     for c in raw if isinstance(raw, list) else []:
@@ -54,7 +54,7 @@ def concepts_from_design(design: Any, project_dir: str, resolve=lambda p: p) -> 
 
 
 def choice_context(hub, project_dir: str) -> str:
-    """Seçilmiş konsept varsa tasarım ve frontend adımlarına giren bağlayıcı bağlam."""
+    """If a concept has been chosen, the binding context that enters design and frontend steps."""
     ch = current_choice(hub)
     if not ch:
         return ""
@@ -67,7 +67,7 @@ def choice_context(hub, project_dir: str) -> str:
 
 
 def revision_entries(run, order: int) -> List[Dict[str, Any]]:
-    """Bir adımın revize geçmişi: her revize isteği, istendiği andaki önceki teslimin özeti ve dosyalarıyla."""
+    """A step's revision history: each revision request, with the summary and files of the previous delivery at the time it was requested."""
     out: List[Dict[str, Any]] = []
     for n in getattr(run, "manager_notes", []) or []:
         if n.get("kind") == "revise" and n.get("for_step") == order:
@@ -77,7 +77,7 @@ def revision_entries(run, order: int) -> List[Dict[str, Any]]:
 
 
 def previous_delivery_block(run, record) -> str:
-    """Revizede ajana verilen önceki teslim: dosyaların tamamı aynen; yalnızca geri bildirim uygulanır, geri kalan değişmez."""
+    """The previous delivery given to the agent on a revision: files in full, unchanged; only the feedback is applied, the rest stays the same."""
     notes = [n for n in getattr(run, "manager_notes", []) or [] if n.get("kind") == "revise" and n.get("for_step") == record.order and n.get("prev_files") and not n.get("superseded")]
     if not notes:
         return ""
@@ -95,7 +95,7 @@ def previous_delivery_block(run, record) -> str:
 
 
 async def choose(hub, concept_id: str, note: str = "") -> Dict[str, Any]:
-    """Onay bekleyen konsept adımında bir konsept seçer: seçimi kalıcı karar yapar ve adımı bu konsepte göre yeniden ürettirir."""
+    """Chooses a concept on a concept step awaiting approval: makes the choice a permanent decision and has the step regenerated according to this concept."""
     from . import pipeline as P
     pending = hub.pending_step_approval or {}
     concept = next((c for c in pending.get("concepts") or [] if c.get("id") == str(concept_id).upper()), None)

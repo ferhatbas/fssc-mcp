@@ -1,4 +1,4 @@
-"""A4: şifre redaksiyonu, kimlik çözümleme, spec dosyası silme, promote hedefi, CORS."""
+"""A4: password redaction, credential resolution, spec file deletion, promote target, CORS."""
 
 import io
 import os
@@ -19,12 +19,12 @@ def test_profiles_are_redacted_everywhere(client, hub):
 
     snap = client.get("/api/state").json()
     assert all("password" not in p for p in snap["test_profiles"])
-    assert "test_profiles" not in snap["active_project"]  # tam kayıt değil, özet
+    assert "test_profiles" not in snap["active_project"]  # a summary, not the full record
     assert set(snap["active_project"]) >= {"id", "name", "path", "is_active"}
 
     saved = client.post("/api/tester/profiles", json={"id": "custom-1", "name": "X", "username": "x@y", "password": "S3cret!", "role": "USER"}).json()["profile"]
     assert "password" not in saved
-    assert hub.test_profiles[-1]["password"] == "S3cret!"  # sunucu tarafında saklanır
+    assert hub.test_profiles[-1]["password"] == "S3cret!"  # stored on the server side
 
     proj = client.post("/api/projects/add", json={"path": hub.default_project_path}).json()["project"]
     assert "test_profiles" not in proj and "events" not in proj
@@ -64,7 +64,7 @@ async def test_delete_spec_removes_files_inside_uploads_only(client, hub, patche
     saved = spec["files"][0]["saved_path"]
     assert os.path.isfile(saved) and os.path.abspath(saved).startswith(os.path.abspath(uploads))
 
-    # kök dışı bir yol asla silinmez
+    # a path outside the root is never deleted
     outside = tmp_path / "keep.txt"
     outside.write_text("keep")
     assert hub._remove_upload_file(str(outside)) is False and outside.exists()
@@ -93,4 +93,4 @@ def test_promote_writes_to_lang_dir_and_strips(tmp_path, monkeypatch):
     promoted = open(result["global_path"], encoding="utf-8").read()
     assert promoted == "# Proje PM\n\nYeni kural.\n"
     assert os.path.isfile(result["backup_path"]) and ".fs-workspace" in result["backup_path"]
-    assert not (prompts_dir / "pm.md").exists()  # kök klasöre yazılmaz
+    assert not (prompts_dir / "pm.md").exists()  # nothing is written to the root folder

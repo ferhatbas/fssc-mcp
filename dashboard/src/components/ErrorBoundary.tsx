@@ -1,8 +1,8 @@
 import React from 'react';
 import { translate } from '../i18n';
 
-/** Bir bileşen çökerse tüm panonun boşalmasını önler: hata gösterir, tek tıkla yeniden dener / sayfayı yeniler.
- *  Pano yeniden derlendiğinde açık sekmedeki eski paket, silinen parça dosyalarını (hash'li) bulamaz; bu da en sık nedendir. */
+/** Prevents the whole dashboard from going blank if a component crashes: shows the error, retries / reloads the page with one click.
+ *  When the dashboard is rebuilt, the old bundle in an open tab cannot find the deleted (hashed) chunk files; this is the most common cause. */
 interface Props { children: React.ReactNode; label?: string; compact?: boolean }
 interface State { error: Error | null }
 
@@ -26,13 +26,13 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 }
 
-/** Dinamik içe aktarma başarısızsa (eski sekme, silinmiş parça) sayfayı bir kez yeniler; döngüye girmez. */
+/** If a dynamic import fails (old tab, deleted chunk) reloads the page once; does not loop. */
 export function importWithReload<T>(load: () => Promise<T>): Promise<T> {
   return load().catch((err) => {
     let reloaded = false;
-    try { reloaded = sessionStorage.getItem('fssc_chunk_reload') === '1'; sessionStorage.setItem('fssc_chunk_reload', '1'); } catch { /* yoksay */ }
+    try { reloaded = sessionStorage.getItem('fssc_chunk_reload') === '1'; sessionStorage.setItem('fssc_chunk_reload', '1'); } catch { /* ignore */ }
     if (!reloaded) { window.location.reload(); return new Promise<T>(() => undefined); }
-    try { sessionStorage.removeItem('fssc_chunk_reload'); } catch { /* yoksay */ }
+    try { sessionStorage.removeItem('fssc_chunk_reload'); } catch { /* ignore */ }
     throw err;
   });
 }

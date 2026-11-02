@@ -25,7 +25,7 @@ import {
   MinusCircle
 } from 'lucide-react';
 
-/** Ekran görüntüleri proje başına /api/projects/<id>/screenshots altında sunulur; eski ham dosya yolları eski kökle eşlenir. */
+/** Screenshots are served per project under /api/projects/<id>/screenshots; old raw file paths are mapped to the old root. */
 const screenshotUrl = (s: string): string => {
   if (/^https?:\/\//i.test(s)) return s;
   if (s.startsWith('/')) return api(s);
@@ -37,10 +37,10 @@ interface StepInspectorModalProps {
   stepInfo: StepApprovalInfo | null;
   isOpen: boolean;
   onClose: () => void;
-  /** REVISE: `comment` ile adım aynı sıra numarasıyla yeniden üretilir. Sunucu reddederse `{ status: 'INVALID', error }` döner. */
+  /** REVISE: the step is regenerated with the same order number using `comment`. If the server rejects it, returns `{ status: 'INVALID', error }`. */
   onApprove?: (decision: 'PROCEED' | 'AUTO_ALL' | 'REVISE', comment?: string) => Promise<any>;
   isPendingApproval?: boolean;
-  /** Engelleyici soru adımında: soruları cevaplama penceresini açar */
+  /** In a blocking-question step: opens the window for answering the questions */
   onOpenQuestions?: () => void;
 }
 
@@ -121,7 +121,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
     }
   };
 
-  // Konsept seçimi: seçim kalıcı karar olur, adım seçilen konsepte göre aynı sıra numarasıyla yeniden üretilir
+  // Concept selection: the choice becomes a permanent decision, the step is regenerated with the same order number according to the chosen concept
   const handleChooseConcept = async () => {
     if (!conceptPick) return;
     try {
@@ -147,7 +147,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
     }
   };
 
-  // Sıfırla: önceki geri bildirimler ve teslim yok sayılır, adım yeni talimatla baştan üretilir (revize ise önceki teslimi korur)
+  // Reset: previous feedback and delivery are ignored, the step is regenerated from scratch with the new instruction (a revise keeps the previous delivery)
   const handleReset = async () => {
     const text = resetText.trim();
     if (!text) { setResetError(t('run.si.resetEmpty', undefined, 'Yeni talimatı yazın.')); return; }
@@ -301,7 +301,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             </p>
           </div>
 
-          {/* Onaydan önce okunması gereken eksikler: işaretlenmeden onay verilmez */}
+          {/* Gaps that must be read before approval: approval cannot be given unless they are acknowledged */}
           {isPendingApproval && warnings.length > 0 && (
             <div className="p-4 rounded-xl bg-warnd/50 border border-warn/60 space-y-2">
               <div className="text-xs font-semibold text-warn uppercase tracking-wider">⚠ {t('run.si.warnTitle', undefined, 'Bu teslimde eksikler var')}</div>
@@ -315,7 +315,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             </div>
           )}
 
-          {/* Tasarım konseptleri: biri seçilince adım o konsepte göre yeniden üretilir ve seçim kalıcı karar olur */}
+          {/* Design concepts: when one is chosen the step is regenerated for that concept and the choice becomes a permanent decision */}
           {isPendingApproval && concepts.length > 0 && (
             <div className="p-4 rounded-xl bg-acd/30 border border-ac/40 space-y-3">
               <div className="text-xs font-semibold text-ac uppercase tracking-wider">{t('run.si.conceptsTitle', { n: concepts.length }, `Tasarım konseptleri (${concepts.length}): birini seç`)}</div>
@@ -352,7 +352,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             </div>
           )}
 
-          {/* Revize geçmişi: her istek ve istendiği andaki önceki teslim */}
+          {/* Revision history: each request and the previous delivery at the time it was requested */}
           {revisions.length > 0 && (
             <div className="rounded-xl border border-line2/60 bg-panel2/30">
               <button type="button" onClick={() => setHistoryOpen((o) => !o)} className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-semibold text-ink2 hover:text-ink">
@@ -376,7 +376,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             </div>
           )}
 
-          {/* Engelleyici sorular: adımın beklediği soruların metni ve seçenekleri */}
+          {/* Blocking questions: the text and options of the questions the step is waiting on */}
           {(() => {
             const qs = ((stepInfo as unknown as { questions?: Array<{ id: string; text?: string; question?: string; category?: string; options?: Array<{ key: string; label: string } | string>; recommended?: string | null; rationale?: string; why?: string }> }).questions) || [];
             if (!qs.length || !qs[0].text) return null;
@@ -444,7 +444,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
                 </button>
               ))}
 
-              {/* Ekran Görüntüleri Sekmesi (Varsa) */}
+              {/* Screenshots Tab (If Any) */}
               {screenshots.length > 0 && (
                 <button
                   onClick={() => setActiveArtifactIdx(artifacts.length)}
@@ -509,7 +509,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             ) : null}
           </div>
 
-          {/* 3a. SUNUCU DOĞRULAMASI (gerçek test/build sonuçları) */}
+          {/* 3a. SERVER VERIFICATION (real test/build results) */}
           {stepInfo.verification && (
             <div className={`p-4 rounded-xl border text-xs space-y-2.5 ${stepInfo.verification.status === 'FAILED' ? 'bg-errd/40 border-err/40' : stepInfo.verification.status === 'PASSED' ? 'bg-okd/40 border-ok/40' : 'bg-sunk/60 border-line'}`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -551,7 +551,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
             </div>
           )}
 
-          {/* 3. DOĞRULAMA DURUMU — adım kaydından türetilir; sabit "her zaman yeşil" liste yok (G0) */}
+          {/* 3. VERIFICATION STATUS — derived from the step record; there is no fixed "always green" list (G0) */}
           {(() => {
             const v = stepInfo.verification;
             const fileCount = artifacts.length;
@@ -595,7 +595,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
           })()}
         </div>
 
-        {/* REVİZE İSTE: geri bildirimle adımı aynı sıra numarasıyla yeniden ürettirir */}
+        {/* REQUEST REVISION: regenerates the step with the same order number using the feedback */}
         {isPendingApproval && onApprove && reviseOpen && (
           <div className="px-6 py-3 border-t border-line bg-warnd/40 space-y-2">
             <label className="block text-[11px] font-semibold text-warn" htmlFor="revise-comment">
@@ -631,7 +631,7 @@ export const StepInspectorModal: React.FC<StepInspectorModalProps> = ({
           </div>
         )}
 
-        {/* SIFIRLA: önceki geri bildirimleri ve teslimi yok sayıp adımı yeni talimatla baştan başlatır */}
+        {/* RESET: ignores previous feedback and delivery and restarts the step from scratch with the new instruction */}
         {isPendingApproval && onApprove && resetOpen && (
           <div className="px-6 py-3 border-t border-line bg-errd/30 space-y-2">
             <label className="block text-[11px] font-semibold text-err" htmlFor="reset-instruction">

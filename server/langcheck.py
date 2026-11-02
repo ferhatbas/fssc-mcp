@@ -1,7 +1,7 @@
-"""Karışık dil denetimi: proje dili `en` iken teslim edilen belge ve metinlerde Türkçe kalıntıyı yakalar (yalnızca uyarı; teslimi reddetmez).
+"""Mixed-language check: when the project language is `en`, catches Turkish remnants in delivered docs and texts (warning only; does not reject the delivery).
 
-Neden yalnızca uyarı: ajan özel adları (kişi, yer, ürün) Türkçe harfle yazabilir; amaç ajanın bağlamdaki Türkçe başlıkları kopyalamasını görünür kılmaktır.
-Ölçüt: Türkçeye özgü harfler (ığüşöçİĞÜŞÖÇ) kod blokları ve satır içi kod hariç düz metinde; ve sık Türkçe başlık/sözcükler.
+Why warning only: an agent may write proper names (person, place, product) with Turkish letters; the aim is to make visible the agent copying Turkish headings from its context.
+Criterion: Turkish-specific letters (ığüşöçİĞÜŞÖÇ) in plain text outside code blocks and inline code; and common Turkish headings/words.
 """
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ _FENCE = re.compile(r"```.*?```", re.S)
 _INLINE = re.compile(r"`[^`\n]*`")
 _STRONG_TR_WORDS = re.compile(r"\b(görev|kabul kriter\w*|açıklama|toplantı|karar\w*|gerekçe|teslim|yönetici|kullanıcı)\b", re.I)
 TEXT_SUFFIXES = (".md", ".txt", ".html", ".json", ".csv", ".yml", ".yaml")
-# Kod ve veri dosyaları (içinde Türkçe sabit metin başka bir sorundur): yalnızca belge uzantıları taranır
+# Code and data files (hard-coded Turkish text inside them is a different problem): only doc extensions are scanned
 DOC_SUFFIXES = (".md", ".txt")
-MIN_LETTERS = 3          # bir dosyada bu kadar Türkçe harf yoksa uyarı verilmez
+MIN_LETTERS = 3          # no warning unless a file has at least this many Turkish letters
 MIN_WORDS = 4
 
 
@@ -36,7 +36,7 @@ def is_mixed(scan: Dict[str, Any]) -> bool:
 
 
 def check_files(lang: str, files: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """`en` projede teslim edilen belge dosyalarını tarar; Türkçe kalıntısı olanların listesini döner. Diğer dillerde boştur."""
+    """Scans the doc files delivered in an `en` project; returns the list of those with Turkish remnants. Empty for other languages."""
     if lang != "en":
         return []
     out: List[Dict[str, Any]] = []
@@ -51,7 +51,7 @@ def check_files(lang: str, files: Iterable[Dict[str, Any]]) -> List[Dict[str, An
 
 
 def check_texts(lang: str, texts: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Alan adı -> metin sözlüğünü (özet, Jira başlığı, kabul kriteri...) tarar."""
+    """Scans a field-name -> text dict (summary, Jira title, acceptance criterion...)."""
     if lang != "en":
         return []
     out: List[Dict[str, Any]] = []

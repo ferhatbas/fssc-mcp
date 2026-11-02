@@ -1,4 +1,4 @@
-"""Ekip performansı: test işleri sprint kapasitesini yemez, kanıtsız kriterler gruplanır, kopya maddeler birleşir."""
+"""Team performance: test work does not eat sprint capacity, criteria without evidence are grouped, duplicate items are merged."""
 from server import quality as Q
 from server import sprint as SP
 from server.runs import PipelineRun, StepRecord
@@ -12,7 +12,7 @@ def _issue(hub, iid, order, title, work_type="FEATURE", origin=None, ac=None, st
                             "work_type": work_type, "origin": origin or "", "ac_refs": list(ac or [])}
 
 
-def test_test_isleri_kapasitenin_yarisini_asmaz(hub):
+def test_test_tasks_do_not_exceed_half_the_capacity(hub):
     for k in range(6):
         _issue(hub, f"T{k}", k + 1, f"AC-{k} için test yaz", work_type="TEST", origin="UAT", ac=[f"AC-{k}"])
     for k in range(6):
@@ -23,14 +23,14 @@ def test_test_isleri_kapasitenin_yarisini_asmaz(hub):
     assert {o["reason"] for o in out} == {"KAPASİTE"}
 
 
-def test_ozellik_kalmadiysa_bos_yer_testle_dolar(hub):
+def test_empty_slots_fill_with_tests_when_no_features_left(hub):
     for k in range(5):
         _issue(hub, f"T{k}", k + 1, f"AC-{k} için test yaz", work_type="TEST", origin="UAT", ac=[f"AC-{k}"])
     chosen, _ = SP.select_items(hub, 4, 1)
-    assert len(chosen) == 4                                   # sprint boş kalmaz
+    assert len(chosen) == 4                                   # the sprint is never left empty
 
 
-async def test_test_payi_ayari(hub):
+async def test_test_share_setting(hub):
     await hub.update_settings({"sprint": {"enabled": True, "test_share_pct": 25}})
     for k in range(4):
         _issue(hub, f"T{k}", k + 1, f"AC-{k} için test yaz", work_type="TEST", origin="UAT", ac=[f"AC-{k}"])
@@ -39,22 +39,22 @@ async def test_test_payi_ayari(hub):
     assert sum(1 for c in chosen if SP.is_test_work(c)) == 1
 
 
-def test_kopya_maddeler_birlesir_ac_farkli_olanlar_birlesmez(hub):
+def test_duplicate_items_merge_but_those_with_different_ac_do_not(hub):
     _issue(hub, "A", 1, "OpenAPI giriş ucu için 400 ve 429 yanıtlarını tanımlamıyor")
     _issue(hub, "B", 2, "[QA] BUG-QA-10: OpenAPI login ucu için 400 ve 429 yanıtlarını tanımlamıyor", work_type="BUG", issue_type="BUG")
     _issue(hub, "C", 3, "OpenAPI giriş ucu için 400 ve 429 yanıtlarını tanımlamıyor")
     _issue(hub, "D", 4, "AC-28 için test/E2E senaryosu yaz", work_type="TEST", ac=["AC-28"])
     _issue(hub, "E", 5, "AC-32 için test/E2E senaryosu yaz", work_type="TEST", ac=["AC-32"])
-    assert SP.merge_duplicates(hub, apply=False) and not hub.jira_issues["B"].get("deleted")        # kuru rapor değiştirmez
+    assert SP.merge_duplicates(hub, apply=False) and not hub.jira_issues["B"].get("deleted")        # a dry report changes nothing
     out = SP.merge_duplicates(hub)
     assert {o["duplicate"] for o in out} == {"DEV-2", "DEV-3"}
     assert hub.jira_issues["B"]["deleted"] and hub.jira_issues["B"]["duplicate_of"] == "A" and hub.jira_issues["C"]["deleted"]
     assert not hub.jira_issues["A"].get("deleted") and hub.jira_issues["A"]["merged_from"] == ["DEV-2", "DEV-3"]
-    assert not hub.jira_issues["D"].get("deleted") and not hub.jira_issues["E"].get("deleted")      # farklı AC'ler kopya sayılmaz
-    assert SP.merge_duplicates(hub) == []                                                            # ikinci çalıştırma değişiklik yapmaz
+    assert not hub.jira_issues["D"].get("deleted") and not hub.jira_issues["E"].get("deleted")      # different ACs are not counted as duplicates
+    assert SP.merge_duplicates(hub) == []                                                            # the second run makes no changes
 
 
-async def test_kanitsiz_kriterler_gruplanir(hub, tmp_project):
+async def test_criteria_without_evidence_are_grouped(hub, tmp_project):
     await hub.update_settings({"autonomy": {"strict_dod": True}, "sprint": {"enabled": True, "ac_test_batch": 3}})
     st = SP.ensure_state(hub)
     required = [f"AC-{k}" for k in range(1, 8)]
@@ -75,34 +75,34 @@ async def test_kanitsiz_kriterler_gruplanir(hub, tmp_project):
     payload = {"criteria": [{"id": ac, "decision": "ACCEPTED", "reason": "x"} for ac in required]}
     await Q.apply_po_criteria(hub, run, rec, payload, result, tmp_project, create)
     tests = [t for t in created if t["work_type"] == "TEST"]
-    assert [t["ac_refs"] for t in tests] == [["AC-1", "AC-2", "AC-3"], ["AC-4", "AC-5", "AC-6"], ["AC-7"]]       # 7 kriter → 3 görev (7 yerine)
+    assert [t["ac_refs"] for t in tests] == [["AC-1", "AC-2", "AC-3"], ["AC-4", "AC-5", "AC-6"], ["AC-7"]]       # 7 criteria → 3 tasks (instead of 7)
     assert tests[0]["title"] == "AC-1, AC-2, AC-3 için test/E2E senaryolarını yaz" and tests[2]["title"] == "AC-7 için test/E2E senaryosu yaz"
     assert len(tests[0]["acceptance_criteria"]) == 3 and all(t["role"] == "QA" for t in tests)
 
 
-async def test_panodan_eklenen_is_sprint_adayi_olur(hub):
+async def test_work_added_from_the_board_becomes_a_sprint_candidate(hub):
     await hub.update_settings({"sprint": {"enabled": True}})
     issue = await hub.add_jira_issue({"title": "Swagger tarzı bir işlem ekleyelim", "issue_type": "TASK", "description": "TASK: Swagger tarzı bir işlem ekleyelim"})
     assert issue["kind"] == "task" and issue["origin"] == "MANAGER" and issue["work_type"] == "FEATURE"
     chosen, _ = SP.select_items(hub, 5, 1)
-    assert issue["id"] in [c["id"] for c in chosen]                      # eskiden kind yoktu: hiç aday olmazdı
+    assert issue["id"] in [c["id"] for c in chosen]                      # previously there was no kind: it would never be a candidate
 
 
-def test_eski_elle_girilen_is_sahiplenilir_omurga_dokunulmaz(hub):
+def test_old_hand_entered_work_is_adopted_backbone_untouched(hub):
     hub.jira_issues["JIRA-4"] = {"id": "JIRA-4", "key": "DEV-4", "order": 4, "title": "Frontend iskeleti", "description": "x", "issue_type": "TASK", "status": "BACKLOG",
                                  "acceptance_criteria": ["a"], "assignee": "FRONTEND_DEV"}
     hub.jira_issues["JIRA-95"] = {"id": "JIRA-95", "key": "DEV-95", "order": 95, "title": "Swagger tarzı bir işlem ekleyelim", "description": "TASK: Swagger tarzı bir işlem ekleyelim",
                                   "issue_type": "TASK", "status": "BACKLOG", "acceptance_criteria": [], "assignee": "BACKEND_DEV"}
-    assert SP.select_items(hub, 5, 1)[0] == []                          # kind yok: görünmez
+    assert SP.select_items(hub, 5, 1)[0] == []                          # no kind: invisible
     assert SP.adopt_manual_tasks(hub) == ["JIRA-95"]
     i = hub.jira_issues["JIRA-95"]
     assert i["kind"] == "task" and i["origin"] == "MANAGER" and i["needs_grooming"] and len(i["acceptance_criteria"]) == 2 and "Yönetici isteği" in i["description"]
-    assert not hub.jira_issues["JIRA-4"].get("kind")                    # faz omurgası sprint görevi olmaz
+    assert not hub.jira_issues["JIRA-4"].get("kind")                    # the phase backbone does not become a sprint task
     assert [c["id"] for c in SP.select_items(hub, 5, 1)[0]] == ["JIRA-95"]
-    assert SP.adopt_manual_tasks(hub) == []                             # ikinci çalıştırma değişiklik yapmaz
+    assert SP.adopt_manual_tasks(hub) == []                             # the second run makes no changes
 
 
-async def test_retro_aksiyonu_anlamsiz_baslik_gerekceden_turetilir(hub):
+async def test_retro_action_with_meaningless_title_derives_it_from_rationale(hub):
     from server import learning as L
     created = []
 
@@ -113,18 +113,18 @@ async def test_retro_aksiyonu_anlamsiz_baslik_gerekceden_turetilir(hub):
     assert out["status"] == "APPLIED" and created[0]["title"].startswith("Yönetici swagger tarzı denenebilir bir arayüz istedi")
 
 
-async def test_cift_gonderim_ikinci_is_acmaz(hub):
+async def test_double_submit_does_not_open_a_second_task(hub):
     await hub.update_settings({"sprint": {"enabled": True}})
     data = {"title": "Backend projeyi docker container içine alalım", "issue_type": "TASK", "assignee": "DEVOPS"}
     first = await hub.add_jira_issue(dict(data))
     assert hub.find_recent_duplicate(dict(data))["id"] == first["id"]
-    assert hub.find_recent_duplicate({**data, "assignee": "QA"}) is None                       # farklı sorumlu aynı iş değil
+    assert hub.find_recent_duplicate({**data, "assignee": "QA"}) is None                       # a different assignee is not the same work
     assert hub.find_recent_duplicate({**data, "title": "Başka bir iş"}) is None
     first["created_at"] = "2020-01-01T00:00:00+00:00"
-    assert hub.find_recent_duplicate(dict(data)) is None                                       # pencere dışı: gerçekten yeni iş olabilir
+    assert hub.find_recent_duplicate(dict(data)) is None                                       # outside the window: it may genuinely be new work
 
 
-def test_ozellik_payi_refactor_ve_iyilestirme_yiginina_ezdirilmez(hub):
+def test_feature_share_is_not_crushed_by_refactor_and_improvement_pile(hub):
     for k in range(6):
         _issue(hub, f"R{k}", k + 1, f"Refactor {k}", work_type="REFACTOR", origin="ARCHITECT")
         _issue(hub, f"I{k}", 10 + k, f"İyileştirme {k}", work_type="IMPROVEMENT", origin="RETRO")
@@ -132,10 +132,10 @@ def test_ozellik_payi_refactor_ve_iyilestirme_yiginina_ezdirilmez(hub):
         _issue(hub, f"F{k}", 30 + k, f"Özellik {k}", work_type="FEATURE", origin="ARCHITECT")
     chosen, _ = SP.select_items(hub, 6, 1)
     kinds = [c["work_type"] for c in chosen]
-    assert len(chosen) == 6 and kinds.count("FEATURE") == 3 and kinds.count("REFACTOR") + kinds.count("IMPROVEMENT") == 3     # %50 özellik payı
+    assert len(chosen) == 6 and kinds.count("FEATURE") == 3 and kinds.count("REFACTOR") + kinds.count("IMPROVEMENT") == 3     # 50% feature share
 
 
-def test_p0_hata_ve_yoneticinin_one_aldigi_is_kota_disidir(hub):
+def test_p0_bug_and_manager_expedited_work_are_outside_the_quota(hub):
     for k in range(4):
         _issue(hub, f"R{k}", k + 1, f"Refactor {k}", work_type="REFACTOR")
     _issue(hub, "B0", 20, "Kritik hata", work_type="BUG", issue_type="BUG")
@@ -146,50 +146,50 @@ def test_p0_hata_ve_yoneticinin_one_aldigi_is_kota_disidir(hub):
         _issue(hub, f"F{k}", 30 + k, f"Özellik {k}", work_type="FEATURE")
     chosen, _ = SP.select_items(hub, 4, 1)
     ids = [c["id"] for c in chosen]
-    assert "B0" in ids and "M0" in ids                                         # P0 hata ve öne alınan iş her zaman girer
+    assert "B0" in ids and "M0" in ids                                         # P0 bugs and expedited work always get in
     assert sum(1 for c in chosen if c["work_type"] == "FEATURE") >= 1
 
 
-def test_ozellik_kalmadiysa_kalite_isleri_bos_yeri_doldurur(hub):
+def test_quality_tasks_fill_empty_slots_when_no_features_left(hub):
     for k in range(5):
         _issue(hub, f"R{k}", k + 1, f"Refactor {k}", work_type="REFACTOR")
     assert len(SP.select_items(hub, 4, 1)[0]) == 4
 
 
-async def test_toplanti_kapasitenin_yarisindan_azini_secerse_tamamlanir(hub):
+async def test_meeting_choosing_under_half_capacity_is_topped_up(hub):
     from server import sprint_flow as SPF
     await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 6}})
     for k in range(6):
         _issue(hub, f"F{k}", 30 + k, f"Özellik {k}", work_type="FEATURE")
     SP.ensure_state(hub)["meeting_commitments"]["1"] = {"items": ["F0"], "out_of_scope": []}
     chosen, _ = SPF._proposal(hub, 1, 6)
-    assert [c["id"] for c in chosen][0] == "F0" and len(chosen) == 6          # tek işle kalmaz: sunucu dengeli seçimle doldurur
+    assert [c["id"] for c in chosen][0] == "F0" and len(chosen) == 6          # it does not stay with a single task: the server fills in with a balanced selection
 
 
-async def test_sprint_butcesi_artinca_duran_proje_surer(hub):
+async def test_stalled_project_continues_when_sprint_budget_increases(hub):
     from server import sprint_flow as SPF
     await hub.update_settings({"sprint": {"enabled": True}, "autonomy": {"budget": {"max_sprints": 2}}})
     st = SP.ensure_state(hub)
     SP.new_sprint(hub, 1, "a"); SP.new_sprint(hub, 2, "b")
     st["project_status"] = "PAUSED"
-    assert await SPF.resume_if_budget_allows(hub) is False and st["project_status"] == "PAUSED"      # bütçe hâlâ dolu
+    assert await SPF.resume_if_budget_allows(hub) is False and st["project_status"] == "PAUSED"      # the budget is still full
     await hub.update_settings({"autonomy": {"budget": {"max_sprints": 5}}})
     assert await SPF.resume_if_budget_allows(hub) is True and st["project_status"] == "ACTIVE"
-    assert await SPF.resume_if_budget_allows(hub) is False                                           # ACTIVE iken dokunmaz
+    assert await SPF.resume_if_budget_allows(hub) is False                                           # leaves it alone while ACTIVE
 
 
-def test_kriter_sicili_hikayelerden_geri_kurulur_ve_metin_gelir(hub):
-    hub.sprint_state = {}                                                      # durum kaybı: sicil boş
+def test_criteria_registry_is_rebuilt_from_stories_and_text_comes_back(hub):
+    hub.sprint_state = {}                                                      # state lost: the registry is empty
     hub.jira_issues["S1"] = {"id": "S1", "key": "DEV-31", "order": 31, "kind": "story", "issue_type": "STORY", "status": "BACKLOG", "title": "Sohbet",
                              "ac_refs": ["AC-39", "AC-40", "AC-41", "AC-42"], "acceptance_criteria": ["Yalnızca onaylılar erişir", "Hatırlatma 24 saat önce", "Arşivde salt-okunur"]}
-    assert SP.ac_text(hub, "AC-42") == "Arşivde salt-okunur" and SP.ac_text(hub, "AC-40") == "Yalnızca onaylılar erişir"     # sondan hizalama
+    assert SP.ac_text(hub, "AC-42") == "Arşivde salt-okunur" and SP.ac_text(hub, "AC-40") == "Yalnızca onaylılar erişir"     # align from the end
     assert SP.ac_text(hub, "AC-39") == "" and SP.ac_text(hub, "AC-99") == ""
     SP.ensure_state(hub)["acs"]["AC-42"]["text"] = "elle düzeltildi"
-    SP.ensure_state(hub)                                                       # tekrar çağrı sicili ezmez
+    SP.ensure_state(hub)                                                       # a repeated call does not overwrite the registry
     assert SP.ac_text(hub, "AC-42") == "elle düzeltildi"
 
 
-def test_gorev_isteminde_kriter_metinleri_sunucudan_gelir(hub, tmp_project):
+def test_task_prompt_criteria_texts_come_from_the_server(hub, tmp_project):
     from server.runs import PipelineRun, StepRecord
     from server.steps.tasks import TaskHandler
     from server import pipeline as P
@@ -205,7 +205,7 @@ def test_gorev_isteminde_kriter_metinleri_sunucudan_gelir(hub, tmp_project):
     assert "AC-42: Etkinlik arşivlenince sohbet salt-okunur olur." in prompt and "AC-99: (metin kayıtlı değil" in prompt
 
 
-def test_ac_lookup_ve_endpoint(client, hub):
+def test_ac_lookup_and_endpoint(client, hub):
     hub.sprint_state = {}
     hub.jira_issues["S1"] = {"id": "S1", "key": "DEV-31", "order": 31, "kind": "story", "issue_type": "STORY", "status": "BACKLOG", "title": "Sohbet",
                              "ac_refs": ["AC-41", "AC-42"], "acceptance_criteria": ["Hatırlatma 24 saat önce", "Arşivde salt-okunur"]}
@@ -215,39 +215,39 @@ def test_ac_lookup_ve_endpoint(client, hub):
     assert [c["text"] for c in r] == ["Hatırlatma 24 saat önce", "Arşivde salt-okunur"]
 
 
-async def test_min_tasks_kapasite_tabani_ve_tamamlama(hub):
+async def test_min_tasks_capacity_floor_and_top_up(hub):
     from server import sprint_flow as SPF
     await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 16, "min_tasks": 12}})
     assert SP.cfg(hub)["min_tasks"] == 12 and SP.cfg(hub)["max_tasks"] == 16
     st = SP.ensure_state(hub)
-    for n in (1, 2, 3):                                                                 # hız düşük: sprintte 3 iş bitti
+    for n in (1, 2, 3):                                                                 # velocity is low: 3 tasks finished in the sprint
         sp = SP.new_sprint(hub, n, "g")
         sp["status"], sp["metrics"], sp["completed_issue_ids"] = "CLOSED", {"x": 1}, ["a", "b", "c"]
     cap, why = SP.capacity(hub)
-    assert cap == 12 and "min_tasks" in why                                             # hız kapasitesi 4 olurdu: taban 12
+    assert cap == 12 and "min_tasks" in why                                             # velocity capacity would be 4: floor is 12
     for k in range(20):
         _issue(hub, f"F{k}", 30 + k, f"Özellik {k}", work_type="FEATURE")
     SP.ensure_state(hub)["meeting_commitments"]["4"] = {"items": ["F0", "F1"], "out_of_scope": []}
     chosen, _ = SPF._proposal(hub, 4, cap)
-    assert len(chosen) == 12 and [c["id"] for c in chosen][:2] == ["F0", "F1"]            # toplantı 2 seçti: sunucu tabana tamamlar
+    assert len(chosen) == 12 and [c["id"] for c in chosen][:2] == ["F0", "F1"]            # the meeting chose 2: the server tops up to the floor
     await hub.update_settings({"sprint": {"max_tasks": 5, "min_tasks": 9}})
-    assert SP.cfg(hub)["min_tasks"] == 5                                                # taban tavanı aşamaz
+    assert SP.cfg(hub)["min_tasks"] == 5                                                # the floor cannot exceed the ceiling
 
 
-def test_hazir_frontend_isi_backend_yiginin_arkasinda_beklemez(hub):
+def test_ready_frontend_work_does_not_wait_behind_the_backend_pile(hub):
     for k in range(6):
         _issue(hub, f"B{k}", k + 1, f"Backend {k}", work_type="FEATURE")
     for k in range(3):
         _issue(hub, f"U{k}", 40 + k, f"Arayüz {k}", work_type="REFACTOR")
         hub.jira_issues[f"U{k}"]["assignee"] = "FRONTEND_DEV"
     chosen, _ = SP.select_items(hub, 6, 1)
-    assert len(chosen) == 6 and sum(1 for c in chosen if c["assignee"] == "FRONTEND_DEV") == 2         # ui_min_tasks varsayılanı 2
+    assert len(chosen) == 6 and sum(1 for c in chosen if c["assignee"] == "FRONTEND_DEV") == 2         # ui_min_tasks defaults to 2
     hub.jira_issues["B0"]["priority"] = "P0"
     chosen, _ = SP.select_items(hub, 6, 1)
-    assert "B0" in {c["id"] for c in chosen}                                                            # P0 işi yerinden edilmez
+    assert "B0" in {c["id"] for c in chosen}                                                            # P0 work is not displaced
 
 
-def test_frontend_isi_yoksa_taban_kapasiteyi_bozmaz(hub):
+def test_floor_does_not_break_capacity_when_no_frontend_work(hub):
     for k in range(4):
         _issue(hub, f"B{k}", k + 1, f"Backend {k}", work_type="FEATURE")
     chosen, _ = SP.select_items(hub, 4, 1)

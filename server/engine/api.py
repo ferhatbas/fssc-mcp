@@ -1,8 +1,8 @@
 """
-Koşu API'si (LocalRunsApi) — REST uçları ve MCP araçlarının ortak, motor bağımsız cephesi.
+Runs API (LocalRunsApi) — the common, engine-agnostic facade of the REST endpoints and MCP tools.
 
-Tüm metodlar JSON'a çevrilebilir sözlükler döner; hata durumunda `RunsApiError` fırlatır
-(REST katmanı HTTP koduna, MCP katmanı ToolError'a çevirir).
+All methods return JSON-serializable dicts; on error they raise `RunsApiError`
+(the REST layer maps it to an HTTP code, the MCP layer to a ToolError).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from .. import claude_log as CL
 from ..i18n import translate as tx, N_
 from .mcp_client import McpClientEngine
 from .template import TemplateEngine
-from .errors import RunsApiError  # noqa: F401  (geriye dönük: `from .api import RunsApiError`)
+from .errors import RunsApiError  # noqa: F401  (backward compat: `from .api import RunsApiError`)
 
 
 class LocalRunsApi:
@@ -30,7 +30,7 @@ class LocalRunsApi:
         self.mcp = McpClientEngine(hub)
 
     # ------------------------------------------------------------------
-    # Yardımcılar
+    # Helpers
     # ------------------------------------------------------------------
     def _run(self, run_id: str) -> PipelineRun:
         run = self.hub.runs.get(run_id)
@@ -39,7 +39,7 @@ class LocalRunsApi:
         return run
 
     def _lock(self, run_id: str) -> asyncio.Lock:
-        """G3: aynı koşuya eşzamanlı next_step/submit çağrıları sıralanır (çift teslim yarışı olmaz; ikinci teslim 'sıra uyuşmuyor' alır)."""
+        """G3: concurrent next_step/submit calls on the same run are serialized (no double-delivery race; the second delivery gets 'order mismatch')."""
         locks = self.__dict__.setdefault("_locks", {})
         lock = locks.get(run_id)
         if lock is None:
@@ -48,7 +48,7 @@ class LocalRunsApi:
         return lock
 
     def _spawn_api_driver(self, run: PipelineRun) -> bool:
-        """`execution_driver=api` ise koşuyu sunucu içi API sürücüsü yürütür (MCP istemcisi gerekmez)."""
+        """If `execution_driver=api`, the in-server API driver runs the run (no MCP client needed)."""
         from . import api_driver
         return api_driver.spawn(self, run)
 
@@ -56,7 +56,7 @@ class LocalRunsApi:
         pid = project_id or self.hub.active_project_id
         proj = self.hub.projects.get(pid)
         if proj is None:
-            # Ad ile de eşleştir (kullanıcı 'demo-app projesi' der)
+            # Match by name too (the user says 'demo-app project')
             for p in self.hub.projects.values():
                 if str(p.get("name", "")).lower() == str(pid).lower():
                     proj = p
@@ -70,7 +70,7 @@ class LocalRunsApi:
             await self.hub.mark_client_seen(client["name"], client.get("version", ""))
 
     # ------------------------------------------------------------------
-    # Koşu yaşam döngüsü
+    # Run lifecycle
     # ------------------------------------------------------------------
     async def start_run(
         self,
@@ -89,11 +89,11 @@ class LocalRunsApi:
         proj = self._resolve_project(project_id)
         pid = proj["id"]
 
-        # Koşu, aktif proje bağlamında çalışır (Jira/olaylar aktif projeye yazılır)
+        # The run works in the active project context (Jira/events are written to the active project)
         if pid != hub.active_project_id:
             await hub.switch_project(pid)
 
-        # Sprint kipi: sabit adım listesi yoktur; seçim verilmediyse yükleme tabanlı dinamik koşu başlar (F3)
+        # Sprint mode: there is no fixed step list; if no selection is given, an upload-based dynamic run starts (F3)
         from .. import sprint as SP
         if not steps and SP.enabled(hub):
             return await self.start_sprint_run(project_id=pid, engine=engine, custom_prompt=custom_prompt, step_by_step=step_by_step,
@@ -114,7 +114,7 @@ class LocalRunsApi:
         engine = (engine or hub.get_settings().get("execution_engine") or "mcp_client").lower()
         if engine not in ENGINES:
             raise RunsApiError(tx("Bilinmeyen motor: {engine}", engine=engine), 400, engines=list(ENGINES))
-        # Açıkça verilmediyse hub'ın adım-adım bayrağı (onay modundan türetilir; AUTO_ALL bunu artık değiştirmez)
+        # If not given explicitly, the hub's step-by-step flag (derived from the approval mode; AUTO_ALL no longer changes it)
         sbs = hub.step_by_step_mode if step_by_step is None else bool(step_by_step)
         if sbs:
             hub.step_by_step_mode = True
@@ -162,7 +162,7 @@ class LocalRunsApi:
             if self._spawn_api_driver(run):
                 message = tx("Koşu kuyruğa alındı; API sürücüsü (model API'si) adımları üretiyor.")
         if SP.enabled(hub):
-            # Sprint kipi açıkken sabit adım listesi yalnızca API ile (kuru koşu, tek madde) kullanılabilir; pano düğmesi gizlidir
+            # With sprint mode on, a fixed step list can only be used via the API (dry run, single item); the dashboard button is hidden
             message = f"{message} | " + tx("UYARI: sprint kipi açık; sabit adım listesiyle başlatılan bu koşu sprint akışını (yükleme → plan → taahhüt) atlar.")
         return {"status": "STARTED", "run": run.to_dict(), "message": message}
 
@@ -178,9 +178,9 @@ class LocalRunsApi:
         with_intake: Optional[bool] = None,
         _discard_confirmed: bool = False,
     ) -> Dict[str, Any]:
-        """Sprint kipi koşusu: bekleyen yüklemeleri değerlendirir (PM → ARCHITECT) ve sprint planıyla sürer. Tek koşu kuralı geçerlidir.
-        Terk edilmiş koşu varsa yenisi kurulmaz, o kaldığı adımdan sürer (`force_new` ile baştan başlanır). `with_intake` verilmezse
-        değerlendirme yalnızca bekleyen yükleme varken ya da iş planı henüz yokken eklenir."""
+        """Sprint-mode run: evaluates the pending uploads (PM → ARCHITECT) and continues with the sprint plan. The single-run rule applies.
+        If there is an abandoned run no new one is created, it continues from where it left off (restart from scratch with `force_new`). If `with_intake` is not given,
+        the evaluation is added only when there is a pending upload or the work plan does not exist yet."""
         from .. import sprint as SP
         from .. import sprint_flow as SPF
         hub = self.hub
@@ -189,7 +189,7 @@ class LocalRunsApi:
         pid = proj["id"]
         if pid != hub.active_project_id:
             await hub.switch_project(pid)
-        await SPF.resume_if_budget_allows(hub)       # bütçe artırıldıysa PAUSED proje yeni koşuyla sürer
+        await SPF.resume_if_budget_allows(hub)       # if the budget was raised, the PAUSED project continues with a new run
         if force_new:
             self._guard_discard(pid, "sprint", _discard_confirmed)
         existing = hub.active_run_for(pid)
@@ -211,7 +211,7 @@ class LocalRunsApi:
         if engine == "mcp_client":
             from .. import driver as DRV
             if force_new:
-                for old in DRV.abandoned_runs(hub, pid, mode="sprint"):      # "baştan başlat": terk edilmişler de bırakılır
+                for old in DRV.abandoned_runs(hub, pid, mode="sprint"):      # "restart from scratch": abandoned ones are dropped too
                     old.finish("CANCELLED", reason="force_new")
                     await P.publish_run(hub, old)
             else:
@@ -242,7 +242,7 @@ class LocalRunsApi:
         return {"status": "STARTED", "run": run.to_dict(), "message": message}
 
     # ------------------------------------------------------------------
-    # Claude Desktop sürücüsü (F5): runner araçları
+    # Claude Desktop driver (F5): runner tools
     # ------------------------------------------------------------------
     async def claim_work(self, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         from .. import driver as DRV
@@ -276,7 +276,7 @@ class LocalRunsApi:
         return {"questions": qs, "open_blocking": [q["id"] for q in M.open_blocking(self.hub)]}
 
     async def answer_question(self, question_id: str, answer: str) -> Dict[str, Any]:
-        """Yönetici cevabı (yalnızca engelleyici OLMAYAN sorular). Teknoloji/dış eylem sorusu dashboard'dan cevaplanır: bir ajan yöneticinin yerine geçemez."""
+        """Manager answer (only for NON-blocking questions). Technology/external-action questions are answered from the dashboard: an agent cannot stand in for the manager."""
         from .. import meetings as M
         q = next((x for x in M.all_questions(self.hub) if x["id"] == question_id), None)
         if q is None:
@@ -295,25 +295,25 @@ class LocalRunsApi:
 
     async def add_manager_input(self, text: str, title: str = "Yönetici girdisi", client_name: str = "Yönetici", urgent: bool = False,
                                 client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-        """Yöneticinin sohbetten kasaya not bırakması: yükleme sayılır, değerlendirmeyi kuyruğa alır ve işi başlatır (§11.2)."""
+        """The manager leaving a note in the vault from chat: counts as an upload, queues the evaluation and starts the work (§11.2)."""
         from .. import sprint as SP
         await self.client_seen(client)
         text = str(text or "").strip()
         if not text:
             raise RunsApiError(tx("Not boş olamaz."), 400)
-        title = tx("Yönetici girdisi") if title == "Yönetici girdisi" else title       # çağıranlar Türkçe varsayılanı geçer: proje diline çevrilir
+        title = tx("Yönetici girdisi") if title == "Yönetici girdisi" else title       # callers pass the Turkish default: translated to the project language
         client_name = tx("Yönetici") if client_name == "Yönetici" else client_name
         spec = await self.hub.add_uploaded_spec({"title": title or tx("Yönetici girdisi"), "client_name": client_name or tx("Yönetici"), "meeting_notes": text, "files": []})
         if not SP.enabled(self.hub):
             return {"status": "STORED", "spec": spec, "message": tx("Not kasaya eklendi (sprint kipi kapalı: iş otomatik başlamaz).")}
         pending = await self.hub.queue_intake(spec["id"])
         from .. import sprint_flow as SPF
-        task = await SPF.create_manager_task(self.hub, text, spec["id"], urgent=bool(urgent))        # kısa girdi doğrudan iş olur (panoda hemen görünür)
+        task = await SPF.create_manager_task(self.hub, text, spec["id"], urgent=bool(urgent))        # a short input becomes a task directly (visible on the dashboard immediately)
         started = await self.start_sprint_run(project_id=self.hub.active_project_id, client=client)
         adhoc = None
         if urgent:
             from .. import sprint_flow as SPF
-            adhoc = await SPF.schedule_adhoc(self.hub, text, spec["id"])     # G3 (§8.4): süren sprintte acil girdi toplantısı
+            adhoc = await SPF.schedule_adhoc(self.hub, text, spec["id"])     # G3 (§8.4): urgent input meeting in the running sprint
         return {"status": "QUEUED", "spec": spec, "pending_intake": pending, "task": task, "run_status": started.get("status"),
                 "run_id": (started.get("run") or {}).get("run_id"), "urgent": bool(urgent), "adhoc": adhoc,
                 "message": ((tx("Not kasaya eklendi; süren sprintte acil girdi (adhoc) toplantısı açıldı: başlamamış işler yer değiştirebilir.")
@@ -336,7 +336,7 @@ class LocalRunsApi:
         res = await self.mcp.next_step(run, client)
         await MA.log_call(self.hub, "get_next_step", run, client, result=res.get("status"), order=res.get("order"),
                           agent_id=res.get("agent_id"), title=(res.get("title") or res.get("message") or "")[:120])
-        # G2: sunucunun Claude'a verdiği TAM yanıt (rol promptu, bağlam, sözleşme, display_md) günlüğe
+        # G2: the FULL response the server gives Claude (role prompt, context, contract, display_md) goes to the log
         await CL.record(self.hub, direction="to_claude", tool="get_next_step", run_id=run.run_id, order=res.get("order"), agent_id=res.get("agent_id"),
                         kind=res.get("kind"), client=client, status=res.get("status"), result=res,
                         collapse=res.get("status") in ("WAITING_APPROVAL", "PAUSED", "BLOCKED", "SESSION_BOUNDARY"))
@@ -360,7 +360,7 @@ class LocalRunsApi:
         verification = (res.get("verification") or {}).get("status")
         await MA.log_call(self.hub, "submit_step_result", run, client, result=res.get("status"), order=int(order),
                           title=" · ".join(x for x in (tx("doğrulama {v}", v=verification) if verification else "", str(res.get("message") or "")[:100]) if x))
-        # G2: Claude'un gönderdiği HAM teslim ve sunucunun tam yanıtı günlüğe
+        # G2: the RAW delivery Claude sent and the server's full response go to the log
         step = run.current_step
         await CL.record(self.hub, direction="to_server", tool="submit_step_result", run_id=run.run_id, order=int(order),
                         agent_id=(step.role if step else None), kind=(step.kind if step else None), client=client, status=res.get("status"),
@@ -374,7 +374,7 @@ class LocalRunsApi:
             return await self._wait_plan_choice(run_id, timeout_s)
         run = self._run(run_id)
         if run.engine == "template":
-            # Şablon motoru onayı kendisi bekler; istemciye yalnızca durum bildir
+            # The template engine waits for approval itself; only report the status to the client
             return {"status": run.status, "run_id": run.run_id, "message": tx("Şablon motoru koşusu.")}
         res = await self.mcp.poll_approval(run, timeout_s, client)
         await MA.log_call(self.hub, "wait_for_approval", run, client, result=res.get("status"), order=res.get("order") or res.get("next_order"))
@@ -421,7 +421,7 @@ class LocalRunsApi:
         return {"status": "OK", "run_id": run.run_id, "agent_id": agent_id}
 
     async def pause_run(self, run_id: str, reason: str = "user") -> Dict[str, Any]:
-        """Koşuyu duraklatır: istemciye yeni adım verilmez; süren adımın teslimi kabul edilir, sonra bekler."""
+        """Pauses the run: no new step is given to the client; the in-flight step's delivery is accepted, then it waits."""
         run = self._run(run_id)
         if run.is_terminal:
             raise RunsApiError(tx("Koşu zaten sonlanmış: {status}", status=run.status), 409)
@@ -433,8 +433,8 @@ class LocalRunsApi:
         return {"status": "PAUSED", "run": run.to_dict()}
 
     async def skip_step(self, run_id: str, order: int, reason: str = "") -> Dict[str, Any]:
-        """Yönetici müdahalesi: henüz teslim edilmemiş bir adımı (bekleyen ya da süren) atlar. Jira maddesi BACKLOG'a döner (silinmez);
-        adım süren adımsa imleç sonraki adıma geçer. Teslim edilmiş (DONE) adım atlanamaz."""
+        """Manager intervention: skips a step that has not been delivered yet (pending or in flight). The Jira item returns to BACKLOG (not deleted);
+        if it is the in-flight step the cursor moves to the next step. A delivered (DONE) step cannot be skipped."""
         run = self._run(run_id)
         if run.is_terminal:
             raise RunsApiError(tx("Koşu zaten sonlanmış: {status}", status=run.status), 409)
@@ -464,7 +464,7 @@ class LocalRunsApi:
     async def resume_run(self, run_id: str) -> Dict[str, Any]:
         run = self._run(run_id)
         if run.status == "ABANDONED":
-            # Terk edilmiş koşu (sunucu yeniden başladı / istemci koptu): kaldığı adımdan canlanır; diğer terk edilmişler iptal olur
+            # Abandoned run (server restarted / client dropped): revived from where it left off; other abandoned ones are cancelled
             from .. import driver as DRV
             await DRV.resume_abandoned(self.hub, self, run.project_id, mode=run.mode, prefer=run)
             self._spawn_api_driver(run)
@@ -480,8 +480,8 @@ class LocalRunsApi:
         return {"status": "RESUMED", "run": run.to_dict()}
 
     def _guard_discard(self, pid: str, mode: str, confirmed: bool) -> None:
-        """`force_new` ilerlemiş (en az bir adımı biten) koşuyu çöpe atar. Uzun süre önce başlamış bir koşunun yanlışlıkla/yapay zekâ tarafından silinmesini önlemek için
-        bu yalnızca panodaki iki aşamalı onayla (proje adını yazma → `restart_fresh`) yapılır; MCP aracı ve düz REST çağrısı reddedilir (409)."""
+        """`force_new` discards a run that has progressed (at least one step finished). To prevent a long-running run from being deleted by mistake/by an AI,
+        this is done only with the two-stage confirmation on the dashboard (typing the project name → `restart_fresh`); the MCP tool and a plain REST call are rejected (409)."""
         if confirmed:
             return
         from .. import driver as DRV
@@ -494,7 +494,7 @@ class LocalRunsApi:
                 done_steps=DRV._done_steps(worst), total_steps=len(worst.steps))
 
     async def restart_fresh(self, run_id: str, confirm_name: str) -> Dict[str, Any]:
-        """Panodaki iki aşamalı onaydan sonra: koşuyu bırakır ve yenisini kurar. `confirm_name` koşunun projesinin adıyla birebir eşleşmelidir."""
+        """After the two-stage confirmation on the dashboard: drops the run and creates a new one. `confirm_name` must match the run's project name exactly."""
         run = self._run(run_id)
         proj = self.hub.projects.get(run.project_id) or {}
         name = str(proj.get("name") or run.project_id)
@@ -507,7 +507,7 @@ class LocalRunsApi:
     async def cancel_run(self, run_id: str, reason: str = "user") -> Dict[str, Any]:
         run = self._run(run_id)
         if run.status == "ABANDONED":
-            # Terk edilmiş koşu açıkça bırakılır: bir daha canlandırılamaz (get_next_step / claim_work onu seçmez)
+            # An abandoned run is explicitly dropped: it cannot be revived again (get_next_step / claim_work does not pick it)
             await P.finalize_run(self.hub, run, status="CANCELLED", reason=reason)
             return {"status": "CANCELLED", "run": run.to_dict()}
         if run.is_terminal:
@@ -527,7 +527,7 @@ class LocalRunsApi:
         return {"run": self._run(run_id).to_dict()}
 
     # ------------------------------------------------------------------
-    # Müzakere (Deliberation) — MCP istemcisi turları kendisi üretir
+    # Deliberation — the MCP client produces the turns itself
     # ------------------------------------------------------------------
     async def open_deliberation(self, spec_id: str = "", title: str = "", client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         await self.client_seen(client)
@@ -569,7 +569,7 @@ class LocalRunsApi:
         return {"status": "OK", "message": msg, "proposals": self.hub.deliberation_engine.active_session.proposals if self.hub.deliberation_engine.active_session else []}
 
     async def choose_plan(self, session_id: str, plan_id: str, chosen_by: str = "USER", apply: str = "now") -> Dict[str, Any]:
-        """Yönetici onayı = nihai karar. `apply`: 'now' (varsayılan: karar işi çalışan sprinte hemen alınır, geçerli adımdan sonra), 'next' (sıradaki planlamaya girer), 'none' (yalnızca karar kaydı)."""
+        """Manager approval = final decision. `apply`: 'now' (default: the decision work is taken into the running sprint immediately, after the current step), 'next' (enters the next planning), 'none' (decision record only)."""
         try:
             session = await self.hub.deliberation_engine.approve(session_id, plan_id, chosen_by)
         except ValueError as e:
@@ -582,7 +582,7 @@ class LocalRunsApi:
         return {"status": "CONSENSUS_REACHED", "session": session, "task": task}
 
     async def _decision_task(self, session: Dict[str, Any], apply: str = "now") -> Optional[Dict[str, Any]]:
-        """Onaylı kararı rol bazlı görevlere bölecek ARCHITECT görevini açar (karar önceliklidir: `apply=now` ise geçerli adımdan hemen sonra çalışır)."""
+        """Opens the ARCHITECT task that splits the approved decision into role-based tasks (the decision takes precedence: with `apply=now` it runs right after the current step)."""
         from .. import sprint_flow as SPF
         session_id = session.get("session_id") or ""
         cs = session.get("consensus_summary") or {}
@@ -603,7 +603,7 @@ class LocalRunsApi:
         return task
 
     async def split_decision(self, session_id: str, apply: str = "now") -> Dict[str, Any]:
-        """Onaylanmış (CONSENSUS_REACHED) bir kararı, eski tek görevli uygulama yerine rol bazlı görevlere bölen mimar adımıyla yeniden uygular."""
+        """Re-applies an approved (CONSENSUS_REACHED) decision via the architect step that splits it into role-based tasks, instead of the old single-task application."""
         session = self.hub.deliberation_engine.get_session_dict(session_id)
         if session is None:
             raise RunsApiError(tx("Oturum bulunamadı."), 404)
@@ -632,7 +632,7 @@ class LocalRunsApi:
 
 
 def _with_schedule_hint(fn):
-    """`start_run` yanıtına (başarılıysa) koşu bekçisi ipucu ekler: yapay zekâ ilk yanıtta zamanlanmış görevi kurması gerektiğini görür."""
+    """Adds a run-watchdog hint to the `start_run` response (if successful): the AI sees in the first response that it should create the scheduled task."""
     import functools
 
     @functools.wraps(fn)

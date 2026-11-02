@@ -1,6 +1,6 @@
-"""G5 — Jira+: madde modeli (tip/etiket/bileşen/tahmin/son tarih), alan geçmişi, yumuşak silme/geri alma, yorum, bağ (ters bağ), ek,
-Kanban taşıma (durum + sütun sırası), toplu işlem, JQL benzeri sorgu, kayıtlı süzgeçler, zaman çizelgesi ("neden bu durumda"), kanıt, sprint panosu;
-sunucu tarafı planlama silinmiş maddeyi görmez."""
+"""G5 — Jira+: item model (type/label/component/estimate/due date), field history, soft delete/restore, comments, links (reverse link), attachments,
+Kanban move (status + column order), bulk actions, JQL-like query, saved filters, timeline ("why is it in this state"), evidence, sprint board;
+server-side planning does not see a deleted item."""
 
 import os
 
@@ -19,7 +19,7 @@ async def _task(hub, title="İş", **kw):
 
 
 # ---------------------------------------------------------------------------
-# Düzenleme ve alan geçmişi
+# Editing and field history
 # ---------------------------------------------------------------------------
 async def test_edit_issue_validates_fields_and_records_history(client, hub):
     t = await _task(hub, "Ödeme API")
@@ -32,21 +32,21 @@ async def test_edit_issue_validates_fields_and_records_history(client, hub):
     fields = [h["field"] for h in i["history"]]
     assert {"labels", "components", "estimate", "due", "priority", "issue_type", "watchers"} <= set(fields)
     assert any(a["action"] == "FIELD_CHANGED" and "priority" in a["notes"] for a in i["audit_trail"])
-    # doğrulama hataları
+    # validation errors
     assert client.patch(f"/api/jira/issues/{t['id']}", json={"due": "1 Kasım"}).status_code == 400
     assert client.patch(f"/api/jira/issues/{t['id']}", json={"issue_type": "WISH"}).status_code == 400
     assert client.patch(f"/api/jira/issues/{t['id']}", json={"estimate": "XXL"}).status_code == 400
     assert client.patch(f"/api/jira/issues/{t['id']}", json={"parent_id": t["id"]}).status_code == 400
     assert client.patch("/api/jira/issues/JIRA-999", json={"title": "x"}).status_code == 404
-    # ebeveyn döngüsü: A'nın ebeveyni B ise B'nin ebeveyni A olamaz
+    # parent cycle: if A's parent is B, B's parent cannot be A
     u = await _task(hub, "Alt iş")
     assert client.patch(f"/api/jira/issues/{u['id']}", json={"parent_id": t["id"]}).status_code == 200
     assert client.patch(f"/api/jira/issues/{t['id']}", json={"parent_id": u["id"]}).status_code == 400
-    # değişiklik yoksa geçmiş büyümez
+    # history does not grow if nothing changed
     before = len(hub.jira_issues[t["id"]]["history"])
     assert client.patch(f"/api/jira/issues/{t['id']}", json={"priority": "P0"}).status_code == 200
     assert len(hub.jira_issues[t["id"]]["history"]) == before
-    # tip değişince kind eşlenir (sunucu planlaması)
+    # when the type changes, kind is mapped (server-side planning)
     client.patch(f"/api/jira/issues/{t['id']}", json={"issue_type": "STORY"})
     assert hub.jira_issues[t["id"]]["kind"] == "story"
 
@@ -60,15 +60,15 @@ async def test_soft_delete_restore_and_server_consumers_ignore_deleted(client, h
     assert t["id"] not in {i["id"] for i in JP.query(hub, "type = TASK")}
     assert t["id"] in {i["id"] for i in JP.query(hub, "deleted = true")}
     assert t["id"] in {i["id"] for i in JP.query(hub, "type = TASK", include_deleted=True)}
-    assert client.patch(f"/api/jira/issues/{t['id']}", json={"title": "x"}).status_code == 409        # silinmiş madde düzenlenemez
+    assert client.patch(f"/api/jira/issues/{t['id']}", json={"title": "x"}).status_code == 409        # a deleted item cannot be edited
     assert client.post(f"/api/jira/issues/{t['id']}/move", json={"status": "DONE"}).status_code == 409
     assert client.post(f"/api/jira/issues/{t['id']}/restore").status_code == 200
     assert hub.jira_issues[t["id"]]["deleted"] is None and DRV._open_work(hub) is True
     assert [a["action"] for a in hub.jira_issues[t["id"]]["audit_trail"][-2:]] == ["DELETED", "RESTORED"]
-    # başlamış iş silinemez
+    # started work cannot be deleted
     hub.jira_issues[t["id"]]["status"] = "IN_PROGRESS"
     assert client.delete(f"/api/jira/issues/{t['id']}").status_code == 409
-    # süren sprintin taahhüdündeki iş silinemez
+    # work in the commitment of a running sprint cannot be deleted
     hub.jira_issues[t["id"]]["status"] = "BACKLOG"
     hub.jira_issues[t["id"]]["sprint"] = 1
     sp = SP.new_sprint(hub, 1, "Hedef")
@@ -77,7 +77,7 @@ async def test_soft_delete_restore_and_server_consumers_ignore_deleted(client, h
 
 
 # ---------------------------------------------------------------------------
-# Yorum, bağ, ek
+# Comments, links, attachments
 # ---------------------------------------------------------------------------
 async def test_comments_links_and_attachments(client, hub):
     a = await _task(hub, "A")
@@ -90,31 +90,31 @@ async def test_comments_links_and_attachments(client, hub):
     assert client.delete(f"/api/jira/issues/{a['id']}/comments/{c['id']}").status_code == 200
     assert [x["id"] for x in hub.jira_issues[a["id"]]["comments"]] == [ag["id"]]
     assert client.delete(f"/api/jira/issues/{a['id']}/comments/cm-yok").status_code == 404
-    # bağ: A blocks B → B is_blocked_by A
+    # link: A blocks B → B is_blocked_by A
     res = client.post(f"/api/jira/issues/{a['id']}/links", json={"type": "blocks", "target": b["id"]})
     assert res.status_code == 200 and res.json()["link"]["type"] == "blocks"
     assert [(x["type"], x["target"]) for x in hub.jira_issues[b["id"]]["links"]] == [("is_blocked_by", a["id"])]
-    assert client.post(f"/api/jira/issues/{a['id']}/links", json={"type": "blocks", "target": b["id"]}).status_code == 200    # tekrar eklenmez
+    assert client.post(f"/api/jira/issues/{a['id']}/links", json={"type": "blocks", "target": b["id"]}).status_code == 200    # not added again
     assert len(hub.jira_issues[a["id"]]["links"]) == 1
     assert client.post(f"/api/jira/issues/{a['id']}/links", json={"type": "blocks", "target": a["id"]}).status_code == 400
     assert client.post(f"/api/jira/issues/{a['id']}/links", json={"type": "loves", "target": b["id"]}).status_code == 400
     assert client.post(f"/api/jira/issues/{a['id']}/links", json={"type": "relates", "target": "JIRA-999"}).status_code == 404
     assert client.delete(f"/api/jira/issues/{a['id']}/links/blocks/{b['id']}").status_code == 200
     assert hub.jira_issues[a["id"]]["links"] == [] and hub.jira_issues[b["id"]]["links"] == []
-    # ek
+    # attachment
     att = client.post(f"/api/jira/issues/{a['id']}/attachments", json={"path": ".fs-workspace/e2e/screenshots/login.png"}).json()["attachment"]
     assert att["name"] == "login.png" and att["id"].startswith("att-")
     assert client.post(f"/api/jira/issues/{a['id']}/attachments", json={"path": "../../etc/passwd"}).status_code == 400
     assert client.post(f"/api/jira/issues/{a['id']}/attachments", json={}).status_code == 400
     assert client.delete(f"/api/jira/issues/{a['id']}/attachments/{att['id']}").status_code == 200
     assert hub.jira_issues[a["id"]]["attachments"] == []
-    # eski dize ekler sözlüğe çevrilir
+    # an old string attachment is converted to a dict
     hub.jira_issues[a["id"]]["attachments"] = ["docs/x.md"]
     assert JP.get(hub, a["id"])["attachments"][0]["name"] == "x.md"
 
 
 # ---------------------------------------------------------------------------
-# Kanban taşıma ve toplu işlem
+# Kanban move and bulk actions
 # ---------------------------------------------------------------------------
 async def test_kanban_move_sets_status_and_column_rank(client, hub):
     a = await _task(hub, "A")
@@ -124,9 +124,9 @@ async def test_kanban_move_sets_status_and_column_rank(client, hub):
     assert res.status_code == 200 and res.json()["issue"]["status"] == "IN_PROGRESS" and res.json()["issue"]["board_rank"] == 0
     client.post(f"/api/jira/issues/{c['id']}/move", json={"status": "IN_PROGRESS", "index": 0})
     assert (hub.jira_issues[c["id"]]["board_rank"], hub.jira_issues[b["id"]]["board_rank"]) == (0, 1)
-    client.post(f"/api/jira/issues/{a['id']}/move", json={"status": "IN_PROGRESS"})                       # index yok → sona
+    client.post(f"/api/jira/issues/{a['id']}/move", json={"status": "IN_PROGRESS"})                       # no index → to the end
     assert hub.jira_issues[a["id"]]["board_rank"] == 2
-    client.post(f"/api/jira/issues/{a['id']}/move", json={"status": "IN_PROGRESS", "index": 0})           # aynı sütunda yeniden sıralama
+    client.post(f"/api/jira/issues/{a['id']}/move", json={"status": "IN_PROGRESS", "index": 0})           # reordering within the same column
     assert [hub.jira_issues[i]["board_rank"] for i in (a["id"], c["id"], b["id"])] == [0, 1, 2]
     assert hub.jira_issues[a["id"]]["audit_trail"][-1]["action"] == "REORDERED"
     assert any(a_["action"] == "MANUAL_STATUS" for a_ in hub.jira_issues[b["id"]]["audit_trail"])
@@ -134,7 +134,7 @@ async def test_kanban_move_sets_status_and_column_rank(client, hub):
     done = client.post(f"/api/jira/issues/{b['id']}/move", json={"status": "DONE"}).json()["issue"]
     assert done["status"] == "DONE" and done["audit_trail"][-1]["action"] == "STATUS_OVERRIDE"
     assert client.post(f"/api/jira/issues/{b['id']}/move", json={"status": "SOMEWHERE"}).status_code == 400
-    # kapatılmış sprintin maddesi taşınamaz
+    # an item of a closed sprint cannot be moved
     sp = SP.new_sprint(hub, 1, "Hedef")
     SP.set_sprint_status(hub, sp, "CLOSED")
     hub.jira_issues[c["id"]]["closed_in_sprint"] = 1
@@ -161,7 +161,7 @@ async def test_bulk_actions_report_per_item_results(client, hub):
 
 
 # ---------------------------------------------------------------------------
-# JQL benzeri sorgu ve kayıtlı süzgeçler
+# JQL-like query and saved filters
 # ---------------------------------------------------------------------------
 def test_query_language_parses_matches_and_sorts():
     issues = [
@@ -203,16 +203,16 @@ async def test_query_endpoint_and_saved_filters(client, hub):
     assert client.post("/api/jira/filters", json={"name": "API işleri", "q": "label = api"}).status_code == 200
     assert client.post("/api/jira/filters", json={"name": "Bozuk", "q": "colour = red"}).status_code == 400
     assert client.post("/api/jira/filters", json={"name": "", "q": "label = api"}).status_code == 400
-    client.post("/api/jira/filters", json={"name": "API işleri", "q": "label = api order by priority"})                      # aynı ad: üzerine yazar
+    client.post("/api/jira/filters", json={"name": "API işleri", "q": "label = api order by priority"})                      # same name: overwrites
     lst = client.get("/api/jira/filters").json()
     assert [f["name"] for f in lst["filters"]] == ["API işleri"] and lst["filters"][0]["q"].endswith("order by priority") and "label" in lst["fields"]
-    assert hub.get_settings()["jira_filters"][0]["name"] == "API işleri"                                                      # ayarlarda kalıcı
+    assert hub.get_settings()["jira_filters"][0]["name"] == "API işleri"                                                      # persisted in the settings
     assert client.delete("/api/jira/filters/API%20i%C5%9Fleri").status_code == 200 and client.get("/api/jira/filters").json()["filters"] == []
     assert client.delete("/api/jira/filters/yok").status_code == 404
 
 
 # ---------------------------------------------------------------------------
-# Zaman çizelgesi, kanıt
+# Timeline, evidence
 # ---------------------------------------------------------------------------
 async def test_timeline_and_evidence_merge_history_audit_comments_and_steps(client, hub, tmp_project):
     t = await _task(hub, "Ödeme API", ac_refs=["AC-1", "AC-2"], acceptance_criteria=["Ödeme alınır", "Hata döner"])
@@ -233,7 +233,7 @@ async def test_timeline_and_evidence_merge_history_audit_comments_and_steps(clie
     assert tl["why"].startswith("DONE: APPROVED") and "Yönetici onayladı" in tl["why"] and "PM" in tl["why"]
     step = next(e for e in tl["entries"] if e["kind"] == "step")
     assert step["commit"] == "abc1234" and step["verification"] == "PASSED" and step["run_id"] == run.run_id
-    # kanıt: adım/commit/doğrulama/DoD/AC kapsama (test dosyası AC-1'i anar; junit yok → anma temelli)
+    # evidence: step/commit/verification/DoD/AC coverage (the test file mentions AC-1; no junit → mention-based)
     os.makedirs(os.path.join(tmp_project, "tests"), exist_ok=True)
     open(os.path.join(tmp_project, "tests", "test_payment.py"), "w", encoding="utf-8").write("# AC-1\ndef test_ac1_payment():\n    assert True\n")
     ev = client.get(f"/api/jira/issues/{t['id']}/evidence").json()
@@ -242,7 +242,7 @@ async def test_timeline_and_evidence_merge_history_audit_comments_and_steps(clie
     assert ev["ac_coverage"]["total"] == 2 and ev["ac_coverage"]["covered"] == 1 and ev["ac_coverage"]["basis"] == "mentions"
     assert {k: ev["ac_coverage"]["items"][0][k] for k in ("ac", "evidence")} == {"ac": "AC-1", "evidence": ["tests/test_payment.py"]} and ev["ac_coverage"]["items"][1]["evidence"] == []
     assert client.get("/api/jira/issues/JIRA-999/timeline").status_code == 404
-    # yönetici panoda taşıdıysa "neden" alan geçmişinden gelir
+    # if the manager moved it on the board, the "why" comes from the field history
     u = await _task(hub, "B")
     client.post(f"/api/jira/issues/{u['id']}/move", json={"status": "IN_PROGRESS"})
     why = client.get(f"/api/jira/issues/{u['id']}/timeline").json()["why"]
@@ -250,7 +250,7 @@ async def test_timeline_and_evidence_merge_history_audit_comments_and_steps(clie
 
 
 # ---------------------------------------------------------------------------
-# Sprint panosu
+# Sprint board
 # ---------------------------------------------------------------------------
 async def test_sprint_board_reports_commitment_burndown_velocity_wip_and_goal_edit(client, hub):
     await hub.update_settings({"sprint": {"enabled": True, "wip_limit": 1}})
@@ -276,34 +276,34 @@ async def test_sprint_board_reports_commitment_burndown_velocity_wip_and_goal_ed
     assert [i["id"] for i in cur["items"]] == [a["id"], b["id"]] and cur["proposed"][0]["id"] == a["id"]
     assert board["velocity"] == [{"sprint": 1, "committed": 1, "done": 1}] and board["sprints"][0]["status"] == "CLOSED"
     assert board["pending_commit"] is None and board["wip"] == {"limit": 1, "count": 0, "over": False, "items": []}
-    # hedef düzenleme yalnızca PLANNING
+    # goal editing only in PLANNING
     assert client.patch("/api/sprints/2", json={"goal": "Ödeme ve iade"}).status_code == 200 and SP.get_sprint(hub, 2)["goal"] == "Ödeme ve iade"
     assert client.patch("/api/sprints/2", json={"goal": " "}).status_code == 400 and client.patch("/api/sprints/9", json={"goal": "x"}).status_code == 404
     SP.set_sprint_status(hub, sp, "IN_PROGRESS", started_at="2026-10-12T09:00:00+00:00")
     assert client.patch("/api/sprints/2", json={"goal": "geç"}).status_code == 409
-    # WIP uyarısı: limit 1, iki iş IN_PROGRESS
+    # WIP warning: limit 1, two items IN_PROGRESS
     client.post(f"/api/jira/issues/{b['id']}/move", json={"status": "IN_PROGRESS"})
     client.post(f"/api/jira/issues/{c['id']}/move", json={"status": "IN_PROGRESS"})
     board = client.get("/api/sprints/board").json()
     assert board["wip"]["count"] == 2 and board["wip"]["over"] is True and board["current"]["can"]["edit_goal"] is False
-    # bekleyen taahhüt önerisi ve son tarih
+    # pending commitment proposal and deadline
     hub.pending_step_approval = {"kind": "sprint_commit", "issue_id": "SPRINT-2", "proposed": [{"issue_id": b["id"], "title": "B"}], "summary": "s", "timestamp": "t"}
     sp["commit_deadline"] = "2026-10-12T12:00:00+00:00"
     board = client.get("/api/sprints/board").json()
     assert board["pending_commit"]["sprint"] == 2 and board["pending_commit"]["proposed"][0]["issue_id"] == b["id"]
     assert board["pending_commit"]["deadline"] == "2026-10-12T12:00:00+00:00" and board["current"]["can"]["commit"] is True
     hub.pending_step_approval = None
-    # engelli sprint
+    # blocked sprint
     SP.set_sprint_status(hub, sp, "BLOCKED", blocked={"reason": "BLOCKING_QUESTION", "since": "t", "previous_status": "IN_PROGRESS"})
     board = client.get("/api/sprints/board").json()
     assert board["current"]["can"]["unblock"] is True and board["current"]["blocked"]["reason"] == "BLOCKING_QUESTION"
 
 
-async def test_yanlis_sorumlu_degisikligi_denetim_kaydindan_geri_alinir_dondurulmus_maddede_de(hub, tmp_project):
+async def test_wrong_assignee_change_is_reverted_from_the_audit_log_even_on_a_frozen_item(hub, tmp_project):
     from server import jira_plus as JP
     await hub.update_jira_issue("JIRA-61", {"order": 61, "title": "İş", "kind": "task", "issue_type": "TASK", "status": "DONE", "assignee": "BACKEND_DEV"})
     await hub.update_jira_issue("JIRA-61", {"assignee": "FRONTEND_DEV", "audit_action": "FIELD_CHANGED", "audit_notes": "assignee: 'BACKEND_DEV' → 'FRONTEND_DEV'"})
     out = await JP.correct_assignee(hub, "JIRA-61")
     assert out["assignee"] == "BACKEND_DEV" and hub.jira_issues["JIRA-61"]["audit_trail"][-1]["action"] == "ASSIGNEE_CORRECTED"
     with pytest.raises(ValueError):
-        await JP.correct_assignee(hub, "JIRA-61")                       # son kayıt artık düzeltilmiş: tekrar geri alınmaz
+        await JP.correct_assignee(hub, "JIRA-61")                       # the last record is now corrected: not reverted again

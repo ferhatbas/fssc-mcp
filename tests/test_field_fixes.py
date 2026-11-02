@@ -1,6 +1,6 @@
-"""Saha notlarından (saha notları) hızlı düzeltmeler:
-C1 test girdilerindeki sahte parolalar commit'i durdurup düzeltme turu yemesin; C3 Node projesi için boş Python sanal ortamı kurulmasın;
-D1 PM/ARCHITECT faz teslimi gerekli belgesiz kabul edilmesin."""
+"""Quick fixes from field notes:
+C1 fake passwords in test inputs must not stop the commit and cost a fix round; C3 no empty Python virtual environment for a Node project;
+D1 a PM/ARCHITECT phase delivery must not be accepted without the required documents."""
 
 import asyncio
 import json
@@ -13,7 +13,7 @@ from server import verify as V
 
 
 # ---------------------------------------------------------------------------
-# C1 — test dosyalarındaki atanmış parola/secret yanlış pozitifi
+# C1 — false positive for assigned passwords/secrets in test files
 # ---------------------------------------------------------------------------
 def _write(root, rel, text):
     p = os.path.join(root, *rel.split("/"))
@@ -43,7 +43,7 @@ def test_high_confidence_secrets_are_flagged_even_in_test_files(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# C3 — Node projesi için sanal ortam kurulmaz; Python projesi için kurulur
+# C3 — no virtual environment for a Node project; one is created for a Python project
 # ---------------------------------------------------------------------------
 def test_venv_is_not_created_for_a_project_without_python(tmp_path, monkeypatch):
     calls = []
@@ -51,7 +51,7 @@ def test_venv_is_not_created_for_a_project_without_python(tmp_path, monkeypatch)
     _write(str(tmp_path), "apps/backend/package.json", json.dumps({"scripts": {"test": "jest"}}))
     _write(str(tmp_path), "apps/backend/src/main.ts", "export {};\n")
     res = asyncio.run(V.run_verification(str(tmp_path), {"test": "python -c \"print('ok')\""}, ["apps/backend/src/main.ts"], isolation="venv"))
-    assert calls == [] and res["isolation"] == "none"                                      # boş venv ve "isolation: venv" yok
+    assert calls == [] and res["isolation"] == "none"                                      # an empty venv and no "isolation: venv"
 
 
 def test_venv_is_created_when_the_project_has_python(tmp_path, monkeypatch):
@@ -65,11 +65,11 @@ def test_venv_is_created_when_the_project_has_python(tmp_path, monkeypatch):
     _write(str(py_only), "src/main.py", "print(1)\n")
     calls.clear()
     asyncio.run(V.run_verification(str(py_only), {}, ["src/main.py"], isolation="venv"))
-    assert calls == [str(py_only)]                                                          # yalnızca .py teslimi de Python sayılır
+    assert calls == [str(py_only)]                                                          # a delivery with only .py files counts as Python too
 
 
 # ---------------------------------------------------------------------------
-# D1 — PM / ARCHITECT teslimi gerekli belge olmadan kabul edilmez
+# D1 — a PM / ARCHITECT delivery is not accepted without the required documents
 # ---------------------------------------------------------------------------
 CLIENT = {"name": "claude-code", "version": "2.1"}
 
@@ -94,7 +94,7 @@ def test_pm_delivery_without_the_prd_is_rejected_and_the_step_stays_open(client,
     empty = {"trace_id": rid, "from_agent": "PM", "to_agent": "ARCHITECT", "intent": "SUBMIT_PRD", "status": "SUCCESS", "payload": {"summary": "x"}}
     res = client.post(f"/api/runs/{rid}/steps/{nxt['order']}/result", json={"result_json": json.dumps(empty), "client": CLIENT}).json()
     assert res["status"] == "REJECTED" and "PRD.md" in " ".join(res["validation_errors"])
-    assert hub.runs[rid].current_step.status != "DONE"                                       # sahte teslim adımı bitirmez
+    assert hub.runs[rid].current_step.status != "DONE"                                       # a fake delivery does not finish the step
     ok = client.post(f"/api/runs/{rid}/steps/{nxt['order']}/result", json={"result_json": json.dumps(_template_env(hub, rid)), "client": CLIENT}).json()
     assert ok["status"] in ("NEXT", "RUN_COMPLETE"), ok
 

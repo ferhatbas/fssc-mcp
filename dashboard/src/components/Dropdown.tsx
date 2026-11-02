@@ -3,23 +3,23 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 
 interface DropdownProps {
-  /** Tetikleyici içeriği (simge + kısa ad) */
+  /** Trigger content (icon + short name) */
   label: React.ReactNode;
   title?: string;
-  /** Tetikleyicinin sağında küçük rozet (sayı/durum) */
+  /** Small badge to the right of the trigger (count/status) */
   badge?: React.ReactNode;
-  /** Vurgu: etkin süzgeç, seçili öğe... */
+  /** Highlight: active filter, selected item... */
   active?: boolean;
   align?: 'left' | 'right';
-  /** Panel genişliği (Tailwind sınıfı) */
+  /** Panel width (Tailwind class) */
   panelClass?: string;
   disabled?: boolean;
   children: (close: () => void) => React.ReactNode;
 }
 
 /**
- * Tetikleyici + açılır panel. Panel gövdeye (portal) `position: fixed` olarak basılır: kartların `overflow-hidden` kırpmasına ve
- * `backdrop-filter`/`transform` taşıyan atalarına (sabit konumu bozarlar) takılmaz; dışarı tıklama, Esc, yeniden boyutlanma ve kaydırma ele alınır.
+ * Trigger + dropdown panel. The panel is rendered into the body (portal) as `position: fixed`: it is not caught by cards' `overflow-hidden` clipping
+ * or by ancestors carrying `backdrop-filter`/`transform` (which break fixed positioning); outside click, Esc, resize and scroll are handled.
  */
 export const Dropdown: React.FC<DropdownProps> = ({ label, title, badge, active, align = 'left', panelClass = 'w-64', disabled, children }) => {
   const [open, setOpen] = useState(false);
@@ -105,7 +105,7 @@ interface DropdownItemProps {
   onClick: () => void;
 }
 
-/** Açılır panelde tek seçenek: seçili olan işaretlenir. */
+/** Single option in the dropdown panel: the selected one is marked. */
 export const DropdownItem: React.FC<DropdownItemProps> = ({ icon, label, hint, active, disabled, danger, onClick }) => (
   <button
     type="button"

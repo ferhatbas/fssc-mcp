@@ -1,12 +1,12 @@
 """
-Düz düzendeki projeyi `apps/ devops/ docs/` düzenine taşır (talimat: `medi-gate/meta-repo-setup.md`; yönetici kararı 2026-10-12: tek repo, `demo_project` de taşınır).
+Moves a flat-layout project to the `apps/ devops/ docs/` layout (instruction: `medi-gate/meta-repo-setup.md`; manager decision 2026-10-12: single repo, `demo_project` is moved too).
 
-Ajanlar dosya YAZAR ama taşıyamaz ya da silemez; bu yüzden göç bir SUNUCU eylemidir. Önce kuru plan (`apply=False`), sonra uygulama:
-- git deposunda izlenen girdiler `git mv` ile (geçmiş korunur), izlenmeyenler (node_modules, dist ...) yeniden adlandırılarak taşınır;
-- kayıtlı durumdaki yollar yeni yollara çevrilir: Jira dosya ipuçları ve etkilenen dosyalar, koşu artefaktları, sprint/ADR/toplantı/soru bağlantıları,
-  teknoloji gereksinimleri dosyaları, doğrulama komutları (`cd apps/backend && …`) ve belgelerdeki `kod` içi yollar;
-- `project_layout` ayarı yazılır (`docs_root` otomatiğe döner) ve tek commit atılır.
-Süren bir adım (ajan teslim üretirken) varken uygulanmaz; onay bekleyen ya da duraklatılmış koşu sorun değildir.
+Agents WRITE files but cannot move or delete them; so the migration is a SERVER action. First a dry plan (`apply=False`), then the application:
+- entries tracked in the git repository are moved with `git mv` (history is preserved), untracked ones (node_modules, dist ...) are moved by renaming;
+- paths in the stored state are converted to the new paths: Jira file hints and affected files, run artifacts, sprint/ADR/meeting/question links,
+  technology requirement files, verification commands (`cd apps/backend && …`) and `code`-quoted paths in the docs;
+- the `project_layout` setting is written (`docs_root` returns to automatic) and a single commit is made.
+It is not applied while a step is in progress (an agent producing a delivery); a run waiting for approval or paused is not a problem.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ class MigrationError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Dosya taşıma
+# File moves
 # ---------------------------------------------------------------------------
 def _git(project_dir: str, args: List[str], timeout: float = 180.0) -> Tuple[int, str]:
     try:
@@ -60,7 +60,7 @@ def _tracked(project_dir: str, rel: str) -> bool:
 
 
 def move_entries(project_dir: str, moves: List[Dict[str, str]]) -> List[Dict[str, str]]:
-    """Planın taşımalarını uygular; her biri için kullanılan yöntemi (`git mv` | `move`) döner."""
+    """Applies the plan's moves; returns the method used for each (`git mv` | `move`)."""
     use_git = _is_repo(project_dir)
     done: List[Dict[str, str]] = []
     for m in moves:
@@ -79,13 +79,13 @@ def move_entries(project_dir: str, moves: List[Dict[str, str]]) -> List[Dict[str
 
 
 # ---------------------------------------------------------------------------
-# Yol yeniden yazımı
+# Path rewriting
 # ---------------------------------------------------------------------------
 _BACKTICK = re.compile(r"`([^`\n]{1,160})`")
 
 
 def rewrite_docs_text(project_dir: str, docs_dir: str, pairs: List[Tuple[str, str]]) -> int:
-    """Belge klasöründeki Markdown dosyalarında `kod` içine alınmış, taşınan bir önekle başlayan yolları çevirir (örn. `src/x/` → `apps/backend/src/x/`)."""
+    """Converts the paths in the docs folder's Markdown files that are quoted as `code` and start with a moved prefix (e.g. `src/x/` → `apps/backend/src/x/`)."""
     changed = 0
     root = os.path.join(project_dir, docs_dir)
     for cur, _dirs, files in os.walk(root):
@@ -107,7 +107,7 @@ def rewrite_docs_text(project_dir: str, docs_dir: str, pairs: List[Tuple[str, st
 
 
 def rewrite_verification(verification: Dict[str, Any], pairs: List[Tuple[str, str]], root_folder: Optional[str]) -> Dict[str, Any]:
-    """Kayıtlı doğrulama komutları: `cd <eski>` → `cd <yeni>`; kökteki manifest klasöre taşındıysa `cd <klasör> && ` öneki (adresler değişmez)."""
+    """Stored verification commands: `cd <old>` → `cd <new>`; if the manifest at the root was moved into a folder, a `cd <folder> && ` prefix (addresses do not change)."""
     out: Dict[str, Any] = {}
     for key, val in (verification or {}).items():
         if key in ("health_url", "app_url") or not isinstance(val, str) or not val.strip():
@@ -126,7 +126,7 @@ def rewrite_verification(verification: Dict[str, Any], pairs: List[Tuple[str, st
 
 
 def rewrite_state(hub, plan: Dict[str, Any]) -> Dict[str, int]:
-    """Bellekteki (ve dolayısıyla kalıcı) durumdaki yolları çevirir. Yalnızca bilinen yol alanlarına dokunur (alan adları değil, değerler değişir)."""
+    """Converts the paths in the in-memory (and hence persistent) state. Touches only known path fields (the values change, not the field names)."""
     pairs = LAY.path_rewrites(plan)
     counts = {"jira": 0, "runs": 0, "sprint": 0, "questions": 0, "settings": 0}
 
@@ -143,7 +143,7 @@ def rewrite_state(hub, plan: Dict[str, Any]) -> Dict[str, int]:
             if isinstance(issue.get(key), list):
                 issue[key] = rw_list(issue[key])
         if isinstance(issue.get("files_hint"), list):
-            # taşınan girdilerle eşleşmeyen düz ipuçları (kökte hiç olmamış klasörler) yazan ajanın uygulamasına uydurulur
+            # plain hints that match no moved entry (folders that never existed at the root) are adapted to the layout the agent wrote
             issue["files_hint"] = LAY.relocate_hints(layout, issue["files_hint"], str(issue.get("assignee") or ""), layout["docs_dir"])
         for entry in issue.get("audit_trail") or []:
             if isinstance(entry, dict) and isinstance(entry.get("files_affected"), list):
@@ -187,7 +187,7 @@ def rewrite_state(hub, plan: Dict[str, Any]) -> Dict[str, int]:
 
 
 # ---------------------------------------------------------------------------
-# Giriş noktası
+# Entry point
 # ---------------------------------------------------------------------------
 def _in_flight(hub, project_id: str) -> Optional[str]:
     for run in hub.runs.values():
@@ -198,7 +198,7 @@ def _in_flight(hub, project_id: str) -> Optional[str]:
 
 
 async def migrate_layout(hub, project_id: str, apply: bool = False, layout_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """`apply=False`: yalnızca plan (hiçbir şey değişmez). `apply=True`: dosyaları taşır, durumu çevirir, ayarı yazar, commit atar."""
+    """`apply=False`: plan only (nothing changes). `apply=True`: moves the files, converts the state, writes the setting, commits."""
     proj = hub.projects.get(project_id)
     project_dir = os.path.abspath((proj or {}).get("path") or "")
     if not proj or not os.path.isdir(project_dir):
@@ -223,7 +223,7 @@ async def migrate_layout(hub, project_id: str, apply: bool = False, layout_overr
     moved = await asyncio.to_thread(move_entries, project_dir, plan["moves"])
     root_manifest_moved = any(m["from"] in MANIFESTS for m in plan["moves"])
     root_folder = LAY.app_folder(layout, plan["root_role"]) if root_manifest_moved else None
-    counts = rewrite_state(hub, plan)                      # bellekteki durumu değiştirir: olay döngüsünde koşar
+    counts = rewrite_state(hub, plan)                      # changes the in-memory state: runs in the event loop
     docs_changed = await asyncio.to_thread(rewrite_docs_text, project_dir, layout["docs_dir"], pairs)
     settings_now = hub.get_settings()
     verification = rewrite_verification(settings_now.get("verification") or {}, pairs, root_folder)

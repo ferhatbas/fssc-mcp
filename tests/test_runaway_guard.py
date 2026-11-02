@@ -1,4 +1,4 @@
-"""Kaçak sprint döngüsü korumaları: devre kesici, açık/tekrar eden iş tekrarını önleme, karma (#) yönlendiricide E2E adresi."""
+"""Runaway sprint loop protections: circuit breaker, preventing repetition of open/repeated work, E2E address behind a hash (#) router."""
 import asyncio
 
 from server import pipeline as P

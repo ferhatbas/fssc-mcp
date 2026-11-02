@@ -44,7 +44,7 @@ interface ModelSwitcherModalProps {
   modelConfig: LLMModelConfig | null;
   onUpdateModelConfig: (newConfig: Partial<LLMModelConfig>, projectId?: string) => Promise<any>;
   onOpenDocs?: () => void;
-  /** Faz B: yürütme motoru ayarları ve bağlı MCP istemcileri */
+  /** Phase B: execution engine settings and connected MCP clients */
   settings?: EngineSettings;
   connectedClients?: McpClientInfo[];
   onUpdateSettings?: (updates: Partial<EngineSettings>) => Promise<any>;
@@ -55,8 +55,8 @@ const ENGINE_OPTIONS: { id: ExecutionEngine; label: string; hint: string }[] = [
   { id: 'template', label: 'Şablon (Çevrimdışı)', hint: 'Sunucu hazır şablon çıktılarıyla demo koşusu yapar' },
 ];
 
-// Etiketler/ipuçları Türkçe yedektir; görünen metin run.ms.* anahtarlarıyla çevrilir.
-// G4: otonomi seviyeleri (sunucudaki PRESETS ile aynı anlam)
+// Labels/hints are the Turkish fallback; the displayed text is translated via run.ms.* keys.
+// G4: autonomy levels (same meaning as PRESETS on the server)
 const LEVELS: { id: AutonomyLevel; label: string; hint: string }[] = [
   { id: 'L0', label: 'Gözetimli', hint: 'Her adım onay bekler; taahhüt elle; sorular süresiz bekler' },
   { id: 'L1', label: 'Kritik kapılar', hint: 'Yalnızca kritik adımlarda onay; taahhüt elle' },
@@ -203,7 +203,7 @@ const PROVIDER_DEFS: ProviderOption[] = [
   }
 ];
 
-// Varsayılan sağlayıcı Claude: kartlarda ilk sırada gösterilir
+// Default provider is Claude: shown first in the cards
 const PROVIDERS: ProviderOption[] = [...PROVIDER_DEFS].sort((a, b) => (a.id === 'claude' ? -1 : b.id === 'claude' ? 1 : 0));
 const DEFAULT_MODEL: Record<ProviderId, string> = { claude: 'claude-sonnet-5-5', gemini: 'gemini-2.5-pro', meta: 'muse-spark-1.3' };
 
@@ -242,7 +242,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
   const lastClient = connectedClients.slice().sort((a, b) => (a.last_seen < b.last_seen ? 1 : -1))[0];
   const isMcpEngine = engine === 'mcp_client';
 
-  // Tam yaşam döngüsü ayarları (limitler ve doğrulama komutları yerel taslakta tutulur, Kaydet ile gönderilir)
+  // Full lifecycle settings (limits and verification commands are kept in a local draft and sent with Save)
   const [limits, setLimits] = useState({ max_fix_rounds: 2, max_backlog_tasks: 12, max_uat_rounds: 1 });
   const [verification, setVerification] = useState<VerificationCommands>({});
   const [lifecycleSaving, setLifecycleSaving] = useState(false);
@@ -279,7 +279,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>('claude');
 
-  // API sürücüsü: istemci (MCP) yerine sunucu içi sürücü model API'siyle üretir
+  // API driver: the in-server driver generates via the model API instead of the client (MCP)
   const driver = settings?.execution_driver === 'api' ? 'api' : 'client';
   const [driverStatus, setDriverStatus] = useState<ApiDriverStatus | null>(null);
   useEffect(() => {
@@ -300,7 +300,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [statusMsg, setStatusMsg] = useState<string>('');
 
-  // G4: otonomi seviyesi, L3 ön koşulları ve komut yalıtımı
+  // G4: autonomy level, L3 prerequisites and command isolation
   const [auto, setAuto] = useState<AutonomyOverview | null>(null);
   const [autoMsg, setAutoMsg] = useState<string>('');
   const [autoBusy, setAutoBusy] = useState<boolean>(false);
@@ -399,7 +399,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
       <div className="bg-panel border border-line rounded-panel w-full max-w-2xl max-h-[92vh] flex flex-col shadow-panel overflow-hidden">
         
-        {/* Üst Başlık */}
+        {/* Header */}
         <div className="px-6 py-4 bg-panel2 border-b border-line flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${activeProviderMeta.iconBg} p-0.5 flex items-center justify-center shadow-sm`}>
@@ -430,7 +430,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
           </button>
         </div>
 
-        {/* Gövde */}
+        {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {statusMsg && (
             <div className="p-3 bg-okd border border-ok/40 rounded-lg text-ok text-xs flex items-center gap-2 font-medium animate-fadeIn">
@@ -439,7 +439,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           )}
 
-          {/* 0. Yürütme Motoru (Faz B) */}
+          {/* 0. Execution Engine (Phase B) */}
           <div>
             <label className="block text-[11px] font-bold text-ink uppercase tracking-wider mb-2.5 font-mono">
               {t('run.ms.engineHead', undefined, '0. Yürütme Motoru')}
@@ -540,7 +540,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             )}
           </div>
 
-          {/* C5: Akış hızı (şablon motorunda olaylar arası doğal bekleme) */}
+          {/* C5: Flow speed (natural wait between events in the template engine) */}
           <div>
             <label className="block text-[11px] font-bold text-ink uppercase tracking-wider mb-2.5 font-mono">
               {t('run.ms.paceHead', undefined, '0b. Akış Hızı')}
@@ -564,7 +564,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </p>
           </div>
 
-          {/* 0c. Tam otomatik geliştirme döngüsü */}
+          {/* 0c. Fully automatic development loop */}
           <div className="bg-panel2 border border-line rounded-xl p-4 space-y-3 shadow-xs">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-[11px] font-bold text-ink uppercase tracking-wider font-mono">
@@ -640,7 +640,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           </div>
 
-          {/* 0d. Otonomi seviyesi ve komut yalıtımı (G4) */}
+          {/* 0d. Autonomy level and command isolation (G4) */}
           <div className="bg-panel2 border border-line rounded-xl p-4 space-y-3 shadow-xs">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-[11px] font-bold text-ink uppercase tracking-wider font-mono">
@@ -747,7 +747,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           </div>
 
-          {/* 0e. Proje klasör düzeni (apps/devops/docs) ve göç */}
+          {/* 0e. Project folder layout (apps/devops/docs) and migration */}
           <ProjectLayoutCard projectId={currentProject?.id} projectName={currentProject?.name} />
 
           {isMcpEngine && (
@@ -759,7 +759,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           )}
 
-          {/* 1. Sağlayıcı Seçimi Kartları (Gemini vs Claude) */}
+          {/* 1. Provider Selection Cards (Gemini vs Claude) */}
           <div>
             <label className="block text-[11px] font-bold text-ink uppercase tracking-wider mb-2.5 font-mono">
               {t('run.ms.providerHead', undefined, '1. LLM Sağlayıcısını Seçin')}{isMcpEngine ? ` ${t('run.ms.informational', undefined, '(bilgilendirici)')}` : ''}
@@ -802,7 +802,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           </div>
 
-          {/* 2. Seçili Sağlayıcının Modelini Belirleyin */}
+          {/* 2. Choose the Selected Provider's Model */}
           <div>
             <div className="flex items-center justify-between mb-2.5">
               <label className="text-[11px] font-bold text-ink uppercase tracking-wider font-mono">
@@ -862,7 +862,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
               })}
             </div>
 
-            {/* Özel Model ID Girişi (Claude Desktop veya Custom Model) */}
+            {/* Custom Model ID Input (Claude Desktop or Custom Model) */}
             <div className="mt-3 p-3 rounded-xl border border-line bg-panel2 flex flex-col gap-2 shadow-xs">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-ink font-mono flex items-center gap-1.5">
@@ -885,7 +885,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           </div>
 
-          {/* 3. İnce Ayar Parametreleri (Temperature & Max Tokens) */}
+          {/* 3. Fine-Tuning Parameters (Temperature & Max Tokens) */}
           <div className="bg-panel2 border border-line rounded-xl p-4 space-y-3 shadow-xs">
             <h5 className="text-[11px] font-bold text-ink uppercase tracking-wider flex items-center gap-1.5 font-mono">
               <Sliders className="w-3.5 h-3.5 text-ac" />
@@ -930,7 +930,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
             </div>
           </div>
 
-          {/* Bilgi Kutusu & Kılavuz Bağlantısı */}
+          {/* Info Box & Guide Link */}
           <div className="bg-acd/40 border border-ac/30 rounded-xl p-3 flex items-start gap-2.5 text-xs text-ink">
             <HelpCircle className="w-4 h-4 text-ac shrink-0 mt-0.5" />
             <div className="space-y-1">
@@ -952,7 +952,7 @@ export const ModelSwitcherModal: React.FC<ModelSwitcherModalProps> = ({
           </div>
         </div>
 
-        {/* Alt Eylem Barı */}
+        {/* Bottom Action Bar */}
         <div className="px-6 py-3 bg-panel2 border-t border-line flex items-center justify-between">
           <div className="text-[11px] text-ink3 font-mono flex items-center gap-1.5">
             <span>{t('run.ms.activeColon', undefined, 'Aktif:')}</span>

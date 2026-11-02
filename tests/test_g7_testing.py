@@ -1,7 +1,7 @@
-"""G7 — test ekibi (plan §4.3): test case belgeleri, TEST_RUN, otomatik BUG, kararsız test, izlenebilirlik matrisi, regresyon kapısı, E2E senaryo editörü.
+"""G7 — test team (plan §4.3): test case documents, TEST_RUN, automatic BUG, flaky test, traceability matrix, regression gate, E2E scenario editor.
 
-Kabul (plan §5): QA sprint başında `<docs>/tests/TC-*.md` üretir ve Jira'da görünür; test run sonuçları case bazında; başarısız case BUG açar; PO kararı matrise dayanır;
-kapsama yüzdesi panoda.
+Acceptance (plan §5): QA produces `<docs>/tests/TC-*.md` at sprint start and they show up in Jira; test run results per case; a failing case opens a BUG; the PO decision relies on the matrix;
+coverage percentage on the dashboard.
 """
 
 import json
@@ -19,7 +19,7 @@ STORY_A, STORY_B = "JIRA-101", "JIRA-102"
 
 
 async def _seed_stories(hub):
-    """İki hikâye ve üç kabul kriteri (AC-1, AC-2 → A; AC-3 → B)."""
+    """Two stories and three acceptance criteria (AC-1, AC-2 -> A; AC-3 -> B)."""
     acs = SP.ensure_state(hub)["acs"]
     acs["AC-1"] = {"text": "Kullanıcı giriş yapabilir", "story": STORY_A}
     acs["AC-2"] = {"text": "Hatalı parola reddedilir", "story": STORY_A}
@@ -36,7 +36,7 @@ def _case(title="Giriş başarılı", **kw):
 
 
 # ---------------------------------------------------------------------------
-# Model ve doğrulama
+# Model and validation
 # ---------------------------------------------------------------------------
 async def test_case_input_is_normalized_and_invalid_input_rejected(hub):
     await _seed_stories(hub)
@@ -44,15 +44,15 @@ async def test_case_input_is_normalized_and_invalid_input_rejected(hub):
                                 "labels": "Regression, SMOKE", "automation": "automated: test_login"})
     assert c["title"] == "Giriş" and c["steps"] == ["aç", "gir"] and c["expected"] == "a\nb" and c["ac_refs"] == ["AC-1", "AC-2"]
     assert c["story_ref"] == STORY_B and c["labels"] == ["regression", "smoke"] and c["automation"] == "AUTOMATED:test_login"
-    assert c["type"] == "integration" and c["priority"] == "P1" and c["status"] == "DRAFT"                        # varsayılanlar
-    assert TST.normalize_case(hub, {"title": "x", "steps": ["a"], "expected": "b", "story_ref": STORY_A})["ac_refs"] == ["AC-1", "AC-2"]       # kriter verilmedi: hikâyenin kriterleri
+    assert c["type"] == "integration" and c["priority"] == "P1" and c["status"] == "DRAFT"                        # defaults
+    assert TST.normalize_case(hub, {"title": "x", "steps": ["a"], "expected": "b", "story_ref": STORY_A})["ac_refs"] == ["AC-1", "AC-2"]       # no criteria given: the story's criteria
     assert TST.normalize_case(hub, {"title": "x", "steps": ["a"], "expected": "b", "story_ref": "YOK"})["story_ref"] == ""
     for bad in ({}, {"title": "x"}, {"title": "x", "steps": ["a"]}, {"title": "x", "steps": [], "expected": "b"}, {"title": "x", "steps": ["a"], "expected": "b", "type": "manual"},
                 {"title": "x", "steps": ["a"], "expected": "b", "priority": "P9"}, {"title": "x", "steps": ["a"], "expected": "b", "automation": "belki"},
                 {"title": "x", "steps": ["a"], "expected": "b", "status": "OLUR"}, "metin"):
         with pytest.raises(TST.CaseError):
             TST.normalize_case(hub, bad)
-    assert TST.normalize_case(hub, {"priority": "p0"}, partial=True) == {"priority": "P0"}                              # kısmi güncelleme
+    assert TST.normalize_case(hub, {"priority": "p0"}, partial=True) == {"priority": "P0"}                              # partial update
 
 
 async def test_create_case_writes_the_markdown_document_and_a_linked_jira_test_case(hub, tmp_project):
@@ -63,33 +63,33 @@ async def test_create_case_writes_the_markdown_document_and_a_linked_jira_test_c
     assert "# TC-1 — Giriş başarılı" in text and "1. Giriş sayfasını aç" in text and "Panoya yönlenir" in text and "AUTOMATED:test_login" in text and "AC-1" in text
     issue = hub.jira_issues[case["issue_id"]]
     assert issue["issue_type"] == "TEST_CASE" and issue["kind"] == "testcase" and issue["assignee"] == "QA" and issue["ac_refs"] == ["AC-1"] and issue["parent_id"] == STORY_A
-    assert any(l["type"] == "tests" and l["target"] == STORY_A for l in issue["links"])                           # test case --tests--> hikâye
+    assert any(l["type"] == "tests" and l["target"] == STORY_A for l in issue["links"])                           # test case --tests--> story
     assert any(l["type"] == "tested_by" and l["target"] == case["issue_id"] for l in hub.jira_issues[STORY_A]["links"])
-    assert SP.candidates(hub) == []                                                                                # test case sprint görevi değildir
+    assert SP.candidates(hub) == []                                                                                # a test case is not a sprint task
     second = await TST.create_case(hub, _case("İkinci"), sprint=1)
     assert second["id"] == "TC-2" and TST.store(hub)["seq"]["case"] == 2
 
 
 # ---------------------------------------------------------------------------
-# QA test tasarımı
+# QA test design
 # ---------------------------------------------------------------------------
 async def test_design_task_is_added_only_when_enabled_and_stories_lack_cases(hub, monkeypatch):
     await _seed_stories(hub)
     base = [{"task_key": "T-1", "title": "x", "role": "BACKEND_DEV", "work_type": "FEATURE"}]
-    assert TST.with_design_task(hub, base) == base                                                                # sıkı DoD kapalı: davranış değişmez
+    assert TST.with_design_task(hub, base) == base                                                                # strict DoD off: behaviour unchanged
     monkeypatch.setattr(TST, "design_enabled", lambda h: True)
     out = TST.with_design_task(hub, base)
     assert len(out) == 2 and out[1]["work_type"] == "TEST_DESIGN" and out[1]["role"] == "QA" and out[1]["depends_on"] == []
-    assert TST.with_design_task(hub, out) == out                                                                   # zaten var
+    assert TST.with_design_task(hub, out) == out                                                                   # already exists
     await hub.update_jira_issue("JIRA-300", {"order": 300, "kind": "task", "work_type": "TEST_DESIGN", "status": "BACKLOG", "assignee": "QA", "title": "bekleyen"})
-    assert TST.with_design_task(hub, base) == base                                                                 # bekleyen tasarım görevi var
+    assert TST.with_design_task(hub, base) == base                                                                 # a pending design task exists
     del hub.jira_issues["JIRA-300"]
     hub.agents["QA"]["active"] = False
-    assert TST.with_design_task(hub, base) == base                                                                 # QA pasif
+    assert TST.with_design_task(hub, base) == base                                                                 # QA inactive
     hub.agents["QA"]["active"] = True
     await TST.create_case(hub, _case(), sprint=1)
     await TST.create_case(hub, _case("B", ac_refs=["AC-3"], story_ref=STORY_B), sprint=1)
-    assert TST.with_design_task(hub, base) == base                                                                 # tüm hikâyelerin case'i var
+    assert TST.with_design_task(hub, base) == base                                                                 # every story has a case
     assert TST.with_design_task(hub, []) == []
 
 
@@ -101,16 +101,16 @@ async def test_design_delivery_creates_cases_skips_duplicates_and_rejects_empty_
     res = await TST.ingest_design(hub, run, record, payload)
     assert res["created"] == ["TC-1", "TC-2"] and res["skipped"] == 1 and any("adımlar" in w for w in res["warnings"])
     assert all(TST.store(hub)["cases"][i]["status"] == "READY" for i in res["created"])
-    assert os.path.isfile(os.path.join(tmp_project, TST._docs(hub), "tests", "plan-sprint-1.md"))                  # plan da yazıldı
+    assert os.path.isfile(os.path.join(tmp_project, TST._docs(hub), "tests", "plan-sprint-1.md"))                  # the plan was written too
     for bad in ({}, {"testcases": []}, {"testcases": [{"title": "x"}]}, {"testcases": "metin"}):
         with pytest.raises(TST.CaseError):
             TST.validate_design(hub, bad)
     ctx = TST.design_context(hub)
-    assert "Kayıt listesi" in ctx and "AC-3" in ctx and "TC-1" in ctx and "payload.testcases[]" in ctx           # case'siz hikâye + mevcut case'ler + biçim
+    assert "Kayıt listesi" in ctx and "AC-3" in ctx and "TC-1" in ctx and "payload.testcases[]" in ctx           # story without cases + existing cases + format
 
 
 async def test_template_engine_run_designs_cases_runs_them_and_the_matrix_follows(client, hub, tmp_project, monkeypatch):
-    """Kuru koşu: sıkı DoD'da QA sprint başında TC-n belgelerini üretir, Jira'da görünür; QA adımı TEST_RUN kaydeder; junit gelince matris kapsama yüzdesi verir."""
+    """Dry run: under strict DoD QA produces the TC-n documents at sprint start and they show up in Jira; the QA step records TEST_RUN; once junit arrives the matrix gives a coverage percentage."""
     monkeypatch.setattr(TST, "design_enabled", lambda h: True)
     client.post("/api/settings/sprint", json={"enabled": True, "commit_approval": "auto", "auto_chain": True, "max_tasks": 50})
     client.post("/api/settings/engine", json={"execution_engine": "template", "approval_mode": "auto", "pacing": "instant", "auto_verify": False, "auto_commit": False})
@@ -126,21 +126,21 @@ async def test_template_engine_run_designs_cases_runs_them_and_the_matrix_follow
         time.sleep(0.2)
     assert run["status"] == "COMPLETED", run["status"]
     design = [i for i in hub.jira_issues.values() if i.get("work_type") == "TEST_DESIGN"]
-    assert len(design) == 1 and design[0]["assignee"] == "QA" and design[0]["status"] == "DONE"                   # sunucu QA tasarım görevini ekledi, QA teslim etti
+    assert len(design) == 1 and design[0]["assignee"] == "QA" and design[0]["status"] == "DONE"                   # the server added the QA design task, QA delivered
     cases = TST.store(hub)["cases"]
-    assert len(cases) == 3 and all(c["status"] == "READY" for c in cases.values())                                # her kabul kriterine bir case
+    assert len(cases) == 3 and all(c["status"] == "READY" for c in cases.values())                                # one case per acceptance criterion
     for c in cases.values():
         assert os.path.isfile(os.path.join(tmp_project, *c["file"].split("/"))) and hub.jira_issues[c["issue_id"]]["issue_type"] == "TEST_CASE"
     assert os.path.isfile(os.path.join(tmp_project, TST._docs(hub), "tests", "plan-sprint-1.md"))
     first = cases["TC-1"]
     assert first["automation"] == "AUTOMATED:test_token_creation" and first["type"] == "integration"
     runs = TST.store(hub)["runs"]
-    assert runs and runs["RUN-1"]["source"] == "QA" and runs["RUN-1"]["results"][0]["case"] == "TC-1"             # QA adımı TEST_RUN kaydetti
-    assert runs["RUN-1"]["results"][0]["result"] == "BLOCKED"                                                      # auto_verify kapalı: junit yok → otomasyon bulunamadı
+    assert runs and runs["RUN-1"]["source"] == "QA" and runs["RUN-1"]["results"][0]["case"] == "TC-1"             # the QA step recorded TEST_RUN
+    assert runs["RUN-1"]["results"][0]["result"] == "BLOCKED"                                                      # auto_verify off: no junit -> automation not found
     assert hub.jira_issues[runs["RUN-1"]["issue_id"]]["issue_type"] == "TEST_RUN"
     mx = TST.matrix(hub, tmp_project)
     assert mx["total"] == 3 and mx["coverage_pct"] == 0 and len(mx["untested"]) == 3
-    # junit gelince (QA testleri koştuğunda) case PASS olur, kapsama yüzdesi ve PO kanıtı oluşur
+    # once junit arrives (QA tests have run) the case PASSES, coverage percentage and PO evidence are produced
     junit = {"cases": [{"id": "tests/test_app.py::test_token_creation", "file": "tests/test_app.py", "name": "test_token_creation", "status": "passed", "message": ""}]}
     out = await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=junit)
     assert out["results"] == [{"case": "TC-1", "result": "PASS", "evidence": {"tests": ["tests/test_app.py::test_token_creation"], "message": ""},
@@ -149,11 +149,11 @@ async def test_template_engine_run_designs_cases_runs_them_and_the_matrix_follow
     mx = TST.matrix(hub, tmp_project)
     assert mx["covered"] == 1 and mx["coverage_pct"] == 33 and len(mx["no_case"]) == 0
     ac = first["ac_refs"][0]
-    assert Q.evidence_for(hub, 1, tmp_project)[ac]["cases"] == ["TC-1"] and Q.evidence_for(hub, 1, tmp_project)[ac]["ok"] is True      # PO kanıtı matrise dayanır
+    assert Q.evidence_for(hub, 1, tmp_project)[ac]["cases"] == ["TC-1"] and Q.evidence_for(hub, 1, tmp_project)[ac]["ok"] is True      # PO evidence relies on the matrix
 
 
 # ---------------------------------------------------------------------------
-# Test run: junit / senaryo / performans → case sonucu
+# Test run: junit / scenario / performance -> case result
 # ---------------------------------------------------------------------------
 async def _mixed_cases(hub):
     await _seed_stories(hub)
@@ -182,14 +182,14 @@ async def test_run_maps_junit_names_mentions_and_missing_automation(hub, tmp_pro
         {"id": "tests/test_other.py::test_x", "file": "tests/test_other.py", "name": "test_x", "status": "passed", "message": ""}]}
     run = await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=junit)
     got = {r["case"]: r["result"] for r in run["results"]}
-    assert got == {ids["named"]: "PASS", ids["mention"]: "FAIL", ids["missing"]: "BLOCKED"}                       # manuel/e2e/perf/keşif bu run'da yok
+    assert got == {ids["named"]: "PASS", ids["mention"]: "FAIL", ids["missing"]: "BLOCKED"}                       # manual/e2e/perf/exploratory not in this run
     cases = TST.store(hub)["cases"]
     assert cases[ids["named"]]["last_result"]["result"] == "PASS" and cases[ids["manual"]]["last_result"] is None
     assert hub.jira_issues[cases[ids["named"]]["issue_id"]]["status"] == "DONE"
-    assert hub.jira_issues[cases[ids["mention"]]["issue_id"]]["status"] == "IN_PROGRESS"                           # başarısız case ilerlemede
+    assert hub.jira_issues[cases[ids["mention"]]["issue_id"]]["status"] == "IN_PROGRESS"                           # failing case is in progress
     assert run["summary"] == {"total": 3, "pass": 1, "fail": 1, "blocked": 1, "skip": 0} and run["sprint"] == 1
     assert hub.jira_issues[run["issue_id"]]["title"].startswith("RUN-1:") and "1 PASS / 1 FAIL / 1 BLOCKED" in hub.jira_issues[run["issue_id"]]["title"]
-    assert "Son sonuç" in open(os.path.join(tmp_project, *cases[ids["named"]]["file"].split("/")), encoding="utf-8").read()      # belge sonucu yansıtır
+    assert "Son sonuç" in open(os.path.join(tmp_project, *cases[ids["named"]]["file"].split("/")), encoding="utf-8").read()      # the document reflects the result
 
 
 async def test_e2e_and_performance_cases_run_on_the_e2e_source(hub, tmp_project):
@@ -203,9 +203,9 @@ async def test_e2e_and_performance_cases_run_on_the_e2e_source(hub, tmp_project)
     assert {r["case"]: r["result"] for r in slow["results"]} == {ids["e2e"]: "FAIL", ids["perf"]: "FAIL"}
     assert "p95 2400.0 ms" in [r for r in slow["results"] if r["case"] == ids["perf"]][0]["evidence"]["message"]
     nolink = await TST.record_run(hub, sprint=1, source="E2E_TESTER", project_dir=tmp_project, scenarios=[], perf=None)
-    assert {r["case"]: r["result"] for r in nolink["results"]} == {ids["e2e"]: "BLOCKED", ids["perf"]: "BLOCKED"}  # otomasyon var ama kanıt yok
-    assert await TST.record_run(hub, sprint=1, source="MANUAL", project_dir=tmp_project) is None                  # bilinmeyen kaynakta case yok
-    stats = TST.perf_smoke("http://127.0.0.1:1/health", samples=2, threshold_ms=500, timeout_s=0.3)              # kapalı port: hata sayılır, çökmez
+    assert {r["case"]: r["result"] for r in nolink["results"]} == {ids["e2e"]: "BLOCKED", ids["perf"]: "BLOCKED"}  # automation exists but no evidence
+    assert await TST.record_run(hub, sprint=1, source="MANUAL", project_dir=tmp_project) is None                  # no case under an unknown source
+    stats = TST.perf_smoke("http://127.0.0.1:1/health", samples=2, threshold_ms=500, timeout_s=0.3)              # closed port: counted as an error, does not crash
     assert stats["samples"] == 2 and stats["errors"] == 2 and stats["threshold_ms"] == 500
 
 
@@ -220,13 +220,13 @@ async def test_failed_case_opens_one_bug_with_reproduction_steps_and_a_link(hub,
     assert "1. Giriş sayfasını aç" in bug["description"] and "Panoya yönlenir" in bug["description"] and "AssertionError: 401" in bug["description"]
     assert bug["ac_refs"] == ["AC-1"] and bug["task_key"].startswith("BUG-")
     assert any(l["type"] == "relates" and l["target"] == case["issue_id"] for l in bug["links"])
-    assert SP.candidates(hub) and bug_id in [i["id"] for i in SP.candidates(hub)]                                   # sprint planı hatayı alır
+    assert SP.candidates(hub) and bug_id in [i["id"] for i in SP.candidates(hub)]                                   # the sprint plan receives the bug
     again = await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=fail)
-    assert again["bugs"] == [bug_id]                                                                                # case başına tek açık BUG
+    assert again["bugs"] == [bug_id]                                                                                # a single open BUG per case
     assert TST.store(hub)["cases"][case["id"]]["open_bug"] == bug_id and TST.summary(hub)["open_bugs"] == 1
     hub.jira_issues[bug_id]["status"] = "DONE"
     third = await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=fail)
-    assert third["bugs"] and third["bugs"][0] != bug_id                                                             # düzeltildi ama yine kaldı: yeni BUG
+    assert third["bugs"] and third["bugs"][0] != bug_id                                                             # fixed but failed again: new BUG
 
 
 async def test_flaky_case_is_quarantined_and_files_one_improvement(hub, tmp_project):
@@ -240,21 +240,21 @@ async def test_flaky_case_is_quarantined_and_files_one_improvement(hub, tmp_proj
     for status in ("passed", "failed", "passed"):
         await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=junit(status))
     live = TST.store(hub)["cases"][cid]
-    assert live["quarantined"] is True and "flaky" in live["labels"] and live["flaky_since"]                        # PASS→FAIL→PASS: 2 geçiş
+    assert live["quarantined"] is True and "flaky" in live["labels"] and live["flaky_since"]                        # PASS->FAIL->PASS: 2 transitions
     flaky = hub.jira_issues[live["flaky_issue"]]
     assert flaky["title"].startswith("[Kararsız test] TC-1") and flaky["priority"] == "P2" and flaky["assignee"] == "QA"
     bugs_before = [i for i in hub.jira_issues.values() if i.get("issue_type") == "BUG"]
     await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=junit("failed"))
-    assert [i for i in hub.jira_issues.values() if i.get("issue_type") == "BUG"] == bugs_before                    # karantinadaki case BUG açmaz
+    assert [i for i in hub.jira_issues.values() if i.get("issue_type") == "BUG"] == bugs_before                    # a quarantined case does not open a BUG
     mx = TST.matrix(hub, tmp_project)
-    assert mx["covered"] == 0 and [r for r in mx["rows"] if r["ac"] == "AC-1"][0]["cases"][0]["quarantined"] is True   # karantina kapsamaya sayılmaz
+    assert mx["covered"] == 0 and [r for r in mx["rows"] if r["ac"] == "AC-1"][0]["cases"][0]["quarantined"] is True   # quarantine does not count toward coverage
     assert TST.summary(hub)["flaky"] == 1 and TST.regression_gate(hub)["size"] == 0
     released = await TST.update_case(hub, cid, {"quarantined": False})
-    assert released["quarantined"] is False and released["flaky_since"] is None                                      # elle serbest bırakma
+    assert released["quarantined"] is False and released["flaky_since"] is None                                      # manual release
 
 
 # ---------------------------------------------------------------------------
-# Matris, regresyon kapısı, elle sonuç
+# Matrix, regression gate, manual result
 # ---------------------------------------------------------------------------
 async def test_matrix_states_coverage_and_regression_gate(hub, tmp_project):
     await _seed_stories(hub)
@@ -264,7 +264,7 @@ async def test_matrix_states_coverage_and_regression_gate(hub, tmp_project):
     states = {r["ac"]: r["state"] for r in mx["rows"]}
     assert states == {"AC-1": "UNTESTED", "AC-2": "UNTESTED", "AC-3": "NO_CASE"} and mx["coverage_pct"] == 0 and mx["no_case"] == ["AC-3"]
     gate = TST.regression_gate(hub)
-    assert gate["ok"] is False and sorted(gate["unexecuted"]) == [c1["id"], c2["id"]]                              # otomatik ama hiç koşmamış
+    assert gate["ok"] is False and sorted(gate["unexecuted"]) == [c1["id"], c2["id"]]                              # automated but never run
     junit = {"cases": [{"id": "t::test_login_ok", "file": "t.py", "name": "test_login_ok", "status": "passed", "message": ""},
                        {"id": "t::test_bad_password", "file": "t.py", "name": "test_bad_password", "status": "failed", "message": "boom"}]}
     await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=junit)
@@ -275,7 +275,7 @@ async def test_matrix_states_coverage_and_regression_gate(hub, tmp_project):
     assert gate["ok"] is False and gate["failing"] == [c2["id"]]
     summary = TST.summary(hub)
     assert summary["cases"] == 2 and summary["results"]["PASS"] == 1 and summary["results"]["FAIL"] == 1 and summary["coverage_pct"] == 33 and summary["last_run"]["id"] == "RUN-1"
-    # düzeltme sonrası geçer; kapanışta geçen case'ler regresyon kümesine girer
+    # passes after the fix; cases that pass at close join the regression set
     junit["cases"][1]["status"] = "passed"
     await TST.record_run(hub, sprint=1, source="QA", project_dir=tmp_project, junit=junit)
     assert TST.regression_gate(hub) == {"ok": True, "size": 2, "failing": [], "unexecuted": [], "manual_pending": []}
@@ -323,12 +323,12 @@ async def test_manual_result_files_a_bug_and_updates_the_matrix(hub, tmp_project
         await TST.set_manual_result(hub, "TC-99", "PASS")
     await TST.update_case(hub, case["id"], {"status": "DEPRECATED"})
     with pytest.raises(TST.CaseError):
-        await TST.set_manual_result(hub, case["id"], "PASS")                                                        # kullanımdan kalkmış case'e sonuç girilmez
-    assert TST.matrix(hub, tmp_project)["rows"][0]["state"] == "NO_CASE"                                              # matris onu saymaz
+        await TST.set_manual_result(hub, case["id"], "PASS")                                                        # no result can be entered for a deprecated case
+    assert TST.matrix(hub, tmp_project)["rows"][0]["state"] == "NO_CASE"                                              # the matrix does not count it
 
 
 # ---------------------------------------------------------------------------
-# HTTP uçları
+# HTTP endpoints
 # ---------------------------------------------------------------------------
 async def test_testing_endpoints_cases_runs_matrix_plan_config_and_errors(client, hub, tmp_project):
     await _seed_stories(hub)
@@ -371,11 +371,11 @@ async def test_e2e_scenario_editor_validates_and_never_escapes_the_project(clien
     path = os.path.join(tmp_project, "e2e", "scenarios", "E2E-AC1-giris.json")
     assert json.load(open(path, encoding="utf-8"))["steps"][1] == {"fill": ["#user", "ali"]}
     listed = client.get("/api/testing/scenarios").json()["scenarios"]
-    assert [s["id"] for s in listed] == ["E2E-AC1-giris"] and not listed[0].get("invalid")                           # sunucunun E2E koşucusu aynı dosyayı geçerli sayar
+    assert [s["id"] for s in listed] == ["E2E-AC1-giris"] and not listed[0].get("invalid")                           # the server's E2E runner treats the same file as valid
     for bad in ({**ok, "steps": []}, {**ok, "steps": [{"goto": "/", "click": "#x"}]}, {**ok, "steps": [{"bilinmeyen": 1}]}, {**ok, "steps": [{"fill": ["yalnız-seçici"]}]}):
         assert client.put("/api/testing/scenarios/E2E-AC1-giris", json=bad).status_code == 400
     assert client.put("/api/testing/scenarios/..%2Fescape", json=ok).status_code in (400, 404, 405)
-    assert client.put("/api/testing/scenarios/a b", json={**ok, "id": "a b"}).status_code == 400                       # kimlik kuralı
-    assert client.put("/api/testing/scenarios/E2E-OTHER", json={**ok, "id": "E2E-AC1-giris"}).json()["scenario"]["id"] == "E2E-OTHER"   # yolun kimliği kazanır
+    assert client.put("/api/testing/scenarios/a b", json={**ok, "id": "a b"}).status_code == 400                       # identity rule
+    assert client.put("/api/testing/scenarios/E2E-OTHER", json={**ok, "id": "E2E-AC1-giris"}).json()["scenario"]["id"] == "E2E-OTHER"   # the path's id wins
     assert client.delete("/api/testing/scenarios/E2E-OTHER").status_code == 200 and client.delete("/api/testing/scenarios/E2E-OTHER").status_code == 404
     assert not os.path.exists(os.path.join(tmp_project, "e2e", "scenarios", "E2E-OTHER.json"))

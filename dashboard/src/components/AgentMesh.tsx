@@ -28,12 +28,12 @@ interface AgentMeshProps {
   activeDialogue?: string | null;
   activeFromAgent?: string | null;
   activeToAgent?: string | null;
-  /** Konuşmayı üreten olayın zamanı (ISO); balonda saat olarak gösterilir */
+  /** Time of the event that produced the message (ISO); shown as a clock time in the bubble */
   activeTimestamp?: string | null;
-  /** Seçili ajan (kart tıklaması → zaman çizelgesi çekmecesi) */
+  /** Selected agent (card click -> timeline drawer) */
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string | null) => void;
-  /** Özel ajanlar için son olaylardan kenar türetmek üzere (isteğe bağlı) */
+  /** To derive edges from recent events for custom agents (optional) */
   recentEvents?: TelemetryEvent[];
 }
 
@@ -42,8 +42,8 @@ const nodeTypes = {
 };
 
 /**
- * Konuşma metnini sıkıştırır: sarmalayan tırnaklar atılır; metin uzunsa ilk ayraçta (" · ", " — ", ": ", ". ") ya da kelime sınırında
- * bölünür. `head` tek satırlık özet, `note` geri kalan ayrıntıdır (tam metin balonun ipucunda durur).
+ * Condenses the message text: wrapping quotes are dropped; if the text is long it is split at the first separator (" · ", " — ", ": ", ". ") or
+ * at a word boundary. `head` is the one-line summary, `note` is the remaining detail (the full text stays in the bubble's tooltip).
  */
 export function compactDialogue(raw: string, max = 56): { head: string; note: string } {
   const text = String(raw || '').replace(/\s+/g, ' ').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
@@ -57,7 +57,7 @@ export function compactDialogue(raw: string, max = 56): { head: string; note: st
   return { head: `${text.slice(0, at).trim()}…`, note: text.slice(at).trim() };
 }
 
-/** Olay zamanını yerel saat (SS:DD:SS) ve tam tarih olarak biçimler; geçersizse null. */
+/** Formats the event time as local time (HH:MM:SS) and a full date; null if invalid. */
 export function stampOf(ts?: string | null, locale = 'tr-TR'): { clock: string; full: string } | null {
   if (!ts) return null;
   const d = new Date(ts);
@@ -66,8 +66,8 @@ export function stampOf(ts?: string | null, locale = 'tr-TR'): { clock: string; 
 }
 
 /**
- * Gizli sekmede (document.hidden) tarayıcı ResizeObserver tetiklemez; React Flow düğümleri ölçemez ve kenarları çizemez.
- * Sekme görünür olunca tüm düğümleri yeniden ölçtürür (arka planda açılan dashboard için güvenlik ağı).
+ * In a hidden tab (document.hidden) the browser does not fire ResizeObserver; React Flow cannot measure nodes or draw edges.
+ * When the tab becomes visible it forces all nodes to be re-measured (safety net for a dashboard opened in the background).
  */
 const RemeasureOnVisible: React.FC<{ nodeIds: string[] }> = ({ nodeIds }) => {
   const updateNodeInternals = useUpdateNodeInternals();
@@ -81,10 +81,10 @@ const RemeasureOnVisible: React.FC<{ nodeIds: string[] }> = ({ nodeIds }) => {
   return null;
 };
 
-/** Bilinen rollerin sabit yerleşimi: PM → ARCHITECT → [BE/FE] → [QA/E2E] → DEVOPS, altta PO/REPORTER/DOCUMENTOR/SCM */
+/** Fixed layout of known roles: PM → ARCHITECT → [BE/FE] → [QA/E2E] → DEVOPS, PO/REPORTER/DOCUMENTOR/SCM at the bottom */
 export const PIPELINE_LAYOUT: Record<string, { x: number; y: number }> = {
-  // Kart 280px genişlik / ~340px yükseklik (genişlemiş). Sütun aralığı 340, aynı sütunda satır aralığı 480
-  // (kart + üstündeki konuşma baloncuğu için ~140px boşluk). Aşağıdaki koridor (820-960) uzun kenarlar içindir.
+  // Card is 280px wide / ~340px tall (expanded). Column spacing 340, row spacing within the same column 480
+  // (about 140px of room for the card + the speech bubble above it). The corridor below (820-960) is for long edges.
   PM: { x: 0, y: 240 },
   ARCHITECT: { x: 340, y: 240 },
   BACKEND_DEV: { x: 680, y: 0 },
@@ -99,7 +99,7 @@ export const PIPELINE_LAYOUT: Record<string, { x: number; y: number }> = {
   DOCUMENTOR: { x: 1360, y: 960 },
 };
 
-/** Özel (kayıtlı olmayan) ajanlar: sabit yerleşimin altında 4'lü satırlar */
+/** Custom (unregistered) agents: rows of 4 below the fixed layout */
 export const CUSTOM_AGENT_ORIGIN = { x: 0, y: 1440, colPitch: 340, rowPitch: 480, perRow: 5 };
 
 const DEFAULT_NAMES: Record<string, string> = {
@@ -126,15 +126,15 @@ interface PipelineEdgeSpec {
   alwaysAnimated?: boolean;
 }
 
-/** Pano diline göre tarih/saat yerel kodu */
+/** Date/time locale code according to the dashboard language */
 export const LOCALE_OF: Record<SupportedLanguage, string> = { tr: 'tr-TR', en: 'en-US', es: 'es-ES', de: 'de-DE' };
 
-/** Kenar etiketindeki çevrilebilir kısım ('onaylı'); teknik adlar olduğu gibi kalır. */
+/** Translatable part of the edge label ('onaylı'); technical names stay as they are. */
 export function pipelineEdgeLabel(label: string, t: (key: string, params?: Record<string, string | number>, fallback?: string) => string): string {
   return label.replace('(onaylı)', `(${t('agents.mesh.approved', undefined, 'onaylı')})`);
 }
 
-/** Sabit pipeline kenarları (topoloji ve petek görünümleri paylaşır) */
+/** Fixed pipeline edges (shared by the topology and honeycomb views) */
 export const PIPELINE_EDGES: PipelineEdgeSpec[] = [
   { id: 'edge-PM-ARCHITECT', source: 'PM', target: 'ARCHITECT', label: '1. PRD_DISPATCH', sourceHandle: 'source-right', targetHandle: 'target-left', type: 'smoothstep' },
   { id: 'edge-ARCHITECT-BACKEND_DEV', source: 'ARCHITECT', target: 'BACKEND_DEV', label: '2a. API_CONTRACT', sourceHandle: 'source-right', targetHandle: 'target-left', type: 'smoothstep' },
@@ -168,9 +168,9 @@ function placeholderAgent(id: string): Agent {
 }
 
 /**
- * Ajan kimliklerinden STATİK düğümleri üretir (konum + kimlik). Canlı veri (durum, token, diyalog)
- * AgentMeshContext üzerinden okunur; böylece telemetri olayları düğüm dizisini değiştirmez.
- * Bilinmeyen (özel) ajanlar alt satıra dizilir.
+ * Builds the STATIC nodes (position + id) from agent ids. Live data (status, tokens, dialogue)
+ * is read via AgentMeshContext, so telemetry events do not change the node array.
+ * Unknown (custom) agents are laid out on the bottom row.
  */
 function buildNodes(agents: Agent[]): Node[] {
   const byId = new Map(agents.map(a => [a.id, a]));
@@ -213,16 +213,16 @@ export const AgentMesh: React.FC<AgentMeshProps> = ({
 }) => {
   const { theme } = useTheme();
   const { t, lang } = useI18n();
-  // Alt "Canlı Ekip Konuşması" kutusu: tıklayınca kapanır, yeni konuşma gelince yeniden görünür
-  // Anahtar zamanı da içerir: aynı metin yeni olayla gelirse balon yeniden görünür
+  // Bottom "Live Team Conversation" box: closes on click, reappears when a new conversation arrives
+  // The key also includes the time: if the same text arrives with a new event the bubble reappears
   const [dismissedDialogue, setDismissedDialogue] = useState<string | null>(null);
   const dialogueKey = activeDialogue ? `${activeTimestamp || ''}|${activeDialogue}` : null;
   const shownDialogue = activeDialogue && dialogueKey !== dismissedDialogue ? activeDialogue : null;
   const compact = shownDialogue ? compactDialogue(shownDialogue) : null;
   const stamp = stampOf(activeTimestamp, LOCALE_OF[lang]);
 
-  // Düğümler kontrollü state'te (seçim/sürükleme uygulanabilsin diye) ama yalnızca ajan KİMLİK KÜMESİ değişince
-  // yeniden kurulur (eski hata: her olayda düğümler yeniden yaratılıp konumlar ve React Flow ölçümleri sıfırlanıyordu).
+  // Nodes live in controlled state (so selection/dragging can apply) but are rebuilt only when the agent ID SET changes
+  // (previous bug: on every event the nodes were recreated, resetting positions and React Flow measurements).
   const initialNodes = useMemo(() => buildNodes(agents), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(initialNodes);
   const agentIdsKey = useMemo(() => agents.map(a => a.id).sort().join('|'), [agents]);
@@ -233,7 +233,7 @@ export const AgentMesh: React.FC<AgentMeshProps> = ({
       const prevIds = new Set(prev.map(n => n.id));
       const freshIds = new Set(fresh.map(n => n.id));
       const same = prev.length === fresh.length && [...prevIds].every(id => freshIds.has(id));
-      if (same) return prev; // aynı küme: hiçbir düğüm nesnesine dokunma
+      if (same) return prev; // same set: do not touch any node object
       const prevById = new Map(prev.map(n => [n.id, n]));
       return fresh.map(n => prevById.get(n.id) || n);
     });
@@ -246,7 +246,7 @@ export const AgentMesh: React.FC<AgentMeshProps> = ({
 
   const nodeIds = useMemo(() => new Set(nodes.map(n => n.id)), [nodes]);
 
-  // Ajanlar arası bağlantı hatları: sabit pipeline kenarları + özel ajanlar için son olaylardan türetilen kenarlar
+  // Connection lines between agents: fixed pipeline edges + edges derived from recent events for custom agents
   const edges: Edge[] = useMemo(() => {
     const isAct = (key: string) => activeEdgeId === key;
     const activeColor = edgeStatus === 'FAILED' ? 'var(--err)' : 'var(--ac)';
@@ -280,7 +280,7 @@ export const AgentMesh: React.FC<AgentMeshProps> = ({
         } as Edge;
       });
 
-    // Son olaylardan türetilen kenarlar (yalnızca sabit listede olmayan çiftler; özel ajanlar böylece bağlanır)
+    // Edges derived from recent events (only pairs not in the fixed list; this is how custom agents get connected)
     const known = new Set(PIPELINE_EDGES.map(e => `${e.source}->${e.target}`));
     const derived = new Map<string, Edge>();
     for (const evt of recentEvents.slice(0, 30)) {
@@ -360,13 +360,13 @@ export const AgentMesh: React.FC<AgentMeshProps> = ({
         />
       </ReactFlow>
 
-      {/* Ağ Açıklama Rozeti */}
+      {/* Network legend badge */}
       <div className="absolute top-4 left-4 z-10 flex items-center gap-2 bg-panel/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-line text-xs text-ink3 font-mono pointer-events-none shadow-panel">
         <span className="w-2 h-2 rounded-full bg-ac animate-ping" />
         <span className="text-ink font-medium">{t('agents.mesh.title', undefined, 'Yazılım Şirketi Topolojisi • karta tıkla: zaman çizelgesi')}</span>
       </div>
 
-      {/* Canlı İnsansı Ajan Diyaloğu Popup'ı (Non-Technical Speech Bubble) */}
+      {/* Live human-like agent dialogue popup (Non-Technical Speech Bubble) */}
       {shownDialogue && compact && (
         <div
           role="button"

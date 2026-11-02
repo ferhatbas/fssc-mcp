@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../config';
 import { useI18n } from '../i18n';
 
-const STATUS_TR: Record<string, string> = { PLANNING: 'planlanıyor', COMMITTED: 'taahhüt edildi', IN_PROGRESS: 'sürüyor', IN_REVIEW: 'gözden geçirmede', BLOCKED: 'DURDU', CLOSED: 'kapandı', CANCELLED: 'iptal' }; // yedek metin; çeviri sprint.status.<KOD>
+const STATUS_TR: Record<string, string> = { PLANNING: 'planlanıyor', COMMITTED: 'taahhüt edildi', IN_PROGRESS: 'sürüyor', IN_REVIEW: 'gözden geçirmede', BLOCKED: 'DURDU', CLOSED: 'kapandı', CANCELLED: 'iptal' }; // fallback text; the translation is sprint.status.<CODE>
 
 interface Kpi { label: string; value: string; hint: string; pct?: number; tone?: 'ok' | 'warn' | 'err' }
 
-/** Sprint ve takım durumu bir bakışta: sprint ilerlemesi, hız, açık hata, öngörülebilirlik. Veri: /api/sprints/board + /api/reports/pi (30 sn'de bir). */
+/** Sprint and team status at a glance: sprint progress, velocity, open bugs, predictability. Data: /api/sprints/board + /api/reports/pi (every 30 s). */
 export const SprintKpiStrip: React.FC = () => {
   const { t } = useI18n();
   const [kpis, setKpis] = useState<Kpi[] | null>(null);
@@ -28,7 +28,7 @@ export const SprintKpiStrip: React.FC = () => {
       list.push({ label: t('sprint.kpi.openBugs', undefined, 'Açık hata'), value: String(s.open_bugs ?? 0), hint: t('sprint.kpi.tasksDone', { done: s.tasks_done ?? 0, total: s.tasks_total ?? 0 }, '{done}/{total} görev bitti'), tone: (s.open_bugs ?? 0) > 20 ? 'warn' : undefined });
       list.push({ label: t('sprint.kpi.predictability', undefined, 'Öngörülebilirlik'), value: s.predictability != null ? `%${s.predictability}` : '—', hint: t('sprint.kpi.predictabilityHint', { n: s.sprints_closed ?? 0 }, 'biten ÷ taahhüt · {n} sprint') });
       setKpis(list);
-    } catch { /* sunucu yoksa şerit gösterilmez */ }
+    } catch { /* no strip is shown without a server */ }
   }, [t]);
   useEffect(() => {
     void load();

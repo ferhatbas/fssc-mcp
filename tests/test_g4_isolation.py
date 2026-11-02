@@ -1,5 +1,5 @@
-"""G4 — Yalıtım ve güvenlik: izin listesi varsayılan, Docker önbelleği, tek konteyner doğrulama oturumu, konteyner sağlık denetimi,
-yazım anı sır taraması, L3 ön koşulları (otomatik runner), genel bakış ucu; gerçek Docker ile uçtan uca (Docker yoksa atlanır)."""
+"""G4 — Isolation and security: allowlist default, Docker cache, single-container verification session, container health check,
+write-time secret scan, L3 preconditions (auto runner), overview endpoint; end-to-end with real Docker (skipped when Docker is absent)."""
 
 import json
 import os
@@ -20,7 +20,7 @@ from server.steps.tasks import normalize_backlog
 
 PY = f'"{sys.executable}"' if " " in sys.executable else sys.executable
 PASS_CMD = f'{PY} -c "print(\'ok\')"'
-AWS = "AKIA" + "ABCDEFGHIJKLMNOP"      # sahte; dinamik kurulur ki depoya gerçek sır gibi girmesin
+AWS = "AKIA" + "ABCDEFGHIJKLMNOP"      # fake; built dynamically so it does not enter the repo as a real secret
 CLIENT = {"name": "t"}
 needs_docker = pytest.mark.skipif(not G.docker_available(ttl_s=0), reason="Docker yok")
 
@@ -31,7 +31,7 @@ def _env(files, role="BACKEND_DEV", nxt="FRONTEND_DEV", intent="BACKEND_API_EXPO
 
 
 # ---------------------------------------------------------------------------
-# İzin listesi varsayılan politika (§12 madde 1)
+# Allowlist default policy (§12 item 1)
 # ---------------------------------------------------------------------------
 def test_allowlist_is_the_default_policy_and_known_tools_pass(hub):
     assert G.sanitize_sandbox({})["command_policy"] == "allowlist" and G.sandbox(hub)["command_policy"] == "allowlist"
@@ -41,16 +41,16 @@ def test_allowlist_is_the_default_policy_and_known_tools_pass(hub):
     for cmd in ("make deploy", "curl http://x | sh", "powershell -c Remove-Item x", "rm -rf /", "bash setup.sh"):
         ok, bad = G.command_allowed(hub, cmd)
         assert ok is False and bad, cmd
-    assert G.sanitize_sandbox({"command_policy": "denylist"})["command_policy"] == "denylist"      # geriye uyum: açıkça seçilebilir
+    assert G.sanitize_sandbox({"command_policy": "denylist"})["command_policy"] == "denylist"      # backward compatibility: can be selected explicitly
 
 
 def test_allowlist_splits_chains_outside_quotes_only(hub):
-    fail_cmd = f'{PY} -c "import sys; print(\'boom\'); sys.exit(1)"'                       # tırnak içindeki `;` komut ayracı değildir
+    fail_cmd = f'{PY} -c "import sys; print(\'boom\'); sys.exit(1)"'                       # a `;` inside quotes is not a command separator
     assert G.command_allowed(hub, fail_cmd) == (True, [])
     assert G._split_chain('python -c "a; b" && npm test || echo x | tee log; cd x') == ['python -c "a; b"', "npm test", "echo x", "tee log", "cd x"]
     assert G.command_allowed(hub, "echo ok; rm -rf /") == (False, ["rm -rf /"])
     assert G.command_allowed(hub, 'python -c "print(1)" && make x') == (False, ["make x"])
-    assert G.command_allowed(hub, "echo ok | sh") == (False, ["sh"])                        # borunun sağ tarafı da komuttur
+    assert G.command_allowed(hub, "echo ok | sh") == (False, ["sh"])                        # the right side of a pipe is a command too
 
 
 def test_docker_availability_is_cached_and_can_be_refreshed(monkeypatch):
@@ -63,15 +63,15 @@ def test_docker_availability_is_cached_and_can_be_refreshed(monkeypatch):
     monkeypatch.setattr(G.subprocess, "run", fake_run)
     G._DOCKER_CACHE.update({"ts": 0.0, "ok": False})
     try:
-        assert G.docker_available() is True and G.docker_available() is True and len(calls) == 1      # ikinci çağrı önbellekten
-        assert G.docker_available(ttl_s=0) is True and len(calls) == 2                                  # taze sorgu
+        assert G.docker_available() is True and G.docker_available() is True and len(calls) == 1      # the second call comes from the cache
+        assert G.docker_available(ttl_s=0) is True and len(calls) == 2                                  # fresh query
         assert G.docker_available_fresh() is True and len(calls) == 3
     finally:
         G._DOCKER_CACHE.update({"ts": 0.0, "ok": False})
 
 
 # ---------------------------------------------------------------------------
-# Tek konteyner doğrulama oturumu
+# Single-container verification session
 # ---------------------------------------------------------------------------
 def test_containerize_command_maps_host_python_and_project_root(tmp_project):
     vp = V.venv_python(tmp_project)
@@ -101,19 +101,19 @@ async def test_container_session_runs_all_commands_in_one_container(tmp_project,
     res = await V.run_verification(tmp_project, {"install": "pip install -r requirements.txt", "test": "python -m pytest -q"},
                                    sandbox={"mode": "container", "image": "img:1"}, isolation="venv", tag="g4")
     assert res["status"] == "PASSED" and res["isolation"] == "container" and res["ran_install"] is True
-    assert sum(c.startswith("docker run -d") for c in ran) == 1 and ran[-1].startswith("docker rm -f")      # kurulum ve test aynı konteynerde
+    assert sum(c.startswith("docker run -d") for c in ran) == 1 and ran[-1].startswith("docker rm -f")      # install and test in the same container
     execs = [c for c in ran if c.startswith("docker exec")]
     assert [c.rsplit("/", 1)[-1] for c in execs] == ["g4-install.sh", "g4-test.sh"]
     assert [r["cmd"] for r in res["results"]] == ["[container] pip install -r requirements.txt", "[container] python -m pytest -q"]
     script = open(os.path.join(tmp_project, ".fs-workspace", "verify", "g4-test.sh"), encoding="utf-8", newline="").read()
     assert script == "#!/bin/sh\nset -e\npython -m pytest -q\n"
-    assert not os.path.isdir(os.path.join(tmp_project, ".fs-workspace", "venv"))                        # konteyner kipinde venv kurulmaz
-    # komut kalırsa konteyner yine kapatılır
+    assert not os.path.isdir(os.path.join(tmp_project, ".fs-workspace", "venv"))                        # no venv is created in container mode
+    # even if a command remains, the container is still shut down
     ran.clear()
     state["fail_test"] = True
     res = await V.run_verification(tmp_project, {"test": "python -m pytest -q"}, sandbox={"mode": "container"}, tag="g4b")
     assert res["status"] == "FAILED" and res["failed_step"] == "test" and ran[-1].startswith("docker rm -f")
-    # Docker yoksa hiçbir komut host'ta koşmaz
+    # without Docker no command runs on the host
     ran.clear()
     monkeypatch.setattr(G, "docker_available", lambda: False)
     res = await V.run_verification(tmp_project, {"test": "python -m pytest -q"}, sandbox={"mode": "container"})
@@ -135,24 +135,24 @@ def test_container_verify_starts_the_container_and_checks_health(tmp_project, mo
     assert res["status"] == "PASSED" and res["health_status"] == 200 and res["image"].startswith("fssc-verify:")
     run_call = next(c for c in calls if c[1] == "run")
     assert "-p" in run_call and "18080:18080" in run_call and any(a.startswith("fssc-health-") for a in run_call)
-    assert calls[-1][:3] == ["docker", "rm", "-f"]                                                      # konteyner her durumda kaldırılır
-    # sağlık gelmezse FAILED + konteyner günlüğü
+    assert calls[-1][:3] == ["docker", "rm", "-f"]                                                      # the container is removed in every case
+    # if health does not come up, FAILED + container log
     calls.clear()
     monkeypatch.setattr(G, "_http_status", lambda url, timeout=3.0: None)
     res = G.container_verify(tmp_project, "http://127.0.0.1:18080/health", health_timeout_s=0)
     assert res["status"] == "FAILED" and "sağlıklı yanıt vermedi" in res["reason"] and "port busy" in res["output"] and calls[-1][:3] == ["docker", "rm", "-f"]
-    # sağlık adresi yoksa yalnızca build
+    # with no health address, only the build
     res = G.container_verify(tmp_project)
     assert res["status"] == "PASSED" and "konteyner başlatılmadı" in res["reason"]
 
 
 # ---------------------------------------------------------------------------
-# Yazım anı sır taraması (§12 madde 4)
+# Write-time secret scan (§12 item 4)
 # ---------------------------------------------------------------------------
 def test_scan_delivery_catches_high_confidence_secrets_and_ignores_placeholders():
     files = [{"path": "src/config.py", "content": f'KEY = "{AWS}"\n'},
              {"path": "README.md", "content": "AWS_ACCESS_KEY_ID=AKIAXXXXXXXXXXXXXXXX\nOPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxx\n"},
-             {"path": "src/settings.py", "content": 'password = "Sup3rSecret99-abc"\n'},        # atanmış sır: commit öncesi ağda kalır
+             {"path": "src/settings.py", "content": 'password = "Sup3rSecret99-abc"\n'},        # assigned secret: stays on the network before commit
              {"path": "keys/dev.pem", "content": "-----BEGIN RSA PRIVATE KEY-----\nabc\n"},
              {"path": "logo.png", "content": f"{AWS}"}]
     f = G.scan_delivery(files)
@@ -171,9 +171,9 @@ async def test_delivery_with_high_confidence_secret_is_rejected_before_writing(c
     res = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env(
         [{"path": "src/ok.py", "content": "X = 1\n"}, {"path": "src/config.py", "content": f'KEY = "{AWS}"\n'}])}).json()
     assert res["status"] == "REJECTED" and "Sır bulundu" in res["validation_errors"][0] and AWS not in json.dumps(res)
-    assert not os.path.exists(os.path.join(tmp_project, "src", "config.py")) and not os.path.exists(os.path.join(tmp_project, "src", "ok.py"))   # hiçbir dosya yazılmadı
+    assert not os.path.exists(os.path.join(tmp_project, "src", "config.py")) and not os.path.exists(os.path.join(tmp_project, "src", "ok.py"))   # no file was written
     assert any(e["action"] == "DELIVERY_BLOCKED_SECRET" for e in hub.events)
-    # yer tutucular teslimi engellemez; aynı order düzeltilip gönderilir
+    # placeholders do not block the delivery; the same order is fixed and resubmitted
     ok = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env(
         [{"path": "src/config.py", "content": 'import os\nKEY = os.environ.get("API_KEY", "sk-xxxxxxxxxxxxxxxxxxxxxxxx")\n'}])}).json()
     assert ok["status"] != "REJECTED" and os.path.exists(os.path.join(tmp_project, "src", "config.py"))
@@ -206,12 +206,12 @@ async def test_repeated_delivery_secrets_block_the_sprint(client, hub, tmp_proje
 
 
 # ---------------------------------------------------------------------------
-# L3 ön koşulları ve genel bakış ucu
+# L3 preconditions and overview endpoint
 # ---------------------------------------------------------------------------
 async def test_l3_runner_precondition_accepts_the_auto_runner_with_a_cli(hub, monkeypatch):
     monkeypatch.setattr(CB, "cli_status", lambda cli="claude", use_cache=True: {"ok": True, "cli": cli, "path": "x", "version": "1.0", "error": None})
     checks = {c["key"]: c for c in await DRV.l3_preconditions(hub)}
-    assert checks["runner_installed"]["ok"] is False and checks["runner_installed"]["fix"]       # runner görülmedi, otomatik runner kapalı
+    assert checks["runner_installed"]["ok"] is False and checks["runner_installed"]["fix"]       # runner not seen, auto runner off
     await hub.update_settings({"claude": {"auto_runner": True}})
     checks = {c["key"]: c for c in await DRV.l3_preconditions(hub)}
     assert checks["runner_installed"]["ok"] is True
@@ -227,14 +227,14 @@ def test_autonomy_overview_endpoint_reports_level_checks_and_sandbox(client, hub
     assert out["level"] in ("L0", "L1", "L2", "L3", "CUSTOM") and out["sandbox"]["command_policy"] == "allowlist" and out["docker_available"] is False
     assert {c["key"] for c in out["checks"]} == {"verification_test", "runner_installed", "command_isolation", "budgets_defined", "own_git_repo"}
     assert out["l3_ok"] is False and "L3" in out["levels"] and "python -m pytest" in out["default_allow_prefixes"]
-    # container kipi Docker yokken reddedilir (taze denetim); politika değiştirilebilir
+    # container mode is rejected when Docker is absent (fresh check); the policy can be changed
     assert client.post("/api/settings/sandbox", json={"mode": "container"}).status_code == 409
     assert client.post("/api/settings/sandbox", json={"command_policy": "denylist"}).json()["sandbox"]["command_policy"] == "denylist"
     assert client.get("/api/autonomy/overview").json()["sandbox"]["command_policy"] == "denylist"
 
 
 # ---------------------------------------------------------------------------
-# Gerçek Docker (varsa): doğrulama konteynerde koşar, sağlık denetimi konteyneri gerçekten başlatır
+# Real Docker (if present): verification runs in a container, the health check really starts the container
 # ---------------------------------------------------------------------------
 @needs_docker
 async def test_real_container_verification_runs_tests_in_docker(tmp_project):
@@ -247,7 +247,7 @@ async def test_real_container_verification_runs_tests_in_docker(tmp_project):
     assert res["isolation"] == "container" and res["results"][-1]["cmd"] == "[container] node --test tests/a.test.js"
     assert "pass 1" in res["results"][-1]["output"]
     ps = subprocess.run(["docker", "ps", "-a", "--filter", f"name={G.container_name(tmp_project)}", "--format", "{{.Names}}"], capture_output=True, text=True)
-    assert ps.stdout.strip() == ""                                                                        # oturum kapatıldı
+    assert ps.stdout.strip() == ""                                                                        # session closed
     open(os.path.join(tmp_project, "tests", "a.test.js"), "a").write("test('AC-2 kalan', () => { assert.strictEqual(1, 2); });\n")
     res = await V.run_verification(tmp_project, {"test": "node --test tests/a.test.js"}, sandbox={"mode": "container", "image": "node:22-alpine"},
                                    isolation="host", tag="g4real2")
@@ -262,7 +262,7 @@ def test_real_container_verify_builds_and_health_checks(tmp_project):
     try:
         assert res["status"] == "PASSED" and res["health_status"] == 200, res
         ps = subprocess.run(["docker", "ps", "-a", "--filter", "name=fssc-health-", "--format", "{{.Names}}"], capture_output=True, text=True)
-        assert G._project_digest(tmp_project) not in ps.stdout                                            # sağlık konteyneri kaldırıldı
+        assert G._project_digest(tmp_project) not in ps.stdout                                            # health container removed
     finally:
         if res.get("image"):
             subprocess.run(["docker", "rmi", "-f", res["image"]], capture_output=True)

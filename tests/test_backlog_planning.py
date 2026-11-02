@@ -1,4 +1,4 @@
-"""Yönetici backlog'u yönetir: alan düzenleme, sprinte sabitleme, sıralama; sprint seçimi bunlara uyar."""
+"""The manager manages the backlog: field editing, pinning to a sprint, ordering; sprint selection obeys these."""
 
 from server import sprint as SP
 
@@ -14,7 +14,7 @@ def test_pinned_issue_is_candidate_only_for_its_sprint(hub):
         _task(hub, iid, n)
     hub.jira_issues["B"]["planned_sprint"] = 2
     assert [i["id"] for i in SP.select_items(hub, 5, 1)[0]] == ["A", "C"]
-    assert [i["id"] for i in SP.select_items(hub, 5, 2)[0]][0] == "B"      # sabitlenen önce gelir
+    assert [i["id"] for i in SP.select_items(hub, 5, 2)[0]][0] == "B"      # the pinned one comes first
 
 
 def test_reorder_moves_item_and_selection_follows(hub):
@@ -22,7 +22,7 @@ def test_reorder_moves_item_and_selection_follows(hub):
         _task(hub, iid, n)
     assert SP.reorder_backlog(hub, "C", "up", 1) and SP.reorder_backlog(hub, "C", "up", 1)
     assert [i["id"] for i in SP.select_items(hub, 5, 1)[0]] == ["C", "A", "B"]
-    assert SP.reorder_backlog(hub, "C", "up", 1) is False                   # zaten başta
+    assert SP.reorder_backlog(hub, "C", "up", 1) is False                   # already at the top
 
 
 def test_plan_endpoint_edits_pins_and_rejects_started_work(client, hub):

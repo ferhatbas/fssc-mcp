@@ -1,6 +1,6 @@
 """
-MCP araçlarının yapılandırılmış dönüş modelleri (Pydantic → structured_content).
-Alanlar `LocalRunsApi` / `ProxyRunsApi` sözlükleriyle birebir uyumludur; fazladan anahtarlar korunur.
+Structured return models for MCP tools (Pydantic → structured_content).
+The fields are fully compatible with the `LocalRunsApi` / `ProxyRunsApi` dictionaries; extra keys are kept.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ PENDING_STEPS_SHOWN = 12
 
 
 def compact_run(run: Dict[str, Any]) -> Dict[str, Any]:
-    """MCP istemcisine giden koşu özeti. Tam koşu kaydı (her adımın doğrulama çıktısı, özeti, DoD'u) yüzlerce KB olur ve istemcinin bağlamını doldurur;
-    istemciye yalnızca koşunun kimliği, durumu, ilerlemesi ve sıradaki birkaç adım lazım (ayrıntı `get_next_step` ile gelir, tam kayıt panoda/REST'te)."""
+    """Run summary sent to the MCP client. The full run record (each step's verification output, summary, DoD) is hundreds of KB and fills the client's context;
+    the client only needs the run's id, state, progress and the next few steps (details come with `get_next_step`, the full record is on the dashboard/REST)."""
     if not isinstance(run, dict):
         return {}
     out = {k: v for k, v in run.items() if k != "steps" and not isinstance(v, (list, dict))}

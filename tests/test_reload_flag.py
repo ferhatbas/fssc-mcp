@@ -1,4 +1,4 @@
-"""`--reload` geliştirme kipi: yalnızca web modunda; Windows'ta asyncio alt süreçleri (doğrulama komutları) bozulmamalı."""
+"""`--reload` development mode: only in web mode; on Windows asyncio subprocesses (verification commands) must not break."""
 
 import asyncio
 import subprocess
@@ -25,14 +25,14 @@ def test_reload_runs_uvicorn_with_import_string_and_watches_server_dir(monkeypat
 
 @pytest.mark.skipif(not sys.platform.startswith("win"), reason="SelectorEventLoop sorunu yalnızca Windows'ta")
 def test_reload_keeps_proactor_loop_on_windows(monkeypatch):
-    """Regresyon: uvicorn reload kipi Windows'ta SelectorEventLoop kurar ve asyncio alt süreçleri NotImplementedError verir."""
+    """Regression: uvicorn reload mode installs a SelectorEventLoop on Windows and asyncio subprocesses raise NotImplementedError."""
     (_, kwargs), = _run_main(monkeypatch, ["--mode", "web", "--reload"])
     assert kwargs["loop"] == "none"
 
 
 @pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows'a özgü")
 def test_default_event_loop_can_spawn_shell_subprocess():
-    """Reload'suz varsayılan döngü (Proactor) kabuk komutu başlatabilmeli; doğrulama koşucusu buna dayanır."""
+    """Without reload the default loop (Proactor) must be able to start a shell command; the verification runner relies on it."""
     from server.verify import run_command
     res = asyncio.run(run_command(f'"{sys.executable}" -c "print(1)"', ".", 20))
     assert res["exit_code"] == 0 and "Komut başlatılamadı" not in res["output"]

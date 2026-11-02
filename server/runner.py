@@ -1,11 +1,11 @@
 """
-Yardımcı pipeline koşucuları.
+Helper pipeline runners.
 
-- `execute_jira_batch`: geriye dönük uyumlu sarmalayıcı; seçilen Jira maddelerini süreç içi ŞABLON motoruyla koşar
-  (asıl yürütme `server/engine/template.py` + `server/pipeline.py` + `server/steps/`).
-- `execute_tests_only_pipeline`: geliştirme ajanlarını çalıştırmadan yalnızca QA (madde 6) ve Playwright E2E (madde 7).
-  G0: QA kısmı projenin doğrulama paketini (kurulum/lint/build/test) GERÇEKTEN koşar ve raporu sonuçtan yazar;
-  hiçbir sonuç uydurulmaz. Komut yoksa doğrulama SKIPPED olarak raporlanır ve madde DONE sayılmaz.
+- `execute_jira_batch`: backward-compatible wrapper; runs the selected Jira items with the in-process TEMPLATE engine
+  (the real execution lives in `server/engine/template.py` + `server/pipeline.py` + `server/steps/`).
+- `execute_tests_only_pipeline`: only QA (item 6) and Playwright E2E (item 7), without running the development agents.
+  G0: the QA part ACTUALLY runs the project's verification suite (install/lint/build/test) and writes the report from the result;
+  no result is made up. If there is no command, verification is reported as SKIPPED and the item is not counted as DONE.
 """
 
 import asyncio
@@ -26,7 +26,7 @@ async def execute_jira_batch(
     custom_prompt: Optional[str] = None,
     step_by_step: bool = True
 ) -> Dict[str, Any]:
-    """Seçilen Jira maddelerini şablon motoruyla başlatır ve koşu bitene kadar bekler (uyumluluk sarmalayıcısı)."""
+    """Starts the selected Jira items with the template engine and waits until the run finishes (compatibility wrapper)."""
     from .engine.api import LocalRunsApi
 
     api = getattr(hub, "_runs_api", None)
@@ -53,7 +53,7 @@ async def execute_jira_batch(
 
 
 def _qa_report_md(target_url: str, test_user: str, role: str, verification: Dict[str, Any]) -> str:
-    """QA raporu yalnızca sunucunun gerçekten koştuğu komutların sonucundan yazılır."""
+    """The QA report is written only from the results of commands the server actually ran."""
     from .verify import failure_excerpt
 
     results = verification.get("results") or []
@@ -87,8 +87,8 @@ async def execute_tests_only_pipeline(
     hub: Optional[TelemetryHub] = None
 ) -> Dict[str, Any]:
     """
-    Geliştirme ajanlarını (PM, Architect, Backend, Frontend, DevOps) çalıştırmadan
-    SADECE test kısmını (Lead QA doğrulama paketi ve Playwright E2E Tester) icra eder.
+    Runs ONLY the testing part (Lead QA verification suite and Playwright E2E Tester)
+    without running the development agents (PM, Architect, Backend, Frontend, DevOps).
     """
     from .telemetry import hub as default_hub
     from . import guard as G
@@ -107,15 +107,15 @@ async def execute_tests_only_pipeline(
     cred = credentials or {}
     test_user = cred.get("username", tx("Standart Kullanıcı"))
     if scenario == "Bağımsız QA ve Canlı Tarayıcı E2E Test Koşusu":
-        scenario = tx("Bağımsız QA ve Canlı Tarayıcı E2E Test Koşusu")       # varsayılan Türkçe imza: proje diline çevrilir
+        scenario = tx("Bağımsız QA ve Canlı Tarayıcı E2E Test Koşusu")       # default Turkish signature: translated to the project language
     role = cred.get("role", "USER")
 
     async def _issue(issue_id: str, updates: Dict[str, Any]) -> None:
-        # Sprint kipinde JIRA-6/7 faz maddeleri olmayabilir; olmayan maddeyi uydurma
+        # In sprint mode the JIRA-6/7 phase items may not exist; do not make up a missing item
         if issue_id in active_hub.jira_issues:
             await active_hub.update_jira_issue(issue_id, updates)
 
-    # 1. Kanban ve Jira tahtasını 'QA_TESTING' durumuna al
+    # 1. Move the Kanban and Jira board to the 'QA_TESTING' state
     await _issue("JIRA-6", {"status": "IN_PROGRESS"})
     await _issue("JIRA-7", {"status": "IN_PROGRESS"})
     await active_hub.update_task(
@@ -128,7 +128,7 @@ async def execute_tests_only_pipeline(
     )
 
     # -------------------------------------------------------------------------
-    # ADIM 1: Lead QA — projenin doğrulama paketi gerçekten koşar (Madde 6)
+    # STEP 1: Lead QA - the project's verification suite actually runs (Item 6)
     # -------------------------------------------------------------------------
     settings = active_hub.get_settings()
     isolation = settings.get("python_isolation") if settings.get("python_isolation") in ("venv", "host") else "venv"
@@ -180,7 +180,7 @@ async def execute_tests_only_pipeline(
                             "audit_action": "QA_SUITE_" + str(v_status), "audit_notes": str(verification.get("summary") or "")[:300]})
 
     # -------------------------------------------------------------------------
-    # ADIM 2: Playwright E2E gerçek tarayıcı testi (Madde 7)
+    # STEP 2: Playwright E2E real-browser test (Item 7)
     # -------------------------------------------------------------------------
     playwright_result = await run_playwright_e2e_tests(
         target_url=target_url,
@@ -213,7 +213,7 @@ async def execute_tests_only_pipeline(
         tokens_used=0
     )
 
-    # Jira ve Kanban güncelle: yalnızca iki kanıt da geçerse "RELEASED"
+    # Update Jira and Kanban: "RELEASED" only if both pieces of evidence pass
     await _issue("JIRA-7", {"status": "DONE" if e2e_passed else "IN_PROGRESS"})
     all_passed = qa_passed and e2e_passed
     await active_hub.update_task(

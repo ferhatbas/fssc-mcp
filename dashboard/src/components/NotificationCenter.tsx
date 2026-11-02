@@ -3,7 +3,7 @@ import { Bell, Check, Trash2 } from 'lucide-react';
 import { AppNotification, Severity } from '../lib/serverEvents';
 import { useI18n } from '../i18n';
 
-/** G8: bildirim merkezi — sunucunun yayınladığı önemli olaylar (sprint engeli, bütçe, soru, otonomi durdu ...) tek yerde, okundu/temizle ile. */
+/** G8: notification center — important events published by the server (sprint block, budget, question, autonomy stopped ...) in one place, with mark-as-read/clear. */
 interface Props {
   notifications: AppNotification[];
   onMarkRead: () => void;
@@ -22,7 +22,7 @@ const ago = (iso: string, t: (k: string, p?: Record<string, string | number>, f?
 export const NotificationCenter: React.FC<Props> = ({ notifications, onMarkRead, onClear }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [alignLeft, setAlignLeft] = useState(false);   // düğme ekranın sol yarısındaysa panel sağa doğru açılır (aksi halde ekran dışına taşar)
+  const [alignLeft, setAlignLeft] = useState(false);   // if the button is in the left half of the screen the panel opens to the right (otherwise it overflows off screen)
   const ref = useRef<HTMLDivElement>(null);
   const unread = notifications.filter(n => !n.read).length;
   const worst = notifications.some(n => !n.read && n.severity === 'error') ? 'err' : notifications.some(n => !n.read && n.severity === 'warn') ? 'warn' : 'ac';

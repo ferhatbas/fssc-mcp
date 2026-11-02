@@ -1,10 +1,10 @@
-"""Projeyi panodan kaldırıp verilerini silme (iki adımlı onayın sunucu tarafı).
+"""Removing a project from the dashboard and deleting its data (the server side of the two-step confirmation).
 
-Kapsamlar:
-- `data`  : `.fs-workspace` + belge klasörü (FS-docs/docs) silinir; kod ve `.git` kalır.
-- `folder`: proje klasörünün tamamı silinir.
-İkisinde de proje kayıttan düşer. Korumalar: FS-SC deposu (ve üst klasörleri), sürücü kökü ve kullanıcı klasörü silinemez;
-onay adımı olarak proje adı birebir yazılmalıdır. Son proje de silinebilir (pano "proje yok" durumuna geçer).
+Scopes:
+- `data`  : `.fs-workspace` + the docs folder (FS-docs/docs) are deleted; code and `.git` remain.
+- `folder`: the whole project folder is deleted.
+In both cases the project is dropped from the registry. Safeguards: the FS-SC repository (and its parent folders), the drive root and the user folder cannot be deleted;
+as the confirmation step the project name must be typed exactly. The last project can be deleted too (the dashboard goes to the "no project" state).
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _same_or_inside(path: str, other: str) -> bool:
 
 
 def check_deletable(path: str) -> None:
-    """Silinmemesi gereken yolları reddeder."""
+    """Rejects paths that must not be deleted."""
     p = os.path.abspath(path)
     if os.path.dirname(p) == p:
         raise PurgeError(tx("Sürücü kökü silinemez."))
@@ -43,7 +43,7 @@ def check_deletable(path: str) -> None:
 
 
 def _rmtree(path: str) -> None:
-    def onerror(func, p, _exc):  # Windows'ta salt okunur .git nesneleri
+    def onerror(func, p, _exc):  # read-only .git objects on Windows
         try:
             os.chmod(p, stat.S_IWRITE)
             func(p)
@@ -85,7 +85,7 @@ async def purge_project(hub, project_id: str, scope: str, confirm_name: str) -> 
         if other:
             await hub.switch_project(other)
     hub.projects.pop(project_id, None)
-    if hub.active_project_id == project_id:          # son proje: pano "proje yok" durumuna geçer
+    if hub.active_project_id == project_id:          # last project: the dashboard goes to the "no project" state
         await hub.clear_active_project()
     hub.mark_dirty()
 

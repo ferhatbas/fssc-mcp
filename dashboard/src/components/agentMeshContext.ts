@@ -2,8 +2,8 @@ import { createContext, useContext } from 'react';
 import { Agent } from '../types/telemetry';
 
 /**
- * Canlı ajan verisi ve seçim durumu, React Flow düğüm nesnelerine değil bu bağlama yazılır.
- * Böylece her telemetri olayında düğüm dizisi yeniden kurulmaz; React Flow'un ölçüm/handle içyapısı korunur.
+ * Live agent data and selection state are written to this context, not to React Flow node objects.
+ * This way the node array is not rebuilt on every telemetry event; React Flow's measurement/handle internals are preserved.
  */
 export interface AgentMeshContextValue {
   agentsById: Map<string, Agent>;

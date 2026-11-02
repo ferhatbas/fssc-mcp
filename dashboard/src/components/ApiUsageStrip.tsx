@@ -6,7 +6,7 @@ interface Usage {
   last_reject?: { order: number; errors: string; output_chars: number; finish_reason?: string } | null;
 }
 
-/** API sürücüsü koşusunda canlı kullanım: ne yapıyor, kaç çağrı, kaç token (bütçeye göre), son red nedeni. 3 sn'de bir yoklar. */
+/** Live usage during an API driver run: what it is doing, how many calls, how many tokens (against the budget), last rejection reason. Polled every 3 s. */
 export const ApiUsageStrip: React.FC<{ runId: string }> = ({ runId }) => {
   const { t } = useI18n();
   const [u, setU] = useState<Usage | null>(null);

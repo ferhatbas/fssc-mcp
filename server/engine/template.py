@@ -1,8 +1,8 @@
 """
-TemplateEngine — süreç içi, çevrimdışı şablon motoru.
+TemplateEngine - in-process, offline template engine.
 
-Her adım için işleyicinin hazır A2A zarfını üretir ve pipeline çekirdeğinden geçirir.
-Onay gerektiren adımlarda onay kapısını (ApprovalGate) kendisi bekler.
+For each step it produces the handler's ready-made A2A envelope and passes it through the pipeline core.
+For steps that need approval, it waits on the approval gate (ApprovalGate) itself.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class TemplateEngine:
         hub = self.hub
         try:
             while not run.is_terminal:
-                while run.paused and not run.is_terminal:  # kullanıcı duraklattı
+                while run.paused and not run.is_terminal:  # paused by the user
                     await asyncio.sleep(0.5)
                 if run.is_terminal:
                     break
@@ -45,14 +45,14 @@ class TemplateEngine:
                 if record is None:
                     await P.finalize_run(hub, run, status="COMPLETED")
                     break
-                # Teknoloji kapısı: yönetici onayı gelene dek döner. Yalnızca FSSC_DRY_RUN=1 ile (bu motorda) yönetici simüle edilir.
+                # Technology gate: loops until manager approval arrives. Only with FSSC_DRY_RUN=1 (in this engine) is the manager simulated.
                 while not run.is_terminal:
                     token = await P.ensure_decisions(hub, run, record)
                     if not token:
                         break
                     if dry_run_enabled():
                         await hub.dry_run_approve_tech()
-                    # Karar bekleme öncesinde verildiyse (deneme bayrağı) gate.wait yeni bir Future açıp kararı kaybeder: önce bak
+                    # If the decision was given before waiting (dry-run flag), gate.wait opens a new Future and loses the decision: check first
                     decision = hub.gate.peek(token) or await hub.gate.wait(token, timeout=DEFAULT_STEP_APPROVAL_TIMEOUT_S or None)
                     if decision is None:
                         decision = "TIMEOUT"
@@ -71,7 +71,7 @@ class TemplateEngine:
 
                 if outcome.status == "WAITING_APPROVAL" and outcome.approval_token:
                     if dry_run_enabled() and (hub.pending_step_approval or {}).get("kind") == "questions":
-                        # YALNIZCA deneme (FSSC_DRY_RUN=1 + şablon motoru): engelleyici sorulara yönetici yerine önerilen cevap verilir; kayıtta DRY_RUN görünür
+                        # ONLY dry run (FSSC_DRY_RUN=1 + template engine): blocking questions are answered with the recommended answer instead of the manager; DRY_RUN is visible in the record
                         from .. import meetings as M
                         for q in M.open_blocking(hub):
                             await M.answer_question(hub, q["id"], q["recommended"], by="DRY_RUN")

@@ -8,8 +8,8 @@ import { useI18n } from '../i18n';
 type Field = { key: string; label: string; hint: string; kind: 'num' | 'bool' | 'select'; min?: number; max?: number; options?: [string, string][] };
 type Auto = { strict_dod: boolean; question_timeout_s: number | null };
 
-/** Proje ayarları: sprint planlama parametreleri (sprint.*), otonomi anahtarları ve bütçe sınırları (autonomy.budget) tek yerde. */
-// label/hint/options etiketleri çeviri anahtarıdır (render sırasında t() ile çözülür)
+/** Project settings: sprint planning parameters (sprint.*), autonomy switches and budget limits (autonomy.budget) in one place. */
+// label/hint/options labels are translation keys (resolved with t() during render)
 const SPRINT_FIELDS: Field[] = [
   { key: 'enabled', label: 'project.sprint.enabled', hint: 'project.sprint.enabled.hint', kind: 'bool' },
   { key: 'auto_chain', label: 'project.sprint.auto_chain', hint: 'project.sprint.auto_chain.hint', kind: 'bool' },

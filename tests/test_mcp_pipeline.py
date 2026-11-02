@@ -1,5 +1,5 @@
 """
-MCP çekme (pull) modeli uçtan uca: süreç içi `mcp.Client` ile araçları Claude Desktop gibi çağırır.
+MCP pull model end to end: calls the tools like Claude Desktop using an in-process `mcp.Client`.
 """
 
 import asyncio
@@ -44,7 +44,7 @@ def mcp_server(patched_main):
 
 
 async def test_pull_model_run_with_approval(mcp_server, hub, tmp_project):
-    """start → next (adım 1) → submit → WAITING_APPROVAL → onay → adım 2 → submit → RUN_COMPLETE."""
+    """start → next (step 1) → submit → WAITING_APPROVAL → approve → step 2 → submit → RUN_COMPLETE."""
     hub.step_by_step_mode = True
     async with Client(mcp_server, client_info=Implementation(name="pytest-claude-desktop", version="0.1")) as c:
         res = _structured(await c.call_tool("start_pipeline_run", {"steps": [1, 2]}))
@@ -54,7 +54,7 @@ async def test_pull_model_run_with_approval(mcp_server, hub, tmp_project):
         assert res["run"]["status"] == "QUEUED"
         assert res["run"]["client_name"] == "pytest-claude-desktop"
 
-        # İdempotent: ikinci başlatma aynı koşuyu döner
+        # Idempotent: a second start returns the same run
         again = _structured(await c.call_tool("start_pipeline_run", {"steps": [1, 2]}))
         assert again["status"] == "EXISTING" and again["run"]["run_id"] == run_id
 
@@ -66,18 +66,18 @@ async def test_pull_model_run_with_approval(mcp_server, hub, tmp_project):
         assert hub.runs[run_id].status == "ACTIVE"
         assert hub.jira_issues["JIRA-1"]["status"] == "IN_PROGRESS"
 
-        # Aynı adım submit edilene kadar tekrar döner (idempotent)
+        # Returns again until the same step is submitted (idempotent)
         step_again = _structured(await c.call_tool("get_next_step", {"run_id": run_id}))
         assert step_again["order"] == 1
 
         await c.call_tool("report_thinking", {"run_id": run_id, "agent_id": "PM", "text": "PRD'yi derliyorum."})
         assert hub.agents["PM"]["current_thinking"] == "PRD'yi derliyorum."
 
-        # Bozuk JSON → REJECTED (koşu bozulmaz)
+        # Bad JSON → REJECTED (the run is not corrupted)
         bad = _structured(await c.call_tool("submit_step_result", {"run_id": run_id, "order": 1, "result_json": "bu json değil"}))
         assert bad["status"] == "REJECTED" and bad["validation_errors"]
 
-        # Yanlış sıra → REJECTED
+        # Wrong order → REJECTED
         wrong = _structured(await c.call_tool("submit_step_result", {"run_id": run_id, "order": 2, "result_json": _pm_envelope(run_id)}))
         assert wrong["status"] == "REJECTED"
 
@@ -86,23 +86,23 @@ async def test_pull_model_run_with_approval(mcp_server, hub, tmp_project):
         }))
         assert ok["status"] == "WAITING_APPROVAL" and ok["approval_token"]
         assert os.path.isfile(os.path.join(tmp_project, "FS-docs", "PRD.md"))
-        assert hub.jira_issues["JIRA-1"]["status"] == "IN_REVIEW"   # teslim edildi, yönetici onayı bekliyor (onayda DONE)
+        assert hub.jira_issues["JIRA-1"]["status"] == "IN_REVIEW"   # delivered, awaiting manager approval (DONE on approval)
         assert hub.runs[run_id].steps[0].tokens_out == 321
         assert any(e["action"] == "TASK_DISPATCH" and e["from_agent"] == "PM" for e in hub.events)
 
         waiting = _structured(await c.call_tool("wait_for_approval", {"run_id": run_id, "timeout_s": 1}))
         assert waiting["status"] == "STILL_WAITING"
 
-        # Kullanıcı dashboard'dan onaylar → karar anında uygulanır
+        # The user approves from the dashboard → the decision applies instantly
         token = hub.pending_step_approval["approval_token"]
         assert (await hub.approve_step("PROCEED", token=token))["status"] == "APPROVED"
         approved = _structured(await c.call_tool("wait_for_approval", {"run_id": run_id, "timeout_s": 5}))
         assert approved["status"] == "APPROVED" and approved["next_order"] == 2
-        assert hub.jira_issues["JIRA-1"]["status"] == "DONE"   # onayla birlikte madde kapanır
+        assert hub.jira_issues["JIRA-1"]["status"] == "DONE"   # the item closes together with the approval
 
         step2 = _structured(await c.call_tool("get_next_step", {"run_id": run_id}))
         assert step2["status"] == "STEP" and step2["order"] == 2 and step2["agent_id"] == "ARCHITECT"
-        assert "FS-docs/PRD.md" in step2["user_context"]  # önceki artefakt bağlama eklendi
+        assert "FS-docs/PRD.md" in step2["user_context"]  # the previous artifact was added to the context
 
         env2 = json.loads(_pm_envelope(run_id))
         env2.update({"from_agent": "ARCHITECT", "to_agent": "BACKEND_DEV", "intent": "DISPATCH_CONTRACT"})
@@ -137,10 +137,10 @@ async def test_path_traversal_in_files_is_rejected(mcp_server, hub, tmp_project)
 
 
 async def test_template_fallback_after_max_attempts(mcp_server, hub, tmp_project, monkeypatch):
-    """Şablon yedeği yalnızca `llm_fallback` açıkken (deneme); G1 varsayılanı kapalıdır (bkz. test_g1_real_evidence)."""
+    """The template fallback applies only when `llm_fallback` is on (trial); the G1 default is off (see test_g1_real_evidence)."""
     import server.engine.mcp_client as m
     monkeypatch.setattr(m, "MAX_STEP_ATTEMPTS", 2)
-    await hub.update_settings({"llm_fallback": True, "approval_mode": "auto"})   # update_settings adım-adım bayrağını onay modundan türetir
+    await hub.update_settings({"llm_fallback": True, "approval_mode": "auto"})   # update_settings derives the step-by-step flag from the approval mode
     hub.step_by_step_mode = False
     async with Client(mcp_server, client_info=Implementation(name="pytest", version="0")) as c:
         run_id = _structured(await c.call_tool("start_pipeline_run", {"steps": [1]}))["run"]["run_id"]
@@ -148,7 +148,7 @@ async def test_template_fallback_after_max_attempts(mcp_server, hub, tmp_project
         first = _structured(await c.call_tool("submit_step_result", {"run_id": run_id, "order": 1, "result_json": "garbage"}))
         assert first["status"] == "REJECTED"
         second = _structured(await c.call_tool("submit_step_result", {"run_id": run_id, "order": 1, "result_json": "garbage"}))
-        assert second["status"] == "RUN_COMPLETE"  # şablon yedeği ile tamamlandı
+        assert second["status"] == "RUN_COMPLETE"  # completed with the template fallback
         assert os.path.isfile(os.path.join(tmp_project, "FS-docs", "PRD.md"))
         audits = [a["action"] for a in hub.jira_issues["JIRA-1"]["audit_trail"]]
         assert "LLM_FALLBACK" in audits
@@ -195,6 +195,6 @@ async def test_deliberation_via_mcp(mcp_server, hub):
         await c.call_tool("deliberation_turn", {"session_id": sid, "agent_id": "ARCHITECT", "message": "Plan A vs Plan B", "sentiment": "PROPOSAL"})
         await c.call_tool("close_deliberation", {"session_id": sid, "consensus_json": json.dumps({"chosen_plan": "Plan A"})})
         latest = hub.deliberation_engine.get_latest_session()
-        assert latest["status"] == "AWAITING_APPROVAL"                      # ajan önerisi: nihai karar yöneticide
+        assert latest["status"] == "AWAITING_APPROVAL"                      # agent suggestion: the final decision belongs to the manager
         assert latest["consensus_summary"]["chosen_plan"] == "Plan A"
         assert any(e["action"] == "DELIBERATION_SPEECH" for e in hub.events)

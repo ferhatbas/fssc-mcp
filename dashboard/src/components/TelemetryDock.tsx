@@ -11,7 +11,7 @@ interface TelemetryDockProps {
 
 const TOAST_MS = 20000;
 
-/** Sağa sabit, açılır/kapanır CANLI TELEMETRİ günlüğü. Kapalıyken yeni olay gelince 20 sn'lik bir bildirim çıkar; tıklanınca günlük açılır (en güncel konum). */
+/** Fixed to the right, collapsible LIVE TELEMETRY log. When it is closed, a 20-second notification appears on a new event; clicking it opens the log (at the latest position). */
 export const TelemetryDock: React.FC<TelemetryDockProps> = ({ events, currentProjectId }) => {
   const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);
@@ -19,11 +19,11 @@ export const TelemetryDock: React.FC<TelemetryDockProps> = ({ events, currentPro
   const [unseen, setUnseen] = useState(0);
   const lastId = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latest = events.length > 0 ? events[0] : null;       // events yeniden eskiye sıralıdır
+  const latest = events.length > 0 ? events[0] : null;       // events are ordered newest to oldest
 
   useEffect(() => {
     const id = latest ? `${latest.id}|${latest.timestamp}|${latest.action}` : null;
-    if (lastId.current === null) { lastId.current = id; return; }    // ilk yükleme: bildirim çıkarma
+    if (lastId.current === null) { lastId.current = id; return; }    // initial load: do not show a notification
     if (id === lastId.current || !latest) return;
     lastId.current = id;
     if (open) return;
@@ -51,9 +51,9 @@ export const TelemetryDock: React.FC<TelemetryDockProps> = ({ events, currentPro
 
   return (
     <>
-      {/* Açma düğmesi sol raydaki 'Telemetri' (fssc:open-telemetry olayı); yüzen sağ sekme kaldırıldı: board içeriğini örtüyordu */}
+      {/* The open button is 'Telemetri' in the left rail (fssc:open-telemetry event); the floating right tab was removed: it covered the board content */}
 
-      {/* Yeni olay bildirimi (20 sn) */}
+      {/* New event notification (20 s) */}
       {!open && toast && (
         <div className="fixed right-3 top-24 z-50 w-80 animate-in slide-in-from-right-4 duration-200">
         <button
@@ -78,7 +78,7 @@ export const TelemetryDock: React.FC<TelemetryDockProps> = ({ events, currentPro
         </div>
       )}
 
-      {/* Açık çekmece */}
+      {/* Open drawer */}
       {open && (
         <div className="fixed right-3 top-3 bottom-12 z-50 w-[400px] bg-panel border border-line rounded-panel shadow-2xl overflow-hidden flex flex-col animate-in slide-in-from-right-4 duration-200">
           <button type="button" onClick={() => setOpen(false)} title={t('misc.dock.closeEsc', undefined, 'Kapat (Esc)')} aria-label={t('misc.dock.closeDock', undefined, 'Telemetriyi kapat')}

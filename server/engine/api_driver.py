@@ -1,8 +1,8 @@
-"""API sürücüsü: MCP istemcisi olmadan koşuyu sunucunun kendisi bir model API'siyle (varsayılan Meta Model API) üretir.
+"""API driver: without an MCP client, the server itself produces the run through a model API (default Meta Model API).
 
-Koşu motoru `mcp_client` olarak kalır; böylece doğrulama, düzeltme turu, onay kapıları ve commit mantığı Claude Desktop / Muse Code ile
-birebir aynıdır. Sürücü yalnızca istemcinin rolünü oynar: `next_step` → model çağrısı → `submit_result`; onay/duraklatmada `wait_approval` bekler.
-Anahtar yalnızca `MODEL_API_KEY` ortam değişkeninden gelir (`server/llm/model_api.py`).
+The run engine stays `mcp_client`; so verification, fix rounds, approval gates and commit logic are identical to Claude Desktop / Muse Code.
+The driver only plays the client's role: `next_step` → model call → `submit_result`; on approval/pause it waits with `wait_approval`.
+The key comes only from the `MODEL_API_KEY` environment variable (`server/llm/model_api.py`).
 """
 from __future__ import annotations
 
@@ -18,10 +18,10 @@ from ..llm.model_api import (DEFAULT_MODEL, Completion, ModelApiClient, ModelApi
 log = logging.getLogger("fssc.api_driver")
 
 CLIENT = {"name": "FS-SC API driver", "version": "1"}
-MAX_REJECTS = 3                 # aynı adım için en çok bu kadar model çağrısı; dolunca koşu duraklar (para yakan döngüye karşı)
-MIN_OUTPUT_TOKENS = 16384       # başlangıç çıktı sınırı en az bu kadar (sınır yalnızca üst limittir; kullanılmayan token ücretlenmez)
-MAX_OUTPUT_TOKENS = 32768       # kesilen çıktıda sınır bu değere kadar katlanır; yine kesilirse koşu duraklar
-MAX_STEPS_PER_RUN = 2000        # kaçak döngüye karşı üst sınır
+MAX_REJECTS = 3                 # at most this many model calls for the same step; once reached the run pauses (against a money-burning loop)
+MIN_OUTPUT_TOKENS = 16384       # the initial output limit is at least this much (the limit is only a ceiling; unused tokens are not charged)
+MAX_OUTPUT_TOKENS = 32768       # on truncated output the limit doubles up to this value; if it is still truncated the run pauses
+MAX_STEPS_PER_RUN = 2000        # upper bound against a runaway loop
 STOP_STATUSES = {"RUN_COMPLETE", "CANCELLED", "BLOCKED", "SESSION_BOUNDARY"}
 
 API_INSTRUCTIONS = N_(
@@ -32,16 +32,16 @@ API_INSTRUCTIONS = N_(
 )
 
 _tasks: Dict[str, "asyncio.Task[Any]"] = {}
-last_error: Dict[str, str] = {}          # run_id -> son hata (durum ucu gösterir)
-usage: Dict[str, Dict[str, Any]] = {}    # run_id -> canlı kullanım ve durum (panoda gösterilir)
-_step_calls: Dict[str, Dict[tuple, int]] = {}   # run_id -> {adım kimliği: bu sürücü oturumundaki çağrı sayısı}; kimlik = (sıra, tür, düzeltme turu, ajan, imleç): görev, düzeltme ve yeniden kapsamlama AYNI sırayı paylaşır
+last_error: Dict[str, str] = {}          # run_id -> last error (the status endpoint shows it)
+usage: Dict[str, Dict[str, Any]] = {}    # run_id -> live usage and state (shown on the dashboard)
+_step_calls: Dict[str, Dict[tuple, int]] = {}   # run_id -> {step id: number of calls in this driver session}; id = (order, kind, fix round, agent, cursor): task, fix and re-scoping SHARE THE SAME order
 
 
-_last_sig: Dict[str, Dict[tuple, str]] = {}      # run_id -> {adım kimliği: son red imzası}; duraklatıp sürdürmede de korunur (aynı hata = aynı iş tekrarı)
+_last_sig: Dict[str, Dict[tuple, str]] = {}      # run_id -> {step id: last reject signature}; preserved across pause and resume (same error = repeat of the same work)
 
 
 def _sig(errors: str) -> str:
-    """Hata imzası: ilk satır, sayılar ve boşluklar atılmış (aynı nedenin farklı sayılarla tekrarı aynı sayılır)."""
+    """Error signature: first line, with numbers and whitespace dropped (the same cause repeating with different numbers counts as the same)."""
     import re
     first = (errors or "").strip().splitlines()[0] if (errors or "").strip() else ""
     return re.sub(r"[\d\s]+", " ", first).strip().lower()[:160]
@@ -53,7 +53,7 @@ def _u(run_id: str) -> Dict[str, Any]:
 
 
 def _lang(hub, project_id: Optional[str]) -> str:
-    """Koşunun projesinin dili: durum/hata metinleri aktif proje değil koşunun projesi diliyle yazılır."""
+    """The run's project language: status/error texts are written in the language of the run's project, not the active project."""
     try:
         return I18N.normalize(((hub.projects.get(project_id) or {}).get("settings") or {}).get("project_language") or I18N.project_lang(hub))
     except Exception:
@@ -73,7 +73,7 @@ def settings_of(hub) -> Dict[str, Any]:
 
 
 def resolve_model(hub, project_id: Optional[str]) -> str:
-    """Proje sağlayıcısı Meta ise panoda seçilen model; değilse `api_model` ayarı; yoksa varsayılan."""
+    """If the project provider is Meta, the model selected on the dashboard; otherwise the `api_model` setting; otherwise the default."""
     cfg = hub.get_model_config(project_id) or {}
     if str(cfg.get("provider", "")).lower() == "meta" and cfg.get("model_id"):
         return str(cfg["model_id"])
@@ -96,25 +96,25 @@ def build_messages(step: Dict[str, Any]) -> List[Dict[str, str]]:
 
 
 def step_key(step: Dict[str, Any], run=None) -> tuple:
-    """Adım kimliği: aynı `order`'ı görev, düzeltme turları ve yeniden kapsamlama paylaşır; sayaçlar adım başına tutulur (aksi hâlde önceki adımın çağrıları sonrakinin hakkından düşer)."""
+    """Step id: task, fix rounds and re-scoping share the same `order`; counters are kept per step (otherwise the previous step's calls would eat into the next one's allowance)."""
     return (int(step.get("order") or 0), str(step.get("kind") or ""), int(step.get("fix_round") or 0), str(step.get("agent_id") or step.get("role") or ""), int(getattr(run, "cursor", 0) or 0))
 
 
 async def _stuck(hub, run, order: int, reason: str, detail: str, message: str) -> None:
-    """Sürücü bu adımda daha fazla denemeyecek: yöneticiye seçenekli soru açar, sonra koşuyu duraklatan hatayı fırlatır."""
+    """The driver will not try this step any more: opens a question with options for the manager, then raises the error that pauses the run."""
     try:
         from .. import stuck as ST
         cur = run.current_step
         rec = cur if cur is not None and cur.order == order else next((s for s in reversed(run.steps) if s.order == order), None)
         if rec is not None:
             await ST.raise_question(hub, run, rec, reason, detail)
-    except Exception as e:      # noqa: BLE001 - soru açılamasa da koşu yine duraklar
+    except Exception as e:      # noqa: BLE001 - the run pauses even if the question cannot be opened
         log.warning("takılan görev sorusu açılamadı: %s", e)
     raise ModelApiError(message + " " + tx("Sorular bölümünde seçenekli bir soru açıldı."), fatal=True)
 
 
 async def _produce(api, hub, run, step: Dict[str, Any], llm: ModelApiClient) -> None:
-    """Tek adım: üret, gönder; REJECTED gelirse hata listesiyle aynı konuşmada yeniden dene. Çağrı sayısı ve token bütçesi sınırlıdır."""
+    """A single step: generate, submit; if REJECTED, retry in the same conversation with the error list. The number of calls and the token budget are bounded."""
     cfg = hub.get_model_config(run.project_id) or {}
     max_tokens = max(int(cfg.get("max_tokens") or 0), MIN_OUTPUT_TOKENS)
     temperature = cfg.get("temperature")
@@ -141,8 +141,8 @@ async def _produce(api, hub, run, step: Dict[str, Any], llm: ModelApiClient) -> 
         u["tokens_in"] += comp.tokens_in
         u["tokens_out"] += comp.tokens_out
         if comp.finish_reason == "length":
-            # Kesik çıktı geçerli JSON olamaz: sunucuya göndermek ve kesik metni geri beslemek boşa token/dakika yakar.
-            # Gönderme; sınırı katla ve aynı istemle yeniden iste. Üst sınırda hâlâ kesiliyorsa koşu duraklar.
+            # Truncated output cannot be valid JSON: sending it to the server and feeding the truncated text back burns tokens/minutes for nothing.
+            # Do not send; double the limit and ask again with the same prompt. If it is still truncated at the upper limit, the run pauses.
             u["rejected"] += 1
             errs = tx("Çıktı {n} token sınırında kesildi", n=max_tokens)
             if comp.reasoning_tokens:
@@ -152,7 +152,7 @@ async def _produce(api, hub, run, step: Dict[str, Any], llm: ModelApiClient) -> 
                 await _stuck(hub, run, order, "output_truncated", "", tx("Çıktı {n} token sınırında kesildi; görevi küçültün (daha az dosya) ya da farklı bir model seçin.", n=max_tokens))
             max_tokens = min(max_tokens * 2, MAX_OUTPUT_TOKENS)
             if effort != "minimal" and comp.reasoning_tokens * 2 >= comp.tokens_out:
-                effort = "minimal"          # çıkış bütçesinin yarıdan fazlası akıl yürütmeye gitti: yeniden denerken en düşük düzey
+                effort = "minimal"          # more than half of the output budget went to reasoning: lowest level when retrying
             messages = build_messages(step) + [{"role": "user", "content": tx("Önceki yanıt token sınırında kesildi. Dosyaları kısa tut (gereksiz yorum, tekrar ve uzun örnek verme) ve tüm teslimi tek yanıtta tamamla.")}]
             continue
         _set(run.run_id, state=tx("sonuç gönderiliyor (adım #{n})", n=order))
@@ -166,7 +166,7 @@ async def _produce(api, hub, run, step: Dict[str, Any], llm: ModelApiClient) -> 
         sigs = _last_sig.setdefault(run.run_id, {})
         sig = _sig(errs)
         if sig and sigs.get(key) == sig:
-            # Aynı neden art arda: modele aynı isteği üçüncü kez göndermek aynı sonucu verir. Dur, insana bırak.
+            # The same cause repeatedly: sending the model the same request a third time gives the same result. Stop, leave it to the human.
             _set(run.run_id, last_reject={"order": order, "errors": errs[:600], "output_chars": len(comp.text), "finish_reason": comp.finish_reason})
             await _stuck(hub, run, order, "same_error", errs.splitlines()[0][:160],
                          tx("Aynı hata art arda tekrarlandı ({err}); aynı isteği yinelemek yerine koşu duraklatıldı. Görevi ya da modeli değiştirip sürdürün.", err=errs.splitlines()[0][:160]))
@@ -178,14 +178,14 @@ async def _produce(api, hub, run, step: Dict[str, Any], llm: ModelApiClient) -> 
 
 
 async def drive(api, run_id: str, llm: Optional[ModelApiClient] = None) -> str:
-    """Koşuyu bitene/bloke olana kadar sürer. Dönüş: son durum."""
+    """Runs the run until it finishes/is blocked. Returns: the final state."""
     hub = api.hub
     run = api._run(run_id)
     llm = llm or ModelApiClient(base_url=settings_of(hub)["base_url"], model=resolve_model(hub, run.project_id))
     last = "STARTED"
-    if run_id not in usage:      # sunucu yeniden başladıysa sayaç koşunun kayıtlı (kabul edilmiş) token toplamından başlar: bütçe yeniden dolmaz
+    if run_id not in usage:      # if the server restarted the counter starts from the run's recorded (accepted) token total: the budget does not refill
         _set(run_id, tokens_in=sum(int(getattr(s, "tokens_in", 0) or 0) for s in run.steps), tokens_out=sum(int(getattr(s, "tokens_out", 0) or 0) for s in run.steps))
-    lang_token = I18N._current.set(_lang(hub, run.project_id))      # bu görev boyunca metinler koşunun proje diliyle üretilir
+    lang_token = I18N._current.set(_lang(hub, run.project_id))      # for this task, texts are produced in the language of the run's project
     try:
         for _ in range(MAX_STEPS_PER_RUN):
             res = await api.next_step(run_id, CLIENT)
@@ -212,7 +212,7 @@ async def drive(api, run_id: str, llm: Optional[ModelApiClient] = None) -> str:
         log.warning("API sürücüsü durdu (%s): %s", run_id, e)
         if not run.is_terminal and not run.paused:
             try:
-                await api.pause_run(run_id, reason=("API: " + str(e))[:200])      # kullanıcı panoda görür; düzeltince "Devam" der
+                await api.pause_run(run_id, reason=("API: " + str(e))[:200])      # the user sees it on the dashboard; says "Continue" after fixing
             except Exception:
                 pass
         return "ERROR"
@@ -236,14 +236,14 @@ async def drive(api, run_id: str, llm: Optional[ModelApiClient] = None) -> str:
 
 
 def spawn(api, run) -> bool:
-    """Ayar açıksa koşu için arka plan sürücüsü başlatır (aynı koşu için tek görev)."""
+    """If the setting is on, starts a background driver for the run (a single task per run)."""
     if not settings_of(api.hub)["enabled"] or run.engine != "mcp_client":
         return False
     t = _tasks.get(run.run_id)
     if t is not None and not t.done():
         return False
     last_error.pop(run.run_id, None)
-    _step_calls.pop(run.run_id, None)          # duraklatılıp sürdürülen koşuda deneme sayacı sıfırlanır (token toplamı kalır)
+    _step_calls.pop(run.run_id, None)          # in a run that is paused and resumed, the attempt counter resets (the token total stays)
     with I18N.use_lang(_lang(api.hub, run.project_id)):
         _set(run.run_id, state=tx("başlıyor"), stopped=False)
     _tasks[run.run_id] = asyncio.get_running_loop().create_task(drive(api, run.run_id), name=f"api-driver-{run.run_id}")

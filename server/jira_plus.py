@@ -1,11 +1,11 @@
-"""Jira+ (G5, belge §4.1): yerel iş yönetimi — gerçek Jira'ya ihtiyaç bırakmayan madde modeli ve işlemleri.
+"""Jira+ (G5, doc §4.1): local work management — an item model and operations that remove the need for a real Jira.
 
-Alanlar: `issue_type` (EPIC … SPIKE), `labels[]`, `components[]`, `estimate`, `due`, `links[]` (ters bağ hedefte tutulur), `comments[]`,
-`attachments[]`, `watchers[]`, `history[]` (alan bazlı değişiklik kaydı), `deleted{}` (yumuşak silme), `board_rank` (Kanban sütun sırası).
-İşlemler: düzenle, sil/geri al, yorum, bağ, ek, Kanban taşıma (durum + sıra), sprint sabitleme/sıra (eski `/plan` ucu), toplu işlem,
-JQL benzeri sorgu, kayıtlı süzgeçler, madde zaman çizelgesi ("neden bu durumda"), kanıt (koşu/adım/commit/doğrulama/DoD/AC kapsama) ve sprint panosu.
-Hepsi sunucu durumunda (`hub.jira_issues`) çalışır; her değişiklik denetim izine yazılır ve `JIRA_UPDATED` ile yayınlanır.
-Sunucu tarafı planlama (sprint adayları, açık iş, hikâye kırılımı) silinmiş maddeyi görmez.
+Fields: `issue_type` (EPIC … SPIKE), `labels[]`, `components[]`, `estimate`, `due`, `links[]` (the reverse link is kept on the target), `comments[]`,
+`attachments[]`, `watchers[]`, `history[]` (per-field change log), `deleted{}` (soft delete), `board_rank` (Kanban column order).
+Operations: edit, delete/restore, comment, link, attachment, Kanban move (status + order), sprint pin/order (old `/plan` endpoint), bulk operation,
+JQL-like query, saved filters, item timeline ("why is it in this state"), evidence (run/step/commit/verification/DoD/AC coverage) and the sprint board.
+All of it works on server state (`hub.jira_issues`); every change is written to the audit trail and published with `JIRA_UPDATED`.
+Server-side planning (sprint candidates, open work, story breakdown) does not see a deleted item.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _att_from_str(s: str) -> Dict[str, Any]:
 
 
 def ensure_fields(issue: Dict[str, Any]) -> Dict[str, Any]:
-    """Eski kayıtlara yeni alanları ekler (yerinde); dize ek kayıtları sözlüğe çevrilir."""
+    """Adds the new fields to old records (in place); string attachment entries are converted to dicts."""
     for k in ("labels", "components", "links", "comments", "watchers", "history"):
         if not isinstance(issue.get(k), list):
             issue[k] = []
@@ -62,7 +62,7 @@ def ensure_fields(issue: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def active(hub) -> List[Dict[str, Any]]:
-    """Silinmemiş maddeler (sunucu tarafı planlama bunları görür)."""
+    """Non-deleted items (server-side planning sees these)."""
     return [i for i in hub.jira_issues.values() if not i.get("deleted")]
 
 
@@ -79,7 +79,7 @@ def _hist(issue: Dict[str, Any], by: str, field: str, old: Any, new: Any) -> Non
 
 
 async def _touch(hub, issue: Dict[str, Any], by: str, action: str, notes: str = "") -> None:
-    """Denetim izi + `JIRA_UPDATED` yayını + kayıt (record_task_audit hepsini yapar)."""
+    """Audit trail + `JIRA_UPDATED` publication + record (record_task_audit does all of it)."""
     issue["updated_at"] = now()
     await hub.record_task_audit(issue["id"], by, action, notes=notes[:400])
 
@@ -109,7 +109,7 @@ def _ancestors(hub, issue_id: str) -> List[str]:
 
 
 def validate_field(hub, issue: Dict[str, Any], field: str, value: Any) -> Any:
-    """Alan değerini doğrular/normalize eder; hatada ValueError."""
+    """Validates/normalizes a field value; ValueError on error."""
     if field == "title":
         s = str(value or "").strip()
         if not s:
@@ -176,7 +176,7 @@ def validate_field(hub, issue: Dict[str, Any], field: str, value: Any) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# Düzenleme, yumuşak silme
+# Edit, soft delete
 # ---------------------------------------------------------------------------
 async def edit_issue(hub, issue_id: str, updates: Dict[str, Any], by: str = "MANAGER") -> Dict[str, Any]:
     issue = get(hub, issue_id)
@@ -199,13 +199,13 @@ async def edit_issue(hub, issue_id: str, updates: Dict[str, Any], by: str = "MAN
         notes.append(f"{k}: {str(issue.get(k))[:40]!r} → {str(nv)[:40]!r}")
         issue[k] = nv
     if "issue_type" in changes and issue.get("kind"):
-        issue["kind"] = KIND_FOR_TYPE.get(changes["issue_type"], "task")      # sunucu planlaması `kind` ile çalışır
+        issue["kind"] = KIND_FOR_TYPE.get(changes["issue_type"], "task")      # server planning works with `kind`
     await _touch(hub, issue, by, "FIELD_CHANGED", "; ".join(notes))
     return issue
 
 
 async def delete_issue(hub, issue_id: str, by: str = "MANAGER", reason: str = "") -> Dict[str, Any]:
-    """Yumuşak silme: madde kalır (geri alınabilir), sunucu planlaması ve pano (varsayılan) onu görmez."""
+    """Soft delete: the item stays (can be restored), server planning and the board (by default) do not see it."""
     issue = get(hub, issue_id)
     if issue.get("deleted"):
         return issue
@@ -213,7 +213,7 @@ async def delete_issue(hub, issue_id: str, by: str = "MANAGER", reason: str = ""
         raise PermissionError(tx("Başlamış iş silinemez (IN_PROGRESS/IN_REVIEW); önce adımın bitmesini ya da koşunun kapanmasını bekleyin."))
     sp = SP.get_sprint(hub, int(issue["sprint"])) if issue.get("sprint") else None
     if sp is not None and sp.get("status") in SPRINT_STARTED:
-        # Yönetici kararı: başlamamış (kuyrukta bekleyen) iş sprintten çıkarılır; adım koşudan kalkar, kapsam değişikliği kaydedilir.
+        # Manager decision: work that has not started (waiting in the queue) is removed from the sprint; the step is removed from the run and the scope change is recorded.
         from . import sprint_flow as SPF
         queued = SPF._queued_step(hub, issue_id) or SPF._queued_step(hub, issue_id, ("PENDING", "SKIPPED"))
         if queued is None:
@@ -248,8 +248,8 @@ async def restore_issue(hub, issue_id: str, by: str = "MANAGER") -> Dict[str, An
 
 
 async def correct_assignee(hub, issue_id: str, by: str = "MANAGER") -> Dict[str, Any]:
-    """Yanlışlıkla (ör. toplu işlemle) değişen sorumluyu denetim kaydındaki ÖNCEKİ değere döndürür. Kapanmış sprintin dondurulmuş maddesinde de çalışır:
-    yeni bir değer yazmaz, yalnızca kayıtlı eski değeri geri koyar ve 'ASSIGNEE_CORRECTED' olarak denetime işler."""
+    """Reverts an assignee changed by mistake (e.g. via a bulk operation) to the PREVIOUS value in the audit record. Also works on a frozen item of a closed sprint:
+    writes no new value, only puts back the recorded old value and logs it to the audit as 'ASSIGNEE_CORRECTED'."""
     issue = get(hub, issue_id)
     last = next((a for a in reversed(issue.get("audit_trail") or []) if a.get("action") == "FIELD_CHANGED" and str(a.get("notes") or "").startswith("assignee:")), None)
     m = re.match(r"assignee: '([^']*)' \S+ '([^']*)'", str((last or {}).get("notes") or ""))
@@ -267,7 +267,7 @@ async def correct_assignee(hub, issue_id: str, by: str = "MANAGER") -> Dict[str,
 
 
 # ---------------------------------------------------------------------------
-# Yorum, bağ, ek
+# Comment, link, attachment
 # ---------------------------------------------------------------------------
 async def add_comment(hub, issue_id: str, text: str, author: str = "MANAGER", kind: str = "manager") -> Dict[str, Any]:
     issue = get(hub, issue_id)
@@ -292,7 +292,7 @@ async def delete_comment(hub, issue_id: str, comment_id: str, by: str = "MANAGER
 
 
 async def add_link(hub, issue_id: str, link_type: str, target: str, by: str = "MANAGER") -> Dict[str, Any]:
-    """Bağ iki yönlüdür: `A blocks B` yazılınca B'de `is_blocked_by A` tutulur."""
+    """Links are two-way: when `A blocks B` is written, `is_blocked_by A` is kept on B."""
     issue = get(hub, issue_id)
     lt = str(link_type or "").lower()
     if lt not in LINK_INVERSE:
@@ -334,7 +334,7 @@ async def remove_link(hub, issue_id: str, link_type: str, target: str, by: str =
 
 
 async def add_attachment(hub, issue_id: str, name: str = "", path: str = "", url: str = "", by: str = "MANAGER") -> Dict[str, Any]:
-    """Ek, kasa dosyası / E2E ekran görüntüsü gibi bir yol ya da adres referansıdır (kopyalanmaz)."""
+    """An attachment is a path or address reference such as a vault file / E2E screenshot (it is not copied)."""
     issue = get(hub, issue_id)
     ref = str(path or url or "").strip()
     if not ref:
@@ -361,7 +361,7 @@ async def remove_attachment(hub, issue_id: str, attachment_id: str, by: str = "M
 
 
 # ---------------------------------------------------------------------------
-# Kanban taşıma, sprint sabitleme (eski /plan), toplu işlem
+# Kanban move, sprint pin (old /plan), bulk operation
 # ---------------------------------------------------------------------------
 def _board_key(i: Dict[str, Any]) -> Tuple[int, int]:
     r = i.get("board_rank")
@@ -369,7 +369,7 @@ def _board_key(i: Dict[str, Any]) -> Tuple[int, int]:
 
 
 async def move_issue(hub, issue_id: str, status: str, index: Optional[int] = None, by: str = "MANAGER") -> Dict[str, Any]:
-    """Sürükle-bırak: hedef sütun (durum) ve sütun içi sıra. DONE'a elle taşıma DoD kanıtı olmadan yönetici sorumluluğundadır (STATUS_OVERRIDE)."""
+    """Drag-and-drop: target column (status) and order within the column. Manually moving to DONE without DoD evidence is the manager's responsibility (STATUS_OVERRIDE)."""
     issue = get(hub, issue_id)
     if status not in STATUSES:
         raise ValueError(tx("Durum {values} olmalı.", values=', '.join(STATUSES)))
@@ -396,8 +396,8 @@ async def move_issue(hub, issue_id: str, status: str, index: Optional[int] = Non
 
 
 async def plan_issue(hub, issue_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
-    """Yönetici müdahalesi: görevi düzenle, bir sprinte sabitle (`planned_sprint`) ya da backlog sırasında taşı (`move`: up|down).
-    Başlamış/bitmiş ya da kapanmış sprintte kalan işin sprinti ve sırası değişmez (PermissionError)."""
+    """Manager intervention: edit the task, pin it to a sprint (`planned_sprint`) or move it in the backlog order (`move`: up|down).
+    The sprint and order of work that has started/finished or remains in a closed sprint do not change (PermissionError)."""
     issue = get(hub, issue_id)
     updates: Dict[str, Any] = {k: body[k] for k in PLAN_EDITABLE if k in body}
     plans = "planned_sprint" in body or body.get("move") in ("up", "down")
@@ -426,7 +426,7 @@ async def plan_issue(hub, issue_id: str, body: Dict[str, Any]) -> Dict[str, Any]
 
 
 async def bulk(hub, ids: List[str], action: str, value: Any = None, by: str = "MANAGER") -> Dict[str, Any]:
-    """Toplu işlem; her madde için ayrı sonuç (biri kalınca diğerleri sürer)."""
+    """Bulk operation; a separate result for each item (if one fails, the others continue)."""
     if action not in BULK_ACTIONS:
         raise ValueError(tx("Toplu işlem {values} olmalı.", values=', '.join(BULK_ACTIONS)))
     results: List[Dict[str, Any]] = []
@@ -464,7 +464,7 @@ async def bulk(hub, ids: List[str], action: str, value: Any = None, by: str = "M
 
 
 # ---------------------------------------------------------------------------
-# JQL benzeri sorgu: `status in (BACKLOG, DONE) and assignee = QA and label = api and not type = BUG order by priority desc`
+# JQL-like query: `status in (BACKLOG, DONE) and assignee = QA and label = api and not type = BUG order by priority desc`
 # ---------------------------------------------------------------------------
 _TOKEN_RX = re.compile(r'"[^"]*"|\'[^\']*\'|\(|\)|,|!=|>=|<=|!~|=|~|>|<|[^\s(),=~!<>]+')
 FIELDS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
@@ -506,7 +506,7 @@ def _unq(t: str) -> Any:
 
 
 def parse_query(q: str) -> Tuple[Any, Optional[Tuple[str, bool]]]:
-    """→ (AST | None, (sıralama alanı, azalan mı) | None). AST: ('and'|'or', a, b) | ('not', a) | ('cmp', alan, op, [değerler])."""
+    """→ (AST | None, (sort field, descending?) | None). AST: ('and'|'or', a, b) | ('not', a) | ('cmp', field, op, [values])."""
     toks = _TOKEN_RX.findall(q or "")
     low = [t.lower() for t in toks]
     order: Optional[Tuple[str, bool]] = None
@@ -639,7 +639,7 @@ def _cmp(actual: Any, op: str, vals: List[Any]) -> bool:
     try:
         a, b = float(s), float(str(v))
     except (TypeError, ValueError):
-        a, b = s.lower(), str(v).lower()        # tarih (ISO) ve metin: sözlük sırası
+        a, b = s.lower(), str(v).lower()        # date (ISO) and text: dictionary order
     return {">": a > b, "<": a < b, ">=": a >= b, "<=": a <= b}[op]
 
 
@@ -666,7 +666,7 @@ def _mentions(ast: Any, field: str) -> bool:
 
 
 def query(hub, q: str, include_deleted: bool = False) -> List[Dict[str, Any]]:
-    """Sorguya uyan maddeler (silinmişler, sorgu `deleted` alanını anmıyorsa ya da include_deleted verilmediyse dışarıda)."""
+    """Items matching the query (deleted ones are excluded unless the query mentions the `deleted` field or include_deleted is given)."""
     ast, order = parse_query(q)
     items = [ensure_fields(i) for i in hub.jira_issues.values() if include_deleted or _mentions(ast, "deleted") or not i.get("deleted")]
     out = [i for i in items if match(i, ast)]
@@ -690,7 +690,7 @@ async def save_filter(hub, name: str, q: str) -> Dict[str, Any]:
     n = str(name or "").strip()[:60]
     if not n:
         raise ValueError(tx("Süzgeç adı gerekli."))
-    parse_query(q)                                           # geçersiz sorgu kaydedilmez
+    parse_query(q)                                           # an invalid query is not saved
     f = {"name": n, "q": str(q or "")[:500], "created_at": now()}
     await hub.update_settings({"jira_filters": [*[x for x in saved_filters(hub) if x.get("name") != n], f]})
     return f
@@ -705,7 +705,7 @@ async def delete_filter(hub, name: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Zaman çizelgesi ("neden bu durumda") ve kanıt
+# Timeline ("why is it in this state") and evidence
 # ---------------------------------------------------------------------------
 def _iso(ts: Any) -> str:
     s = str(ts or "")
@@ -715,7 +715,7 @@ def _iso(ts: Any) -> str:
 def _issue_steps(hub, issue_id: str) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for run in sorted(hub.runs.values(), key=lambda r: r.created_at):
-        if run.project_id != hub.active_project_id:       # JIRA-1 gibi kimlikler projeler arasında çakışır
+        if run.project_id != hub.active_project_id:       # ids like JIRA-1 collide across projects
             continue
         for s in run.steps:
             if s.issue_id != issue_id:
@@ -750,7 +750,7 @@ def timeline(hub, issue_id: str) -> Dict[str, Any]:
 
 
 def _why(issue: Dict[str, Any], entries: List[Dict[str, Any]]) -> str:
-    """Son durum geçişini yapan kapı/adım: "DONE: APPROVED — … (PM, 2026-…)"."""
+    """The gate/step that made the last status transition: "DONE: APPROVED — … (PM, 2026-…)"."""
     last = None
     for e in entries:
         if e["kind"] == "audit" and (str(e.get("action", "")).startswith("STATUS_") or e.get("action") in STATUS_ACTIONS):
@@ -766,7 +766,7 @@ def _why(issue: Dict[str, Any], entries: List[Dict[str, Any]]) -> str:
 
 
 def _scenario_files(hub, tests: List[str]) -> List[Dict[str, Any]]:
-    """Kanıt dosyaları için sözel senaryo listesi (test başlıkları): pano kanıt satırında kod okumadan görülür. Dosya olmayan kanıtlar (test kimliği) atlanır."""
+    """Verbal scenario list for the evidence files (test titles): visible in the dashboard evidence row without reading code. Evidence that is not a file (a test id) is skipped."""
     from . import project_files as PF
     out: List[Dict[str, Any]] = []
     for t in tests[:6]:
@@ -781,7 +781,7 @@ def _scenario_files(hub, tests: List[str]) -> List[Dict[str, Any]]:
 
 
 def evidence(hub, issue_id: str) -> Dict[str, Any]:
-    """Madde kartı rozetleri (§4.1 madde 4): kim/hangi adım/hangi commit, doğrulama, DoD listesi, AC kapsama."""
+    """Item card badges (§4.1 item 4): who/which step/which commit, verification, DoD list, AC coverage."""
     issue = get(hub, issue_id)
     steps = _issue_steps(hub, issue_id)
     last_ver = next((s["verification"] for s in reversed(steps) if s["verification"]), None)
@@ -789,7 +789,7 @@ def evidence(hub, issue_id: str) -> Dict[str, Any]:
     dod = next((s["dod"] for s in reversed(steps) if s["dod"]), None)
     project_dir = (hub.projects.get(hub.active_project_id) or {}).get("path") or hub.default_project_path
     if not commits:
-        # Koşu kaydı yoksa (registry/runs.json kaybı) commit kanıtı git geçmişinden okunur
+        # If there is no run record (registry/runs.json lost), commit evidence is read from the git history
         from .scm import commits_by_issue
         commits = [{"commit": c["commit"], "run_id": "", "order": issue.get("order") or 0, "at": c["at"], "role": "SCM", "source": "git"}
                    for c in commits_by_issue(project_dir).get(str(issue_id).upper(), [])]
@@ -816,7 +816,7 @@ def evidence(hub, issue_id: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Sprint panosu (§4.1 madde 3)
+# Sprint board (§4.1 item 3)
 # ---------------------------------------------------------------------------
 def _done_at(issue: Dict[str, Any]) -> str:
     for a in reversed(issue.get("audit_trail") or []):
@@ -854,7 +854,7 @@ def _sprint_summary(hub, sp: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def idle_notice(hub, st: Dict[str, Any], sprints: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Koşu yokken panoda 'ne oldu, neden, ne yapılacak' bilgisi: kullanıcı boş ekranla bırakılmaz."""
+    """When no run exists, 'what happened, why, what to do' information on the board: the user is not left with an empty screen."""
     if not SP.enabled(hub) or hub.active_run_for(hub.active_project_id) is not None:
         return None
     from . import meetings as M
@@ -881,7 +881,7 @@ def sprint_board(hub) -> Dict[str, Any]:
     c = SP.cfg(hub)
     sprints = st.get("sprints") or []
     open_sprints = [s for s in sprints if s.get("status") not in ("CLOSED", "CANCELLED")]
-    # Güncel sprint: çalışan (IN_PROGRESS) en yeni sprint; yoksa açık olanların en yenisi (eski, takılı kalmış IN_REVIEW/BLOCKED sprint güncel sayılmaz)
+    # Current sprint: the newest running (IN_PROGRESS) sprint; otherwise the newest of the open ones (an old, stuck IN_REVIEW/BLOCKED sprint is not counted as current)
     current = next((s for s in reversed(open_sprints) if s.get("status") == "IN_PROGRESS"), open_sprints[-1] if open_sprints else (sprints[-1] if sprints else None))
     pending = hub.pending_step_approval if (hub.pending_step_approval or {}).get("kind") == "sprint_commit" else None
     cap, cap_reason = SP.capacity(hub)

@@ -6,13 +6,13 @@ import { useI18n } from '../i18n';
 
 interface Blocked { sprint: number; reason: string; detail?: string }
 
-// yedek metinler; çeviri sprint.blocked.title.<KOD>
+// fallback texts; the translation is sprint.blocked.title.<CODE>
 const TITLES: Record<string, string> = {
   BUDGET_EXCEEDED: 'Sprint bütçesi aşıldı', STALLED: 'Sprint ilerlemiyor', BLOCKING_QUESTION: 'Engelleyici soru açık',
   PRECONDITION_LOST: 'Kapanış koşulu eksik', CARRY_OVER_LIMIT: 'Taşıma sınırı aşıldı', NO_PROGRESS: 'İlerleme yok',
 };
 
-/** Pano genelinde engel kartı: ne oldu, ne kadar, ne yapılır. Bütçe aşıldıysa sağdan açılan çekmecede sınırlar düzenlenir ve sprint sürdürülür. */
+/** Dashboard-wide block card: what happened, how much, what to do. If the budget was exceeded, the limits are edited in a drawer that opens from the right and the sprint is resumed. */
 export const SprintBlockedBanner: React.FC = () => {
   const { t } = useI18n();
   const [b, setB] = useState<Blocked | null>(null);
@@ -25,7 +25,7 @@ export const SprintBlockedBanner: React.FC = () => {
       const j = await fetch(api('/api/sprints/board')).then(r => r.json());
       const c = j?.current;
       setB(c && c.status === 'BLOCKED' && c.blocked ? { sprint: c.sprint_number, reason: c.blocked.reason, detail: c.blocked.detail } : null);
-    } catch { /* sunucu yoksa kart gösterilmez */ }
+    } catch { /* no card is shown without a server */ }
   }, []);
   useEffect(() => {
     void load();

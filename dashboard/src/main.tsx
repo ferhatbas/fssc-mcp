@@ -10,7 +10,7 @@ import { I18nProvider } from './i18n';
 try {
   const fs = Number(localStorage.getItem('fssc_font_px')) || 14;
   document.documentElement.style.fontSize = `${Math.min(18, Math.max(12, fs))}px`;
-} catch { /* localStorage yoksa varsayılan */ }
+} catch { /* default if localStorage is unavailable */ }
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

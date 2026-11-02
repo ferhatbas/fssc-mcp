@@ -1,14 +1,14 @@
-"""Veri dayanıklılığı: çalışma klasörü ve registry için anlık görüntüler (snapshot), bütünlük kontrolü, geri yükleme.
+"""Data durability: snapshots for the working folder and the registry, integrity check, restore.
 
-Neden (saha, 2026-10-14): registry (history/projects_registry.json, git dışı) yeniden oluşunca hub projeyi sıfırdan kaydetti ve
-`.fs-workspace` durumunu (Jira, görevler, şartnameler, koşu geçmişi, teknoloji kararları) varsayılanlarla ezdi; geri dönüş yolu yoktu.
+Why (field, 2026-10-14): when the registry (history/projects_registry.json, outside git) was recreated, the hub registered the project from scratch and
+overwrote the `.fs-workspace` state (Jira, tasks, specs, run history, technology decisions) with defaults; there was no way back.
 
-Katmanlar:
-1. Anlık görüntü: durum dosyaları her sunucu başlangıcında (ilk yazımdan ÖNCE), düzenli aralıkla ve yıkıcı işlemlerden önce
-   `<proje>/.fs-workspace/snapshots/<zaman>-<neden>/` altına kopyalanır; içerik değişmediyse yenisi yazılmaz, eskileri budanır.
-2. Registry yedeği: `history/backups/` altında dönen kopyalar.
-3. Bütünlük kontrolü: bir koleksiyon son anlık görüntülerdeki zirve değerinin yarısından fazla küçüldüyse uyarı üretir (`/api/data/health`).
-4. Geri yükleme: seçilen anlık görüntüdeki dosyalar geri yazılır (önce "pre-restore" görüntüsü alınır).
+Layers:
+1. Snapshot: the state files are copied under `<project>/.fs-workspace/snapshots/<time>-<reason>/` at every server start (BEFORE the first write),
+   at regular intervals and before destructive operations; no new one is written if the content did not change, and old ones are pruned.
+2. Registry backup: rotating copies under `history/backups/`.
+3. Integrity check: warns if a collection has shrunk by more than half of its peak value in the recent snapshots (`/api/data/health`).
+4. Restore: the files in the chosen snapshot are written back (a "pre-restore" snapshot is taken first).
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from .i18n import translate as tx, N_
 from typing import Any, Dict, List, Optional
 
 SNAPSHOT_DIR = os.path.join(".fs-workspace", "snapshots")
-# Çalışma klasöründe makine/koşu durumunu taşıyan dosyalar (events.jsonl yalnızca eklenir; belgeler git'tedir)
+# Files in the working folder that carry machine/run state (events.jsonl is append-only; docs are in git)
 STATE_FILES = ("jira_issues.json", "tasks.json", os.path.join("specs", "specs.json"), "settings.json", "sprint_state.json",
                "questions.json", "runs.json", "deliberations.json")
 KEEP_SNAPSHOTS = 30
 KEEP_REGISTRY_BACKUPS = 10
-SHRINK_RATIO = 0.5          # zirvenin yarısından fazla küçülme = uyarı
-SHRINK_MIN_PEAK = 5         # küçük koleksiyonlarda uyarı üretme
+SHRINK_RATIO = 0.5          # shrinking by more than half of the peak = warning
+SHRINK_MIN_PEAK = 5         # no warning for small collections
 
 
 def _ts() -> str:
@@ -44,7 +44,7 @@ def _read(path: str) -> Optional[bytes]:
 
 
 def _count(raw: Optional[bytes]) -> Optional[int]:
-    """JSON içeriğinin koleksiyon büyüklüğü (dict/list); okunamazsa None."""
+    """Collection size of the JSON content (dict/list); None if unreadable."""
     if raw is None:
         return None
     try:
@@ -52,7 +52,7 @@ def _count(raw: Optional[bytes]) -> Optional[int]:
     except (ValueError, UnicodeDecodeError):
         return None
     if isinstance(data, dict):
-        # sprint_state / questions gibi sarmalayıcılar: asıl koleksiyonların toplamı
+        # wrappers such as sprint_state / questions: the total of the actual collections
         sizes = [len(v) for v in data.values() if isinstance(v, (dict, list))]
         return sum(sizes) if sizes else len(data)
     return len(data) if isinstance(data, list) else None
@@ -71,7 +71,7 @@ def snapshots_root(project_dir: str) -> str:
 
 
 def list_snapshots(project_dir: str) -> List[Dict[str, Any]]:
-    """Yeniden eskiye: {name, reason, created_at, files, counts}."""
+    """Newest to oldest: {name, reason, created_at, files, counts}."""
     root = snapshots_root(project_dir)
     out: List[Dict[str, Any]] = []
     try:
@@ -91,7 +91,7 @@ def list_snapshots(project_dir: str) -> List[Dict[str, Any]]:
 
 
 def snapshot_workspace(project_dir: str, reason: str = "auto", keep: int = KEEP_SNAPSHOTS) -> Optional[str]:
-    """Durum dosyalarının anlık görüntüsünü alır; dosya yoksa ya da içerik son görüntüyle aynıysa None. Hata asla çağırana yansımaz."""
+    """Takes a snapshot of the state files; None if there are no files or the content equals the last snapshot. Errors never reach the caller."""
     try:
         base = os.path.abspath(project_dir)
         files: Dict[str, bytes] = {}
@@ -127,7 +127,7 @@ def snapshot_workspace(project_dir: str, reason: str = "auto", keep: int = KEEP_
 
 
 def _prune(project_dir: str, keep: int) -> None:
-    """En yeni `keep` görüntüyü tutar; her dosya için zirve (en büyük) değere sahip görüntü de korunur (hasarlı durum iyiyi budamasın)."""
+    """Keeps the newest `keep` snapshots; the snapshot holding the peak (largest) value for each file is also preserved (so a damaged state cannot prune the good one)."""
     snaps = list_snapshots(project_dir)
     if len(snaps) <= keep:
         return
@@ -144,7 +144,7 @@ def _prune(project_dir: str, keep: int) -> None:
 
 
 def integrity_warnings(project_dir: str) -> List[Dict[str, Any]]:
-    """Diskteki durum dosyalarını, saklı görüntülerdeki zirveyle karşılaştırır; belirgin küçülme uyarı olur."""
+    """Compares the state files on disk with the peak in the stored snapshots; a significant shrink becomes a warning."""
     warnings: List[Dict[str, Any]] = []
     try:
         base = os.path.abspath(project_dir)
@@ -162,7 +162,7 @@ def integrity_warnings(project_dir: str) -> List[Dict[str, Any]]:
 
 
 def restore_snapshot(project_dir: str, name: str, files: Optional[List[str]] = None) -> List[str]:
-    """Seçilen görüntüdeki dosyaları geri yazar (önce 'pre-restore' görüntüsü). Geri yazılan göreli yolları döner."""
+    """Writes back the files in the chosen snapshot (a 'pre-restore' snapshot first). Returns the relative paths written back."""
     base = os.path.abspath(project_dir)
     src = os.path.join(snapshots_root(base), os.path.basename(name))
     if not os.path.isfile(os.path.join(src, "manifest.json")):
@@ -187,7 +187,7 @@ def restore_snapshot(project_dir: str, name: str, files: Optional[List[str]] = N
 
 
 def backup_registry(registry_path: str, keep: int = KEEP_REGISTRY_BACKUPS) -> Optional[str]:
-    """Registry'nin dönen yedeği (`<history>/backups/projects_registry.<zaman>.json`); içerik aynıysa yazılmaz."""
+    """The registry's rotating backup (`<history>/backups/projects_registry.<time>.json`); not written if the content is the same."""
     try:
         raw = _read(registry_path)
         if not raw:

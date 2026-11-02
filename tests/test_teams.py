@@ -1,4 +1,4 @@
-"""Takım/departman modeli ve /api/teams uçları (Petek topolojisi)."""
+"""Team/department model and the /api/teams endpoints (Petek, i.e. honeycomb, topology)."""
 
 from server.teams import DEPARTMENTS, default_team, normalize_team
 
@@ -18,7 +18,7 @@ def test_normalize_team_drops_unknown_and_fills_leftovers(hub):
     by_id = {d["id"]: d["agent_ids"] for d in team["departments"]}
     assert by_id["TEST"] == ["QA"]
     assert "BOGUS" not in by_id
-    assert "PM" in by_id["YAZILIM"] and "E2E_TESTER" in by_id["YAZILIM"]  # atanmamışlar YAZILIM'a
+    assert "PM" in by_id["YAZILIM"] and "E2E_TESTER" in by_id["YAZILIM"]  # the unassigned go to YAZILIM
     assert {d["id"] for d in team["departments"]} == {d["id"] for d in DEPARTMENTS}
 
 

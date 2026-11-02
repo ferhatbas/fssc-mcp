@@ -15,7 +15,7 @@ interface ConfigMenuProps {
   onOpenSettings?: () => void;
 }
 
-/** Üst çubuk yapılandırma menüsü: tema, dil, vurgu rengi, proje klasörü ve telemetri sıfırlama. */
+/** Top bar configuration menu: theme, language, accent color, project folder and telemetry reset. */
 export const ConfigMenu: React.FC<ConfigMenuProps> = ({ projectName, projectDir, onProjectDirChange, onBrowse, onBind, onReset, onOpenSettings }) => {
   const { theme, setTheme, accent, setAccent } = useTheme();
   const { t } = useI18n();
@@ -27,7 +27,7 @@ export const ConfigMenu: React.FC<ConfigMenuProps> = ({ projectName, projectDir,
   const applyFont = (px: number) => {
     setFontPx(px);
     document.documentElement.style.fontSize = `${px}px`;
-    try { localStorage.setItem('fssc_font_px', String(px)); } catch { /* yoksay */ }
+    try { localStorage.setItem('fssc_font_px', String(px)); } catch { /* ignore */ }
   };
 
   useEffect(() => {

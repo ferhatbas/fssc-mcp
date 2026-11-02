@@ -79,12 +79,12 @@ import { DEFAULT_TARGET_URL } from './config';
 
 type ActiveView = 'MESH_VIEW' | 'JIRA_VIEW' | 'REPORTS_VIEW' | 'PREVIEW_VIEW';
 
-/** Pixel-art "Ofis" görünümü şimdilik gizli; açmak için true yapın (bileşen ve kod yerinde duruyor). */
+/** Pixel-art "Office" view is hidden for now; set to true to enable it (component and code are still in place). */
 const SHOW_PIXEL_OFFICE = false;
-// Petek topolojisi şimdilik gizli (ileride geliştirilecek); kod duruyor. Daha önce seçilmişse topolojiye düşer.
+// Honeycomb topology is hidden for now (to be developed later); code remains. If it was selected earlier it falls back to topology.
 const SHOW_HONEYCOMB = false;
 
-/** Araç çubuğunu üst başlıktaki #toolbar-slot yuvasına taşır (başlık + araç çubuğu tek satır); yuva yoksa hiçbir şey çizmez. */
+/** Moves the toolbar into the #toolbar-slot in the header (title + toolbar on one row); renders nothing if the slot is missing. */
 const ToolbarPortal: React.FC<{ children: React.ReactNode; slotId?: string; column?: boolean; cls?: string }> = ({ children, slotId = 'toolbar-slot', column, cls: clsProp }) => {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setSlot(document.getElementById(slotId)); }, [slotId]);
@@ -92,7 +92,7 @@ const ToolbarPortal: React.FC<{ children: React.ReactNode; slotId?: string; colu
   return slot ? createPortal(<div className={cls}>{children}</div>, slot) : null;
 };
 
-/** Projedeki güncel sprint (üst çubukta proje seçicinin yanında) */
+/** Current sprint of the project (next to the project selector in the top bar) */
 const CurrentSprintPill: React.FC = () => {
   const [n, setN] = useState<string>('');
   useEffect(() => {
@@ -104,7 +104,7 @@ const CurrentSprintPill: React.FC = () => {
   return n ? <span className="inline-flex items-center h-[22px] px-2.5 rounded-full bg-acd text-ac border border-ac/30 text-[11.5px] font-medium whitespace-nowrap">{n}</span> : null;
 };
 
-/** Sol ray düğmesi: dikey simge + kısa etiket */
+/** Left rail button: vertical icon + short label */
 const RailButton: React.FC<{ label: string; icon: React.ReactNode; active?: boolean; alert?: boolean; onClick?: () => void; title?: string; badge?: React.ReactNode }> = ({ label, icon, active, alert, onClick, title, badge }) => (
   <button
     type="button"
@@ -207,14 +207,14 @@ export function App() {
   const serverInfo = useServerInfo();
   const [isRunHistoryOpen, setIsRunHistoryOpen] = useState<boolean>(false);
 
-  // Görünüm Tabı (Topoloji Ağı veya Jira Tahtası)
+  // View tab (Topology network or Jira board)
   const [activeView, setActiveView] = usePersistedState<ActiveView>('ag_active_view', 'MESH_VIEW', ['MESH_VIEW', 'JIRA_VIEW', 'REPORTS_VIEW', 'PREVIEW_VIEW'] as const);
-  // Ağ Görünümü İçi Segment (Ofis vs Topoloji)
+  // Segment within the network view (Office vs Topology)
   const [meshViewSaved, setMeshView] = usePersistedState<'ofis' | 'topoloji' | 'petek'>('ag_mesh_view', 'topoloji', ['ofis', 'topoloji', 'petek'] as const);
-  // Pixel-art ofis görünümü şimdilik gizli (SHOW_PIXEL_OFFICE); daha önce seçilmişse topolojiye düşer
+  // Pixel-art office view is hidden for now (SHOW_PIXEL_OFFICE); falls back to topology if it was selected earlier
   const meshView = (!SHOW_PIXEL_OFFICE && meshViewSaved === 'ofis') || (!SHOW_HONEYCOMB && meshViewSaved === 'petek') ? 'topoloji' : meshViewSaved;
 
-  // D2: toplantı odasına toplanma (müzakere sürüyor ya da bir adım onay bekliyor)
+  // D2: gather in the meeting room (deliberation in progress or a step awaiting approval)
   const gathering = useMemo(() => {
     if (activeDeliberation?.status === 'ACTIVE') {
       const participants = [...new Set(activeDeliberation.messages.map(m => m.agent_id))];
@@ -226,14 +226,14 @@ export function App() {
     }
     return { active: false, participants: [] as string[] };
   }, [activeDeliberation, pendingApproval, t]);
-  // Seçili ajan (topoloji kartı / ofis avatarı tıklaması → zaman çizelgesi)
+  // Selected agent (topology card / office avatar click -> timeline)
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
-  // Modal Durumları
+  // Modal states
   const [isSpecModalOpen, setIsSpecModalOpen] = useState<boolean>(false);
   const [isDecisionsModalOpen, setIsDecisionsModalOpen] = useState<boolean>(false);
   const [isQuestionsModalOpen, setIsQuestionsModalOpen] = useState<boolean>(false);
-  // Claude iletişim görünümü: modal ya da ayrı sekmede tam sayfa (#claude)
+  // Claude communication view: modal or full page in a separate tab (#claude)
   const [isClaudeModalOpen, setIsClaudeModalOpen] = useState<boolean>(false);
   const [isClaudePage, setIsClaudePage] = useState<boolean>(() => window.location.hash === '#claude');
   useEffect(() => {
@@ -243,7 +243,7 @@ export function App() {
   }, []);
   const openQuestions = queueQuestions.filter(q => q.status === 'OPEN');
   const openBlocking = openQuestions.filter(q => q.blocking).length;
-  // Karar kapısı açılınca modalı otomatik göster; ilk yüklemede kayıtlı kararları çek
+  // Auto-show the modal when the decision gate opens; on first load fetch the saved decisions
   useEffect(() => { loadDecisions().catch(() => undefined); }, [currentProject?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (decisionsPending) setIsDecisionsModalOpen(true); }, [decisionsPending]);
   const [isTesterModalOpen, setIsTesterModalOpen] = useState<boolean>(false);
@@ -255,15 +255,15 @@ export function App() {
   const [selectedStepInfo, setSelectedStepInfo] = useState<StepApprovalInfo | null>(null);
   const [isStepModalOpen, setIsStepModalOpen] = useState<boolean>(false);
 
-  // Eğer yeni bir adım onay beklemeye başlarsa bilgiyi güncelle (Modal otomatik açılmaz, kullanıcı üst bardan veya karttan açar)
+  // If a new step starts awaiting approval, update the info (the modal does not open automatically; the user opens it from the top bar or the card)
   useEffect(() => {
     if (pendingApproval) {
       setSelectedStepInfo(pendingApproval);
-      // Modal kullanıcı isteği üzerine otomatik açılmaz, bildirim çubuğundan veya Jira kartından açılır.
+      // The modal is not opened automatically on user request; it is opened from the notification bar or the Jira card.
     }
   }, [pendingApproval]);
 
-  // Dinamik Proje Klasörü ve Görev Durumları
+  // Dynamic project folder and task states
   const [projectDir, setProjectDir] = useState<string>('');
   const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState<boolean>(false);
   const [showProjectSettings, setShowProjectSettings] = useState<boolean>(false);
@@ -276,14 +276,14 @@ export function App() {
   const [taskPrompt, setTaskPrompt] = useState<string>(() => t('board.app.defaultTask', undefined, 'FastAPI ve React tabanlı Çok Katmanlı Servis & CRUD Panosu'));
   const [isFolderBound, setIsFolderBound] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
-  // Durum mesajı kalıcı değildir: 12 sn sonra (ya da elle kapatılınca) kaybolur; yeni mesaj sayacı yeniler
+  // The status message is not persistent: it disappears after 12 s (or when dismissed manually); a new message resets the timer
   useEffect(() => {
     if (!statusMessage) return undefined;
     const t = setTimeout(() => setStatusMessage(''), 12000);
     return () => clearTimeout(t);
   }, [statusMessage]);
 
-  // Koşu bitiş bildirimi (JIRA_BATCH_COMPLETED / TEST_SUITE_COMPLETED WS mesajlarından)
+  // Run completion notification (from JIRA_BATCH_COMPLETED / TEST_SUITE_COMPLETED WS messages)
   useEffect(() => {
     if (!lastRunStatus) return;
     const label = lastRunStatus.type === 'TEST_SUITE_COMPLETED' ? t('banners.testSuite') : t('banners.pipelineRun');
@@ -291,11 +291,11 @@ export function App() {
     setStatusMessage(`${ok ? '✓' : '⚠'} ${t('banners.runCompleted', { type: label, status: lastRunStatus.status })}`);
   }, [lastRunStatus, t]);
 
-  // Zaman Tüneli (Historical Replay) Durumları
+  // Timeline (historical replay) states
   const [isReplayMode, setIsReplayMode] = useState<boolean>(false);
   const [replayIndex, setReplayIndex] = useState<number>(0);
 
-  // Aktif proje değiştiğinde hedef klasör yolunu güncelle
+  // Update the target folder path when the active project changes
   useEffect(() => {
     if (currentProject && currentProject.path) {
       setProjectDir(currentProject.path);
@@ -303,24 +303,24 @@ export function App() {
     }
   }, [currentProject]);
 
-  // Kronolojik sıralı olaylar (en eskiden en yeniye)
+  // Chronologically ordered events (oldest to newest)
   const sortedEvents = useMemo(() => {
     return [...events].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
   }, [events]);
 
-  // En son gerçekleşen ajan etkileşimi ve insansı diyalog
+  // Latest agent interaction and human-like dialogue
   const latestInteraction = useMemo(() => {
     return sortedEvents.length > 0 ? sortedEvents[sortedEvents.length - 1] : null;
   }, [sortedEvents]);
 
-  // Yeni olay geldiğinde eğer Replay modunda değilsek en sona odaklan
+  // When a new event arrives, jump to the end if we are not in replay mode
   useEffect(() => {
     if (!isReplayMode && sortedEvents.length > 0) {
       setReplayIndex(sortedEvents.length - 1);
     }
   }, [sortedEvents.length, isReplayMode]);
 
-  // Proje klasörünü dinamik olarak bağlama
+  // Bind the project folder dynamically
   const handleBindFolder = async () => {
     try {
       await addProject(projectDir);
@@ -336,15 +336,15 @@ export function App() {
     }
   };
 
-  // Task Audit Trail Modalı Seçili Görev
+  // Selected task for the Task Audit Trail modal
   const [auditIssue, setAuditIssue] = useState<JiraIssue | null>(null);
-  // G5: madde eklerine kaynak — kasa dosyaları ve E2E ekran görüntüleri
+  // G5: source for item attachments — vault files and E2E screenshots
   const attachmentSources = useMemo(() => [
     ...uploadedSpecs.flatMap(s => (s.files || []).map(f => ({ name: `${s.id} · ${f.filename}`, path: f.saved_path, url: f.file_url }))),
     ...playwrightReports.flatMap(r => (r.screenshots || []).map(p => ({ name: `E2E ${r.id} · ${p.split('/').pop()}`, path: p }))),
   ], [uploadedSpecs, playwrightReports]);
 
-  // Sunucu yeniden başlayınca ya da istemci kopunca koşu "terk edilmiş" olur; etkin koşu yoksa en çok ilerleyeni sürdürülebilir olarak gösterilir
+  // When the server restarts or the client disconnects the run becomes "abandoned"; if there is no active run, the one with the most progress is shown as resumable
   const resumableRun = useMemo(() => {
     if (activeRun) return null;
     const cands = runs.filter(r => r.project_id === currentProject?.id && r.status === 'ABANDONED' && r.engine === 'mcp_client');
@@ -358,7 +358,7 @@ export function App() {
     return res;
   };
 
-  // "Baştan başlat": ilerlemiş koşuyu çöpe atar; sunucu proje adını doğrular (panodaki iki aşamalı onayın ikinci adımı)
+  // "Restart from scratch": discards a run that has progressed; the server verifies the project name (second step of the two-stage confirmation in the dashboard)
   const handleRestartFresh = async (runId: string, confirmName: string) => {
     const r = await fetch(`/api/runs/${encodeURIComponent(runId)}/restart-fresh`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm_name: confirmName }),
@@ -369,7 +369,7 @@ export function App() {
     return res;
   };
 
-  // 1-10 Jira Maddelerini Toplu Çalıştırma
+  // Run Jira items 1-10 in bulk
   const handleExecuteJiraBatch = async (selectedOrders: (number | string)[], stepByStep?: boolean) => {
     setIsReplayMode(false);
     const engine = settings.execution_engine;
@@ -396,8 +396,8 @@ export function App() {
     }
   };
 
-  // Adım Onayı İletme
-  // REVISE: yorumla birlikte gider; sunucu reddederse (INVALID) cevap modala döner ve hata orada gösterilir
+  // Submit step approval
+  // REVISE: sent with the comment; if the server rejects it (INVALID) the response returns to the modal and the error is shown there
   const handleApproveStep = async (decision: 'PROCEED' | 'AUTO_ALL' | 'REVISE', comment?: string) => {
     try {
       const data = await approveStep(decision, comment);
@@ -411,15 +411,15 @@ export function App() {
     }
   };
 
-  // Herhangi bir Jira görevini ve çıktılarını detaylı modalda inceleme.
-  // G0: yalnızca sunucudaki GERÇEK adım kaydı gösterilir (uydurma dosya/token/rozet yok); kayıt yoksa bunu açıkça söyler.
+  // Inspect any Jira task and its outputs in a detail modal.
+  // G0: only the REAL step record on the server is shown (no made-up files/tokens/badges); says so explicitly if there is no record.
   const handleInspectTask = (order: number, issue: JiraIssue) => {
     if (pendingApproval && pendingApproval.order === order) {
       setSelectedStepInfo(pendingApproval);
       setIsStepModalOpen(true);
       return;
     }
-    // Aktif koşu öncelikli olmak üzere en yeni koşudan bu maddeye ait son (PENDING olmayan) adım kaydı
+    // The latest (non-PENDING) step record for this item, from the newest run with the active run taking priority
     const candidates: PipelineRun[] = [activeRun, ...runs].filter((r): r is PipelineRun => !!r);
     let found: { run: PipelineRun; step: StepRecord } | null = null;
     for (const r of candidates) {
@@ -464,17 +464,17 @@ export function App() {
     setIsStepModalOpen(true);
   };
 
-  // Gerçek projeye kod üreten otonom şirket döngüsünü başlatma
+  // Start the autonomous company loop that generates code for a real project
   const handleExecuteRealProject = async () => {
     if (!taskPrompt.trim()) {
       notify(t('board.app.enterTask', undefined, 'Lütfen geliştirilecek görevi/özelliği yazın.'));
       return;
     }
-    // Tüm 1-10 maddelerini çalıştır
+    // Run all items 1-10
     await handleExecuteJiraBatch([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   };
 
-  // Geliştirme ajanları çalışmadan YALNIZCA Test kısmını (Madde 6 & 7) çalıştırma
+  // Run ONLY the Test part (items 6 & 7) without the development agents
   const handleRunTestsOnly = async () => {
     setStatusMessage(`🧪 ${t('board.app.testsOnlyStarting', undefined, 'Geliştirme ajanları çalışmadan yalnızca Test Süiti (QA Lead + Playwright E2E) başlatılıyor...')}`);
     try {
@@ -494,13 +494,13 @@ export function App() {
     }
   };
 
-  // Replay Modu Hesaplamaları
+  // Replay mode calculations
   const historicalEvent = sortedEvents[replayIndex];
 
   const displayAgents = useMemo<Agent[]>(() => {
     if (!isReplayMode || !historicalEvent) {
-      // Kartların durumu son olaya bakar ve eski kalabilir; MCP koşusunda GERÇEK durum koşudan türetilir:
-      // yalnızca sırası gelen ajan çalışıyor/bekliyor görünür, eski olaylardan kalan çalışıyor/bekliyor durumları sönük (boşta) gösterilir.
+      // Card states look at the last event and can go stale; in an MCP run the REAL state is derived from the run:
+      // only the agent whose turn it is appears running/waiting; running/waiting states left over from old events are shown dimmed (idle).
       const turn = mcpActivity?.turn;
       if (turn && (turn.who === 'idle' || turn.engine === 'mcp_client')) {
         return agents.map((a): Agent => {
@@ -591,7 +591,7 @@ export function App() {
     ];
   }, [isReplayMode, historicalEvent, tasks, taskPrompt, replayIndex, t]);
 
-  // Ayrı sekme: /#claude → yalnızca Claude iletişim görünümü (canlı güncellenir; WebSocket bu sekmede de bağlı)
+  // Separate tab: /#claude -> only the Claude communication view (updates live; the WebSocket is connected in this tab too)
   if (isClaudePage) {
     return (
       <div className="w-full min-h-screen p-4 sm:p-8 bg-bg text-ink font-sans">
@@ -608,12 +608,12 @@ export function App() {
 
   return (
     <div className="w-full min-w-[1200px] h-screen flex bg-bg text-ink font-sans">
-      {/* Sol ray: modüller tek yerde */}
+      {/* Left rail: modules in one place */}
       <nav id="rail-slot" aria-label={t('board.app.modules', undefined, 'Modüller')} className="w-[68px] shrink-0 bg-[#1B1E27] border-r border-[#262B38] py-3 flex flex-col items-center">
         <div aria-hidden="true" className="w-9 h-9 rounded-[10px] bg-[#3A48CC] text-white flex items-center justify-center font-semibold text-[13px] mb-3 shrink-0">FS</div>
       </nav>
       <div className="flex-1 min-w-0 p-3 flex flex-col gap-2.5 overflow-hidden">
-      {/* 1. Üst Telemetri & Sistem Metrikleri Barı (Panel Kartı) */}
+      {/* 1. Top telemetry & system metrics bar (panel card) */}
       <TelemetryMetrics
         isConnected={isConnected}
         stats={stats}
@@ -631,7 +631,7 @@ export function App() {
         }
       />
 
-      {/* 2. Dinamik Proje Klasörü, Çoklu Proje Seçici & Modül Butonları (Panel Kartı) */}
+      {/* 2. Dynamic project folder, multi-project selector & module buttons (panel card) */}
       <ToolbarPortal>
         <div className="flex items-center gap-2.5 w-full min-w-0">
           <ProjectSwitcher
@@ -756,7 +756,7 @@ export function App() {
         />
       </ToolbarPortal>
 
-      {/* Durum Bildirim Satırı (varsa) */}
+      {/* Status notification row (if any) */}
       {statusMessage && (
         <div className="bg-okd border border-ok/40 rounded-card px-4 py-1.5 text-[11px] font-mono text-ok flex items-center gap-2 shadow-xs shrink-0">
           <Sparkles className="w-3.5 h-3.5 text-ok animate-pulse shrink-0" />
@@ -765,13 +765,13 @@ export function App() {
         </div>
       )}
 
-      {/* Proje seviyesinde duraklatma (sprint bütçesi doldu) */}
+      {/* Project-level pause (sprint budget exhausted) */}
       <ProjectPausedBanner />
       <SprintBlockedBanner />
       <GoalsStrip />
       {showProjectSettings && <ProjectSettingsModal onClose={() => setShowProjectSettings(false)} />}
 
-      {/* Faz B: Kuyruktaki / aktif koşu şeridi (MCP istemcisi promptu, durum, iptal) */}
+      {/* Phase B: queued / active run strip (MCP client prompt, status, cancel) */}
       {activeRun && (
         <QueuedRunBanner
           run={activeRun}
@@ -801,7 +801,7 @@ export function App() {
 
       <SprintKpiStrip />
 
-      {/* Engelleyici soru şeridi: cevaplanana kadar sprint ilerlemez */}
+      {/* Blocking question strip: the sprint does not advance until answered */}
       {openBlocking > 0 && (
         <div className="bg-warnd border border-warn/50 rounded-card px-4 py-2 flex items-center justify-between gap-3 shadow-xs shrink-0" role="alert">
           <div className="flex items-center gap-3 min-w-0">
@@ -820,7 +820,7 @@ export function App() {
         </div>
       )}
 
-      {/* Devam Onayı Bekleyen Adım Bildirim Şeridi */}
+      {/* Strip for a step awaiting continue approval */}
       {pendingApproval && (
         <div className="bg-warnd border border-warn/40 rounded-card px-4 py-2 flex items-center justify-between shadow-xs shrink-0">
           <div className="flex items-center space-x-3">
@@ -898,28 +898,28 @@ export function App() {
         onReset={resetDecisions}
       />
 
-      {/* 3. Canlı LLM Düşünce & İşlem Akışı (Thinking Stream & Non-Technical Chat) */}
-      {/* Koşu yokken (terk edilmiş/bitmiş) eski düşünce satırı yer kaplamaz; olaylar alttaki telemetri çekmecesinde */}
+      {/* 3. Live LLM thinking & action stream (Thinking Stream & Non-Technical Chat) */}
+      {/* When there is no run (abandoned/finished), the old thinking line takes no space; events are in the telemetry drawer below */}
       {(activeRun || isExecuting) && (
         <div className="bg-panel border border-line rounded-panel shadow-panel px-3 py-1.5 shrink-0 overflow-hidden">
           <LiveThinkingStream events={events} isExecuting={isExecuting} liveThinking={liveThinking} agents={agents} />
         </div>
       )}
 
-      {/* 4. Ana Çalışma Alanı */}
+      {/* 4. Main workspace */}
       <div className="flex-1 flex overflow-hidden gap-3.5 min-h-0">
         {activeView === 'PREVIEW_VIEW' ? (
           <PreviewPanel />
         ) : activeView === 'REPORTS_VIEW' ? (
           <ReportsView />
         ) : activeView === 'MESH_VIEW' ? (
-          /* Görünüm 1: Ajan Ağı / Ofis + Kanban + Olay Akışı */
+          /* View 1: Agent network / Office + Kanban + Event stream */
           <div className="flex-1 flex overflow-hidden gap-3.5 min-h-0">
-            {/* Sol: Görsel Ajan Ağı (60%) + Kanban (40%) */}
+            {/* Left: Visual agent network (60%) + Kanban (40%) */}
             <div className="flex-1 flex flex-col overflow-hidden gap-3.5 min-h-0">
               {/* React Flow / Pixel-Art Office Canvas Panel Card */}
               <div className="flex-1 min-h-0 bg-panel border border-line rounded-panel shadow-panel flex flex-col overflow-hidden">
-                {/* Panel Başlığı & Segment Değiştirici */}
+                {/* Panel header & segment switcher */}
                 <div className="px-4 py-2 border-b border-line flex items-center justify-between bg-panel2/60 shrink-0 select-none">
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-ac animate-pulse" />
@@ -927,7 +927,7 @@ export function App() {
                       {meshView === 'ofis' ? t('board.app.titleOffice', undefined, 'Ajan Ofisi • Pixel-Art Simülasyonu') : meshView === 'petek' ? t('board.app.titleHoneycomb', undefined, 'Petek Topolojisi • Takımlar & Toplantı Odası') : t('board.app.titleMesh', undefined, 'Ajan İletişim Ağı & Topoloji')}
                     </h2>
                   </div>
-                  {/* Topoloji / Ofis Segment Düğmesi */}
+                  {/* Topology / Office segment button */}
                   <div className="flex items-center bg-sunk p-0.5 rounded-lg border border-line text-xs font-mono">
                     <button
                       onClick={() => setMeshView('topoloji')}
@@ -966,7 +966,7 @@ export function App() {
                   </div>
                 </div>
 
-                {/* Tuval Gövdesi */}
+                {/* Canvas body */}
                 <div className={`flex-1 min-h-0 relative p-1 ${meshView === 'ofis' ? 'overflow-auto flex items-center justify-center' : 'overflow-hidden'}`}>
                   {meshView === 'petek' ? (
                     <HoneycombTopology
@@ -1006,7 +1006,7 @@ export function App() {
             </div>
           </div>
         ) : (
-          /* Görünüm 2: Jira Agile Board (tek kart: ek sarmalayıcı yok) */
+          /* View 2: Jira Agile Board (single card: no extra wrapper) */
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             <JiraBoard
               key={currentProject?.id || 'no-project'}
@@ -1038,7 +1038,7 @@ export function App() {
         )}
       </div>
 
-      {/* 5. Alta sabit çubuk: Timeline (kapalı başlar) + Canlı Sprint & Kanban (kapalı başlar) */}
+      {/* 5. Bottom-pinned bar: Timeline (starts closed) + Live Sprint & Kanban (starts closed) */}
       <BottomDock
         tasks={displayTasks}
         issues={jiraIssues}
@@ -1049,12 +1049,12 @@ export function App() {
         onToggleReplayMode={(mode) => setIsReplayMode(mode)}
         onSeek={(idx) => setReplayIndex(idx)}
       />
-      {/* Sağa sabit, açılır/kapanır canlı telemetri günlüğü (yeni olayda 20 sn bildirim) */}
+      {/* Right-pinned, collapsible live telemetry log (20 s notification on a new event) */}
       <TelemetryDock events={events} currentProjectId={currentProject?.id} />
-      {/* Dosya / commit / döküman görüntüleyicileri (kanıt chip'leri ve Dökümanlar düğmesi açar) */}
+      {/* File / commit / document viewers (opened by evidence chips and the Documents button) */}
       <ProjectViewers />
 
-      {/* 5. Modaller */}
+      {/* 5. Modals */}
       <SpecUploadModal
         isOpen={isSpecModalOpen}
         onClose={() => setIsSpecModalOpen(false)}
@@ -1106,7 +1106,7 @@ export function App() {
         onOpenQuestions={() => { setIsStepModalOpen(false); setIsQuestionsModalOpen(true); }}
       />
 
-      {/* D1: Ajan zaman çizelgesi çekmecesi (topoloji kartı / ofis avatarı tıklaması) */}
+      {/* D1: Agent timeline drawer (topology card / office avatar click) */}
       <AgentTimelineDrawer
         agentId={selectedAgentId}
         agents={agents}
@@ -1116,7 +1116,7 @@ export function App() {
         onSelectAgent={setSelectedAgentId}
       />
 
-      {/* D5: Koşu geçmişi çekmecesi */}
+      {/* D5: Run history drawer */}
       <RunHistoryDrawer
         isOpen={isRunHistoryOpen}
         runs={runs}

@@ -1,4 +1,4 @@
-"""C6: müzakerede 2-3 alternatif mimari plan, kullanıcı seçimi ve adım 2 bağlamına enjeksiyon."""
+"""C6: 2-3 alternative architecture plans in deliberation, user selection and injection into the step 2 context."""
 
 import asyncio
 import json
@@ -37,7 +37,7 @@ async def test_plan_choice_flow_via_mcp(patched_main, hub, tmp_project, client):
         waiting = _s(await c.call_tool("wait_for_approval", {"run_id": sid, "timeout_s": 1}))
         assert waiting["status"] == "STILL_WAITING"
 
-        # Kullanıcı dashboard'dan Plan B'yi seçer
+        # The user picks Plan B from the dashboard
         r = client.post("/api/deliberation/choose-plan", json={"session_id": sid, "plan_id": "b"})
         assert r.status_code == 200 and r.json()["session"]["chosen_plan_id"] == "B"
 
@@ -49,7 +49,7 @@ async def test_plan_choice_flow_via_mcp(patched_main, hub, tmp_project, client):
         assert session["consensus_summary"]["decision"] == "APPROVED_BY_USER"
         assert any(e["action"] == "PLAN_CHOSEN" for e in hub.events)
 
-    # Adım 2 (ARCHITECT) bağlamına seçilen plan enjekte edilir
+    # The chosen plan is injected into the step 2 (ARCHITECT) context
     run = build_run(hub.active_project_id, tmp_project, hub.get_jira_issues(), [2], engine="mcp_client")
     ctx = P.make_context(hub, run, run.steps[0])
     prompt = get_handler(2).build_user_prompt(ctx)
@@ -61,9 +61,9 @@ async def test_close_with_explicit_choice_skips_waiting(hub):
     sid = eng.open({"title": "x"})["session_id"]
     await eng.add_turn(sid, "ARCHITECT", "planlar", "PROPOSAL", proposals=PLANS)
     session = await eng.close(sid, {"chosen_plan_id": "A"})
-    # Ajanlar öneri çıkarır; nihai karar yöneticinin: onay gelene kadar KESİN değildir
+    # Agents produce a suggestion; the final decision is the manager's: it is NOT final until approval arrives
     assert session["status"] == "AWAITING_APPROVAL" and session["chosen_plan_id"] is None and session["consensus_summary"]["proposed_plan_id"] == "A"
-    final = await eng.approve(sid, "")                              # öneriyi onayla
+    final = await eng.approve(sid, "")                              # approve the suggestion
     assert final["status"] == "CONSENSUS_REACHED" and final["chosen_plan_id"] == "A" and final["consensus_summary"]["chosen_plan"] == "Plan A: Modüler Monolit"
 
 

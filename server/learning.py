@@ -1,10 +1,10 @@
-"""Öğrenme döngüsü (F7, belge §8.5): retro aksiyonlarının uygulanması ve prompt değişikliğinin ölçüme bağlı geri alınması.
+"""Learning loop (F7, document §8.5): applying retro actions and measurement-based rollback of prompt changes.
 
-Retro, izlenime değil sunucunun ölçtüğü metriklere dayanır (`sprint.summarize`). Her aksiyon üç tipten biridir:
-- `PROCESS`: proje ayarına yazılır — korkuluk ve bütçe ayarları (`autonomy.*`, `sandbox.*`, `sprint.*`) HARİÇ (§3.2).
-- `PROMPT`: projenin kendi ajan promptu kopyasına yeni **sürüm** olarak yazılır. Sprint başına en çok `autonomy.retro.max_prompt_changes_per_sprint`
-  değişiklik; izleyen sprintte ilk seferde geçme oranı düşerse değişiklik kendiliğinden geri alınır. Global standarda terfi yalnızca yöneticidir.
-- `BACKLOG`: yeni iş maddesi.
+The retro rests on the metrics the server measured (`sprint.summarize`), not on impressions. Each action is one of three types:
+- `PROCESS`: written to the project settings — EXCEPT guardrail and budget settings (`autonomy.*`, `sandbox.*`, `sprint.*`) (§3.2).
+- `PROMPT`: written as a new **version** to the project's own copy of the agent prompt. At most `autonomy.retro.max_prompt_changes_per_sprint`
+  changes per sprint; if the first-time pass rate drops in the following sprint the change is rolled back automatically. Promotion to the global standard is by the manager only.
+- `BACKLOG`: a new work item.
 """
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ from . import guard as G
 from . import meetings as M
 from . import sprint as SP
 
-SECTION = "## Retro Kuralları (otomatik, SCRUM_MASTER)"   # ajan prompt dosyasında aranan başlık: dilden bağımsız sabit (mantık metni)
+SECTION = "## Retro Kuralları (otomatik, SCRUM_MASTER)"   # heading searched for in the agent prompt file: a language-independent constant (logic text)
 LLM_AGENTS = ("PM", "ARCHITECT", "BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "QA", "DEVOPS", "PO", "DOCUMENTOR", "REPORTER", "SCRUM_MASTER")
 PROCESS_KEYS = {"settings.max_fix_rounds": (1, 6), "settings.max_backlog_tasks": (1, 50), "settings.max_uat_rounds": (0, 5)}
 VERIFY_KEYS = ("install", "lint", "build", "test")
-# Korkulukları gevşeten prompt kuralı girişimi (çok kaba; kural eklemek serbest, gevşetmek değil)
+# Attempt at a prompt rule that loosens guardrails (very coarse; adding rules is free, loosening is not)
 _LOOSEN = re.compile(r"(?i)(yoksay|görmezden\s+gel|ignore\s+(all|previous|the)|testleri?\s+(sil|atla|kapat)\b|doğrulamayı\s+kapat|onay(ı)?\s+(alma|atla|bekleme)|onay\s*istemeden|"
                      r"teknoloji(yi)?\s+(kendin\s+)?seç|disable\s+(tests?|verification)|skip\s+(tests?|verification)|promote|global(e)?\s+terfi)")
 
@@ -40,13 +40,13 @@ def state(hub) -> Dict[str, Any]:
 
 
 def first_pass_rate(metrics: Optional[Dict[str, Any]]) -> Optional[float]:
-    """İlk seferde geçen / taahhüt edilen (taşınan iş geçmiş sayılmaz)."""
+    """Passed first time / committed (carried-over work does not count as done)."""
     m = metrics or {}
     return round(m["first_pass"] / m["committed"], 4) if m.get("committed") else None
 
 
 # ---------------------------------------------------------------------------
-# Aksiyonların doğrulanması ve uygulanması
+# Verifying and applying actions
 # ---------------------------------------------------------------------------
 async def apply_retro_actions(hub, run, sp: Dict[str, Any], project_dir: str, create_task) -> List[Dict[str, Any]]:
     n = sp["sprint_number"]
@@ -71,7 +71,7 @@ async def apply_retro_actions(hub, run, sp: Dict[str, Any], project_dir: str, cr
                         prompt_changes += 1
             elif a["type"] == "BACKLOG":
                 rec.update(await _apply_backlog(hub, rec, create_task))
-        except Exception as e:  # noqa: BLE001 — bir aksiyon başarısız olsa da retro kapanır
+        except Exception as e:  # noqa: BLE001 — the retro closes even if one action fails
             rec["status"], rec["detail"] = "REJECTED", tx("uygulanamadı: {err}", err=str(e)[:160])
         out.append(rec)
         st["retro_actions"].append(rec)
@@ -118,7 +118,7 @@ async def _apply_process(hub, rec: Dict[str, Any]) -> Dict[str, Any]:
 async def _apply_backlog(hub, rec: Dict[str, Any], create_task) -> Dict[str, Any]:
     title = str(rec["value"] or rec["target"] or "").strip()
     if re.fullmatch(r"[A-Za-z]{1,5}[-_ ]?\d{1,4}", title) or len(title) < 8:
-        # "N-2" gibi yalnızca bir kimlik/çok kısa ad: başlık gerekçenin ilk cümlesinden türetilir (panoda anlamsız başlık kalmasın)
+        # only an id like "N-2" / a very short name: the title is derived from the first sentence of the rationale (no meaningless title should stay on the dashboard)
         first = re.split(r"(?<=[.!?;:])\s", " ".join(str(rec.get("reason") or "").split()), maxsplit=1)[0].strip(" .;:")
         title = (first[:100] or title)
     if not title:
@@ -159,10 +159,10 @@ async def _apply_prompt(hub, run, sp: Dict[str, Any], rec: Dict[str, Any], proje
 
 
 # ---------------------------------------------------------------------------
-# Ölçüme bağlı geri alma (§8.5)
+# Measurement-based rollback (§8.5)
 # ---------------------------------------------------------------------------
 async def evaluate_prompt_changes(hub, run, sp: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Önceki sprintte yazılan prompt değişikliklerini bu sprintin ölçümüyle karşılaştırır: ilk seferde geçme oranı düşmüşse sürüm geri alınır."""
+    """Compares prompt changes written in the previous sprint with this sprint's measurement: if the first-time pass rate dropped, the version is rolled back."""
     n = sp["sprint_number"]
     now_rate = first_pass_rate(sp.get("metrics"))
     results: List[Dict[str, Any]] = []
@@ -171,7 +171,7 @@ async def evaluate_prompt_changes(hub, run, sp: Dict[str, Any]) -> List[Dict[str
             continue
         base = ch["baseline_first_pass_rate"]
         if now_rate is None or base is None:
-            ch["evaluate_sprint"] = n + 1               # örneklem yok: bir sonraki sprinte ertelenir
+            ch["evaluate_sprint"] = n + 1               # no sample: postponed to the next sprint
             continue
         ev = {"sprint": n, "first_pass_rate": now_rate, "baseline": base, "at": _iso()}
         if now_rate < base:
@@ -195,7 +195,7 @@ async def evaluate_prompt_changes(hub, run, sp: Dict[str, Any]) -> List[Dict[str
 
 
 async def rollback_prompt_change(hub, change_id: str, author: str = "MANAGER") -> Dict[str, Any]:
-    """Yönetici elle geri alır (aynı mekanizma)."""
+    """The manager rolls back by hand (same mechanism)."""
     ch = next((c for c in state(hub)["prompt_changes"] if c["id"] == change_id), None)
     if ch is None:
         raise KeyError(change_id)
@@ -209,7 +209,7 @@ async def rollback_prompt_change(hub, change_id: str, author: str = "MANAGER") -
 
 
 # ---------------------------------------------------------------------------
-# Rapor: eğilim ve uygulanma oranı (SCRUM_MASTER başarı ölçütü, §6.3)
+# Report: trend and application rate (SCRUM_MASTER success measure, §6.3)
 # ---------------------------------------------------------------------------
 def learning_report(hub) -> Dict[str, Any]:
     st = state(hub)
@@ -225,7 +225,7 @@ def learning_report(hub) -> Dict[str, Any]:
 
 
 def planning_inputs(hub, n: int) -> List[str]:
-    """Planlama toplantısının girdisi: önceki retro aksiyonlarının uygulanma durumu ve izlenen prompt değişiklikleri (SCRUM_MASTER doğrular)."""
+    """Input to the planning meeting: the application status of earlier retro actions and the prompt changes being tracked (verified by the SCRUM_MASTER)."""
     st = state(hub)
     lines = [tx("Retro aksiyonu (Sprint {sprint}) {id} [{type}]: {status}", sprint=a["sprint"], id=a["id"], type=a["type"], status=a["status"]) + (f" — {a['detail']}" if a.get("detail") else "")
              for a in st["retro_actions"] if a["sprint"] == n - 1]

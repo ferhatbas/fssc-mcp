@@ -1,4 +1,4 @@
-"""F6 — Kalite kapıları ve korkuluklar: sıkı DoD, izin listesi, yalıtım, sır taraması, döngü kırıcı, kriter bazında kabul, mimar gözden geçirmesi, L3 ön koşulları."""
+"""F6 — Quality gates and guardrails: strict DoD, allowlist, isolation, secret scan, loop breaker, per-criterion acceptance, architect review, L3 preconditions."""
 
 import json
 import os
@@ -23,7 +23,7 @@ PY = f'"{sys.executable}"' if " " in sys.executable else sys.executable
 PASS_CMD = f'{PY} -c "print(\'ok\')"'
 FAIL_CMD = f'{PY} -c "import sys; print(\'boom: AssertionError in src/calc.py\'); sys.exit(1)"'
 needs_git = pytest.mark.skipif(not scm.git_available(), reason="git yok")
-AWS = "AKIA" + "ABCDEFGHIJKLMNOP"      # sahte; dinamik kurulur ki depoya gerçek sır gibi girmesin
+AWS = "AKIA" + "ABCDEFGHIJKLMNOP"      # fake; built dynamically so it does not enter the repo as a real secret
 CLIENT = {"name": "t"}
 
 
@@ -32,7 +32,7 @@ def _env(files, role="BACKEND_DEV", nxt="FRONTEND_DEV", intent="BACKEND_API_EXPO
                        "payload": {"summary": "s", "files": files, **payload}, "metadata": {"tokens_used": 5}})
 
 
-class _H:     # hub ihtiyaç duymayan saf izin listesi testleri için
+class _H:     # for pure allowlist tests that do not need a hub
     def __init__(self, policy="allowlist", allow=()):
         self._s = {"sandbox": {"command_policy": policy, "allowlist": list(allow)}}
 
@@ -41,7 +41,7 @@ class _H:     # hub ihtiyaç duymayan saf izin listesi testleri için
 
 
 # ---------------------------------------------------------------------------
-# Sıkı DoD (§7.7)
+# Strict DoD (§7.7)
 # ---------------------------------------------------------------------------
 def test_task_dod_rules():
     ok = {"status": "PASSED", "results": [{"name": "test", "status": "PASSED"}]}
@@ -49,12 +49,12 @@ def test_task_dod_rules():
     assert all(c["ok"] for c in G.task_dod(ok, "NOTHING", False))
     skipped = {"status": "SKIPPED", "results": [{"name": "py_compile:a.py", "status": "PASSED"}]}
     unmet = {c["key"] for c in G.task_dod(skipped, "COMMITTED", False) if not c["ok"]}
-    assert unmet == {"verification_passed", "tests_ran"}                           # SKIPPED ve "hiç test yok" bitmiş saymaz
+    assert unmet == {"verification_passed", "tests_ran"}                           # SKIPPED and "no tests at all" do not count as done
     no_test = {"status": "PASSED", "results": [{"name": "build", "status": "PASSED"}]}
     assert {c["key"] for c in G.task_dod(no_test, "COMMITTED", False) if not c["ok"]} == {"tests_ran"}
     assert {c["key"] for c in G.task_dod(ok, "SECRET", False) if not c["ok"]} == {"committed"}
     assert {c["key"] for c in G.task_dod(ok, "COMMITTED", True) if not c["ok"]} == {"no_pending_fix"}
-    assert [c["ok"] for c in G.task_dod(ok, "SKIPPED", False, auto_commit=False)] == [True, True, True, True]   # commit kapalıysa kanıtlanamaz değil, istenmiyor
+    assert [c["ok"] for c in G.task_dod(ok, "SKIPPED", False, auto_commit=False)] == [True, True, True, True]   # if commit is off it is not unprovable, just not requested
 
 
 @needs_git
@@ -65,9 +65,9 @@ async def test_strict_dod_task_without_tests_is_not_done_until_a_real_test_passe
     rid = run["run_id"]
     client.post(f"/api/runs/{rid}/next-step", json={"client": CLIENT})
     res = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env([{"path": "src/a.py", "content": "def add(a, b):\n    return a + b\n"}])}).json()
-    assert res["verification"]["status"] == "FAILED" and res["verification"]["failed_step"] == "dod"       # testi olmayan görev: doğrulama SKIPPED → sıkı DoD ihlali
+    assert res["verification"]["status"] == "FAILED" and res["verification"]["failed_step"] == "dod"       # task without tests: verification SKIPPED -> strict DoD violation
     assert res["fix_requested"] is True and res["next_kind"] == "fix"
-    assert hub.jira_issues["JIRA-3"]["status"] == "IN_PROGRESS"                    # bitmiş sayılmadı
+    assert hub.jira_issues["JIRA-3"]["status"] == "IN_PROGRESS"                    # not counted as done
     rec = hub.runs[rid].steps[0]
     assert {c["key"] for c in rec.dod if not c["ok"]} == {"verification_passed", "tests_ran"}
     nxt = client.post(f"/api/runs/{rid}/next-step", json={"client": CLIENT}).json()
@@ -92,7 +92,7 @@ async def test_strict_dod_off_keeps_legacy_behaviour(client, hub, tmp_project):
 
 
 # ---------------------------------------------------------------------------
-# İzin listesi ve komut yalıtımı (§12 madde 1)
+# Allowlist and command isolation (§12 item 1)
 # ---------------------------------------------------------------------------
 def test_allowlist_policy_matches_prefixes_and_normalizes_executables():
     assert G.command_allowed(_H("denylist"), "make deploy") == (True, [])
@@ -109,19 +109,19 @@ async def test_command_outside_allowlist_becomes_a_blocking_question_and_is_not_
     run = client.post("/api/runs", json={"steps": [2], "engine": "mcp_client", "client": CLIENT}).json()["run"]
     rid = run["run_id"]
     client.post(f"/api/runs/{rid}/next-step", json={"client": CLIENT})
-    env = _env([{"path": "docs/openapi_spec.json", "content": "{}"}], "ARCHITECT", "BACKEND_DEV", "DISPATCH_CONTRACT",     # D1: mimar teslimi sözleşme dosyasız kabul edilmez
+    env = _env([{"path": "docs/openapi_spec.json", "content": "{}"}], "ARCHITECT", "BACKEND_DEV", "DISPATCH_CONTRACT",     # D1: an architect delivery without a contract file is not accepted
                verification={"test": "python -m pytest -q", "run": "make start-everything", "health_url": "http://127.0.0.1:8000/health"})
     client.post(f"/api/runs/{rid}/steps/2/result", json={"result_json": env})
     ver = hub.get_settings().get("verification") or {}
-    assert ver.get("test") == "python -m pytest -q" and "run" not in ver                    # izinli komut geçti, liste dışı olan ayarlara yazılmadı
+    assert ver.get("test") == "python -m pytest -q" and "run" not in ver                    # the allowed command passed, the one outside the list was not written to settings
     q = next(x for x in M.store(hub)["questions"] if x.get("action", {}).get("key") == "run")
     assert q["category"] == "EXTERNAL_ACTION" and q["blocking"] is True and q["deadline"] is None and q["recommended"] == "B"
     assert "make start-everything" in q["text"] and q["action"]["prefix"] == "make start-everything"
-    # B: reddet → izin listesi ve ayarlar değişmez
+    # B: reject -> allowlist and settings unchanged
     await M.answer_question(hub, q["id"], "B")
     assert "make start-everything" not in " ".join(G.sandbox(hub)["allowlist"]) and "run" not in (hub.get_settings().get("verification") or {})
-    # A: izin ver → önek listeye eklenir ve komut ayarlara yazılır
-    env2 = _env([{"path": "docs/openapi_spec.json", "content": "{}"}], "ARCHITECT", "BACKEND_DEV", "DISPATCH_CONTRACT", verification={"build": "make lint"})      # G4: ruff varsayılan listede; liste dışı komutla sınanır
+    # A: allow -> prefix is added to the list and the command is written to settings
+    env2 = _env([{"path": "docs/openapi_spec.json", "content": "{}"}], "ARCHITECT", "BACKEND_DEV", "DISPATCH_CONTRACT", verification={"build": "make lint"})      # G4: ruff is in the default list; tested with a command outside the list
     run2 = client.post("/api/runs", json={"steps": [2], "engine": "mcp_client", "client": CLIENT, "force_new": True}).json()["run"]
     client.post(f"/api/runs/{run2['run_id']}/next-step", json={"client": CLIENT})
     client.post(f"/api/runs/{run2['run_id']}/steps/2/result", json={"result_json": env2})
@@ -143,7 +143,7 @@ async def test_allowlist_blocks_the_running_sprint_and_answer_resumes_it(hub, tm
     assert sp["status"] == "BLOCKED" and sp["blocked"]["reason"] == "BLOCKING_QUESTION" and run.paused
     q = M.open_blocking(hub)[0]
     await M.answer_question(hub, q["id"], "B")
-    assert sp["status"] == "IN_PROGRESS" and run.paused is False                      # cevaplanınca sprint kendiliğinden sürer
+    assert sp["status"] == "IN_PROGRESS" and run.paused is False                      # once answered the sprint resumes on its own
 
 
 async def test_container_mode_wraps_commands_and_never_falls_back_to_host(tmp_project, monkeypatch):
@@ -161,10 +161,10 @@ async def test_container_mode_wraps_commands_and_never_falls_back_to_host(tmp_pr
     monkeypatch.setattr(verify, "run_command", fake_run)
     monkeypatch.setattr(G, "docker_available", lambda: False)
     res = await verify.run_verification(tmp_project, {"test": "python -m pytest -q"}, sandbox={"mode": "container"})
-    assert res["status"] == "FAILED" and "host'ta KOŞTURULMADI" in res["results"][-1]["output"] and ran == []     # Docker yoksa host'ta sessizce koşmaz
+    assert res["status"] == "FAILED" and "host'ta KOŞTURULMADI" in res["results"][-1]["output"] and ran == []     # does not silently run on the host if Docker is missing
     monkeypatch.setattr(G, "docker_available", lambda: True)
     res = await verify.run_verification(tmp_project, {"test": "python -m pytest -q"}, sandbox={"mode": "container", "image": "img:1"})
-    # G4: tek konteyner oturumu — bayat oturumu kapat, başlat (imaj, düşük yetki), betikle koş, kapat
+    # G4: single container session — close the stale session, start (image, low privilege), run with script, close
     assert res["status"] == "PASSED" and res["isolation"] == "container"
     assert ran[0].startswith("docker rm -f fssc-verify-") and ran[-1].startswith("docker rm -f fssc-verify-")
     assert ran[1].startswith("docker run -d --rm --name fssc-verify-") and "img:1" in ran[1] and "--cap-drop ALL" in ran[1] and ":/work" in ran[1]
@@ -184,12 +184,12 @@ def test_sandbox_settings_endpoint_refuses_container_without_docker(client, hub,
 
 
 # ---------------------------------------------------------------------------
-# Sır taraması (§12 madde 4)
+# Secret scan (§12 item 4)
 # ---------------------------------------------------------------------------
 def test_secret_scan_and_redaction():
     f = G.scan_text(f'KEY = "{AWS}"\ntoken = "ghp_' + "a1" * 20 + '"\npassword: "changeme"\nsecret = "gercek-bir-deger-123"\n-----BEGIN RSA PRIVATE KEY-----\n', "a.py")
     kinds = [x["kind"] for x in f]
-    assert kinds == ["AWS_ACCESS_KEY", "GITHUB_TOKEN", "ASSIGNED_SECRET", "PRIVATE_KEY"]       # "changeme" yer tutucusu yok sayılır
+    assert kinds == ["AWS_ACCESS_KEY", "GITHUB_TOKEN", "ASSIGNED_SECRET", "PRIVATE_KEY"]       # the "changeme" placeholder is ignored
     assert all("AKIA" not in x["preview"] and "*" in x["preview"] for x in f)
     red = G.redact(f'Notlarda anahtar {AWS} ve password = "Sup3rSecret99" geçiyor.')
     assert AWS not in red and "Sup3rSecret99" not in red and red.count("*") >= 8
@@ -201,7 +201,7 @@ async def test_commit_is_blocked_by_secret_and_env_files_are_never_committed(tmp
     res = await scm.commit_all(tmp_project, "feat: x")
     assert res["status"] == "SECRET" and res["findings"][0]["file"] == "app.py" and AWS not in res["reason"]
     log = subprocess.run(["git", "log", "--oneline"], cwd=tmp_project, capture_output=True, text=True)
-    assert log.returncode != 0 or not log.stdout.strip()                                  # hiçbir commit atılmadı
+    assert log.returncode != 0 or not log.stdout.strip()                                  # no commit was made
     os.remove(os.path.join(tmp_project, "app.py"))
     open(os.path.join(tmp_project, ".env"), "w").write(f"SECRET_KEY='{AWS}'\n")
     open(os.path.join(tmp_project, "ok.py"), "w").write("X = 1\n")
@@ -254,7 +254,7 @@ async def test_repeated_secret_findings_block_the_sprint_with_security_violation
 
 
 # ---------------------------------------------------------------------------
-# Döngü kırıcı (§12 madde 6)
+# Loop breaker (§12 item 6)
 # ---------------------------------------------------------------------------
 async def test_error_signature_ignores_numbers_and_paths():
     def v(out):
@@ -283,18 +283,18 @@ async def test_same_error_twice_stops_fix_rounds_and_returns_the_task_to_the_arc
     env = _env([{"path": "src/calc.py", "content": "def add(a, b):\n    return a - b\n"}])
     client.post(f"/api/runs/{rid}/next-step", json={"client": CLIENT})
     r1 = client.post(f"/api/runs/{rid}/steps/{order}/result", json={"result_json": env}).json()
-    assert r1["fix_requested"] is True                                              # ilk başarısızlık: düzeltme turu
+    assert r1["fix_requested"] is True                                              # first failure: fix round
     client.post(f"/api/runs/{rid}/next-step", json={"client": CLIENT})
     r2 = client.post(f"/api/runs/{rid}/steps/{order}/result", json={"result_json": env}).json()
-    assert r2["fix_requested"] is False                                             # aynı imza ikinci kez: kalan 4 tur harcanmadı
+    assert r2["fix_requested"] is False                                             # same signature a second time: the remaining 4 rounds were not spent
     assert len([s for s in hub.runs[rid].steps if s.kind == "fix"]) == 1
     issue = hub.jira_issues[recs[0].issue_id]
     assert issue["fix_limit_sprint"] == 1 and any(a["action"] == "SAME_ERROR_LOOP" for a in issue["audit_trail"])
-    assert SP.summarize(hub, run, 1)["carried"][0]["reason"] == "FIX_LIMIT"          # sprint kapanışında yeniden kapsamlanmak üzere taşınır
+    assert SP.summarize(hub, run, 1)["carried"][0]["reason"] == "FIX_LIMIT"          # carried over to be re-scoped at sprint close
 
 
 # ---------------------------------------------------------------------------
-# Kabul kriteri kanıtı, E2E senaryoları, PO kriter bazında karar (§6.3, §7.7)
+# Acceptance criterion evidence, E2E scenarios, PO per-criterion decision (§6.3, §7.7)
 # ---------------------------------------------------------------------------
 def test_ac_evidence_from_test_files_and_scenarios(tmp_path):
     root = tmp_path / "proj"
@@ -305,7 +305,7 @@ def test_ac_evidence_from_test_files_and_scenarios(tmp_path):
     (root / "tests" / "test_ac15_profile.py").write_text("def test_profile():\n    pass\n", encoding="utf-8")
     (root / "src" / "app.py").write_text("# AC-99 yalnızca üretim kodunda anılıyor\n", encoding="utf-8")
     ev = G.ac_evidence(str(root))
-    assert set(ev) == {"AC-12", "AC-13", "AC-15"} and ev["AC-12"] == ["tests/test_login.py"]              # üretim kodundaki anma kanıt değildir
+    assert set(ev) == {"AC-12", "AC-13", "AC-15"} and ev["AC-12"] == ["tests/test_login.py"]              # a mention in production code is not evidence
 
 
 async def test_e2e_scenarios_run_per_acceptance_criterion(tmp_path):
@@ -330,7 +330,7 @@ async def test_e2e_scenarios_run_per_acceptance_criterion(tmp_path):
     res = await E.run_scenarios(str(root), "http://127.0.0.1:9", driver_factory=Fake)
     by = {s["id"]: s for s in res["scenarios"]}
     assert by["S-login"]["status"] == "PASSED" and by["S-fail"]["status"] == "FAILED" and by["S-fail"]["failed_step"] == 2
-    assert by["c.json"]["status"] == "FAILED" and "geçersiz senaryo" in by["c.json"]["log"][0]            # bozuk senaryo sessizce atlanmaz
+    assert by["c.json"]["status"] == "FAILED" and "geçersiz senaryo" in by["c.json"]["log"][0]            # a broken scenario is not silently skipped
     assert res["status"] == "FAILED" and res["ac_evidence"] == {"AC-13": {"passed": ["S-login"], "failed": []}, "AC-14": {"passed": [], "failed": ["S-fail"]}}
     assert (await E.run_scenarios(str(tmp_path / "bos"), "http://x"))["status"] == "NONE"
 
@@ -355,7 +355,7 @@ async def test_po_cannot_accept_a_criterion_without_evidence(hub, tmp_project):
     async def create(tasks):
         created.extend(tasks)
     payload = {"criteria": [{"id": "AC-1", "decision": "ACCEPTED", "reason": "test"}, {"id": "AC-2", "decision": "ACCEPTED", "reason": "güveniyorum"},
-                            {"id": "AC-3", "decision": "ACCEPTED", "reason": "E2E"}]}        # AC-4 için hiç karar yok
+                            {"id": "AC-3", "decision": "ACCEPTED", "reason": "E2E"}]}        # no decision at all for AC-4
     out = await Q.apply_po_criteria(hub, run, rec, payload, result, tmp_project, create)
     assert out["accepted"] == ["AC-1", "AC-3"] and {r["ac"]: r["reason"] for r in out["rejected"]} == {"AC-2": "kanıtsız: bu kritere bağlı geçen test ya da E2E senaryosu yok", "AC-4": "PO bu kriter için karar vermedi"}
     assert result.status == "FAILED" and result.action == "UAT_REJECTED" and ev.status == "FAILED"
@@ -394,7 +394,7 @@ def test_review_step_envelope_validation(hub):
 
 
 # ---------------------------------------------------------------------------
-# Uçtan uca (şablon motoru): sıkı DoD ile sprint — gözden geçirme, kriter kararı, kapanış raporu
+# End to end (template engine): sprint with strict DoD — review, criterion decision, close report
 # ---------------------------------------------------------------------------
 NOTES = ("Kullanıcılar sisteme kayıt olup giriş yapabilmeli. Yöneticiler kayıtları listeleyip filtreleyebilmeli. "
          "Her işlem için denetim kaydı tutulmalı.")
@@ -428,15 +428,15 @@ def test_strict_sprint_runs_with_review_po_criteria_and_dod_report(client, hub, 
     po = SP.ensure_state(hub)["po_decisions"]["1"]
     assert po["rejected"] == [] and set(po["accepted"]) == {a for a in SP.ensure_state(hub)["acs"]} and len(po["accepted"]) == 3
     assert all(a["status"] == "ACCEPTED" and a["evidence"]["ok"] and a["evidence"]["tests"] for a in SP.ensure_state(hub)["acs"].values())
-    dev_steps = [s for s in done["steps"] if s["kind"] in ("task",) and s["sprint"] == 1 and s["work_type"] not in ("DOCS", "TEST_DESIGN")]     # G7: test tasarımı kod değil case üretir
-    assert dev_steps and all(s["dod"] and all(c["ok"] for c in s["dod"]) for s in dev_steps)           # her kod teslimi DoD'u geçti
+    dev_steps = [s for s in done["steps"] if s["kind"] in ("task",) and s["sprint"] == 1 and s["work_type"] not in ("DOCS", "TEST_DESIGN")]     # G7: test design produces cases, not code
+    assert dev_steps and all(s["dod"] and all(c["ok"] for c in s["dod"]) for s in dev_steps)           # every code delivery passed the DoD
     assert SP.ensure_state(hub)["project_status"] in ("DONE", "ACTIVE")
     retro = open(os.path.join(tmp_project, sp["meetings"]["review_retro"]), encoding="utf-8").read()
     assert "Sıkı DoD:" in retro and "mimar gözden geçirmesi yapıldı" in retro and "PO kriter kararları verildi" in retro
 
 
 # ---------------------------------------------------------------------------
-# Denetim izi (§12 madde 9), L3 ön koşulları (§3.1)
+# Audit trail (§12 item 9), L3 preconditions (§3.1)
 # ---------------------------------------------------------------------------
 def test_decisions_without_human_approval_carry_decided_by_basis_and_alternatives(client, hub, tmp_project):
     client.post("/api/settings/sprint", json={"enabled": True, "commit_approval": "auto", "auto_chain": False, "max_tasks": 50})
@@ -463,25 +463,25 @@ async def test_l3_needs_all_preconditions_and_then_writes_the_preset_keys(client
     from server import driver as DRV
     subprocess.run(["git", "init", "-q"], cwd=tmp_project)
     await hub.update_settings({"verification": {"test": PASS_CMD}})
-    DRV.seen(hub, CLIENT)                                                     # runner güncel
+    DRV.seen(hub, CLIENT)                                                     # runner is up to date
     monkeypatch.setattr(G, "docker_available", lambda: False)
     res = client.post("/api/autonomy/preset", json={"level": "L3"})
     assert res.status_code == 409 and {c["key"]: c["ok"] for c in res.json()["checks"]} == {
         "verification_test": True, "runner_installed": True, "command_isolation": False, "budgets_defined": True, "own_git_repo": True}
     assert "Komut yalıtımı" in res.json()["error"]
-    # yalıtım için container modu + izin listesi + Docker gerekir
+    # isolation needs container mode + allowlist + Docker
     monkeypatch.setattr(G, "docker_available", lambda: True)
     assert client.post("/api/settings/sandbox", json={"mode": "container", "command_policy": "denylist"}).status_code == 200
-    assert client.post("/api/autonomy/preset", json={"level": "L3"}).status_code == 409          # izin listesi kapatıldı (G4'te varsayılan açık)
+    assert client.post("/api/autonomy/preset", json={"level": "L3"}).status_code == 409          # allowlist turned off (default on in G4)
     client.post("/api/settings/sandbox", json={"command_policy": "allowlist"})
     ok = client.post("/api/autonomy/preset", json={"level": "L3"})
     assert ok.status_code == 200 and ok.json()["level"] == "L3"
     s = hub.get_settings()
     assert s["approval_mode"] == "auto" and SP.cfg(hub)["commit_approval"] == "auto" and SP.cfg(hub)["auto_chain"] is True
     assert M.autonomy(hub)["question_timeout_s"] == 0 and M.autonomy(hub)["strict_dod"] is True
-    # teknoloji kapısı L3'te de atlanmaz
+    # the technology gate is not skipped at L3 either
     assert hub.tech_requirements_approved() or True
-    # ön koşul kaybolursa (kendi deposundan çıkarma) tekrar reddedilir
+    # if a precondition disappears (removed from its own repo) it is refused again
     monkeypatch.setattr(G, "docker_available", lambda: False)
     assert client.post("/api/autonomy/preset", json={"level": "L3"}).status_code == 409
 
@@ -491,4 +491,4 @@ def test_l3_is_refused_in_a_nested_repository(client, hub, tmp_project, monkeypa
     client.post("/api/settings/sandbox", json={"mode": "container", "command_policy": "allowlist"})
     res = client.post("/api/autonomy/preset", json={"level": "L3"})
     checks = {c["key"]: c["ok"] for c in res.json()["checks"]}
-    assert res.status_code == 409 and checks["own_git_repo"] is False                          # proje klasörü bir git deposu değil
+    assert res.status_code == 409 and checks["own_git_repo"] is False                          # the project folder is not a git repository

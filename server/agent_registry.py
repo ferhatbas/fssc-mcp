@@ -1,13 +1,13 @@
 """
-G6 — ajan yönetimi: iki kapsam (şirket geneli + proje), yetenek eşlemesi, profil, sağlık, dışa/içe aktarma (plan §4.2).
+G6 — agent management: two scopes (company-wide + project), capability mapping, profile, health, export/import (plan §4.2).
 
-Kapsamlar
-- **Şirket geneli:** `agents/registry.json` (ortam değişkeni `FSSC_AGENT_REGISTRY` ile değişir). Tanım tek yerde durur; her projeye etkinleştirilince görünür.
-- **Proje:** `hub.agents` (projenin kaydı). Global bir ajan projede `inherits: <id>` ile yaşar; projeye özgü farklar `overrides` içinde tutulur,
-  kalan alanlar globalden gelir (globalde değişiklik, farkı olmayan alanlara yansır). Çekirdek roller (`DEFAULT_AGENTS`) globale taşınmaz.
+Scopes
+- **Company-wide:** `agents/registry.json` (changed with the `FSSC_AGENT_REGISTRY` environment variable). The definition lives in one place; it becomes visible in every project once enabled there.
+- **Project:** `hub.agents` (the project's record). A global agent lives in the project with `inherits: <id>`; project-specific differences are kept in `overrides`,
+  the remaining fields come from the global one (a change in the global one is reflected in fields that have no difference). Core roles (`DEFAULT_AGENTS`) are not moved to the global scope.
 
-Yetenek eşlemesi (§4.2.3): backlog görevinin rolü sabit liste yerine ajanın `capabilities` (iş türü) ve `focus` (anahtar sözcük) alanlarıyla eşleşir.
-Özel ajan bir temel rolü (`role_base`) devralır: istem şablonu, görev ipuçları ve doğrulama yolu temel rolünkidir.
+Capability mapping (§4.2.3): the role of a backlog task is matched by the agent's `capabilities` (work type) and `focus` (keyword) fields instead of a fixed list.
+A custom agent inherits a base role (`role_base`): its prompt template, task hints and verification path are those of the base role.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 TEMPLATES_DIR = os.path.join(REPO_ROOT, "agents", "templates")
 
 CORE_IDS = frozenset(a["id"] for a in DEFAULT_AGENTS)
-# Görev alabilen çekirdek roller (E2E_TESTER ve SCM görev alamaz, A16)
+# Core roles that can take tasks (E2E_TESTER and SCM cannot take tasks, A16)
 BASE_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA", "ARCHITECT", "DOCUMENTOR")
 TASK_WORK_TYPES = ("SCAFFOLD", "FEATURE", "DESIGN", "TEST", "E2E_SCENARIO", "DEVOPS", "DOCS", "BUG", "IMPROVEMENT", "REFACTOR", "TEST_DESIGN", "SECURITY_TEST", "PERF_SMOKE")
 ALL_CAPABILITIES = TASK_WORK_TYPES + ("REVIEW",)
@@ -38,18 +38,18 @@ BASE_CAPABILITIES: Dict[str, tuple] = {
 }
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 LANGUAGES = ("tr", "en")
-# Ajan tanımının (projeler arasında paylaşılan) alanları; çalışma zamanı alanları (durum, token, son görülme) tanımın parçası değildir
+# Fields of the agent definition (shared across projects); runtime fields (state, tokens, last seen) are not part of the definition
 DEFINITION_FIELDS = ("name", "role", "role_base", "description", "capabilities", "focus", "profile", "active", "meeting_roles", "evaluates",
                      "prompt_addendum", "active_file")
 PACKAGE_FORMAT = "fssc-agent/1"
 
 
 class AgentError(ValueError):
-    """Geçersiz ajan tanımı (HTTP 400)."""
+    """Invalid agent definition (HTTP 400)."""
 
 
 # ---------------------------------------------------------------------------
-# Tanım modeli
+# Definition model
 # ---------------------------------------------------------------------------
 def clean_id(value: Any) -> str:
     raw = re.sub(r"[^A-Z0-9_]+", "_", str(value or "").upper().strip()).strip("_")
@@ -69,7 +69,7 @@ def _str_list(value: Any, limit: int = 20, upper: bool = False, lower: bool = Fa
 
 
 def normalize_profile(raw: Any) -> Dict[str, Any]:
-    """`model`, `effort`, `max_tokens`, `tools_allow`, `language`, `budget` (sprint başına token); boş değerler atılır, geçersiz değer hata verir."""
+    """`model`, `effort`, `max_tokens`, `tools_allow`, `language`, `budget` (tokens per sprint); empty values are dropped, an invalid value raises an error."""
     if raw in (None, ""):
         return {}
     if not isinstance(raw, dict):
@@ -106,7 +106,7 @@ def normalize_profile(raw: Any) -> Dict[str, Any]:
 
 
 def normalize_definition(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, partial: bool = False) -> Dict[str, Any]:
-    """Ham girdiyi tanım alanlarına indirger. `partial=True`: yalnızca verilen alanlar döner (güncelleme / proje farkı); aksi halde eksikler varsayılan alır."""
+    """Reduces raw input to definition fields. `partial=True`: only the given fields are returned (update / project difference); otherwise missing ones get defaults."""
     if not isinstance(raw, dict):
         raise AgentError(tx("Ajan tanımı bir nesne olmalı."))
     out: Dict[str, Any] = {}
@@ -144,11 +144,11 @@ def normalize_definition(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = N
     if has("prompt_addendum"):
         out["prompt_addendum"] = str(raw["prompt_addendum"]).strip()[:4000]
     if has("auto_assign"):
-        out["auto_assign"] = bool(raw["auto_assign"])          # yalnızca havuz kaydında anlamlı: true ise her projeye kendiliğinden eklenir
+        out["auto_assign"] = bool(raw["auto_assign"])          # meaningful only in a pool record: if true, it is added to every project automatically
     if partial:
         return out
     out.setdefault("auto_assign", bool(cur.get("auto_assign")))
-    # Tam tanım: varsayılanlar
+    # Full definition: defaults
     rb = out.get("role_base") or cur.get("role_base") or "BACKEND_DEV"
     out["role_base"] = rb
     out.setdefault("name", cur.get("name") or "")
@@ -167,7 +167,7 @@ def normalize_definition(raw: Dict[str, Any], base: Optional[Dict[str, Any]] = N
 
 
 def merged_definition(global_def: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
-    """Global tanım + projeye özgü fark (profil anahtar anahtar birleşir)."""
+    """Global definition + project-specific difference (the profile merges key by key)."""
     out = {k: (dict(v) if isinstance(v, dict) else (list(v) if isinstance(v, list) else v)) for k, v in global_def.items() if k in DEFINITION_FIELDS}
     for key, val in (overrides or {}).items():
         if key not in DEFINITION_FIELDS:
@@ -180,7 +180,7 @@ def merged_definition(global_def: Dict[str, Any], overrides: Dict[str, Any]) -> 
 
 
 # ---------------------------------------------------------------------------
-# Çekirdek / özel ayrımı ve görev yönlendirme
+# Core / custom distinction and task routing
 # ---------------------------------------------------------------------------
 def scope_of(agent: Dict[str, Any]) -> str:
     if agent.get("id") in CORE_IDS:
@@ -189,7 +189,7 @@ def scope_of(agent: Dict[str, Any]) -> str:
 
 
 def base_role_of(agent: Dict[str, Any]) -> str:
-    """İstem şablonu / ipucu / yetenek için temel rol: özel ajanda `role_base`, çekirdek ajanda kendi rolü."""
+    """Base role for prompt template / hint / capability: `role_base` for a custom agent, its own role for a core agent."""
     rb = str(agent.get("role_base") or "").upper()
     if rb:
         return rb
@@ -208,7 +208,7 @@ def is_active(agent: Dict[str, Any]) -> bool:
 
 
 def routing_roles(hub) -> Dict[str, Dict[str, Any]]:
-    """Görev alabilen ÖZEL ajanlar: {id: {role_base, capabilities, focus, name, description}} (etkin, en az bir iş türü yeteneği olan)."""
+    """CUSTOM agents that can take tasks: {id: {role_base, capabilities, focus, name, description}} (enabled, with at least one work-type capability)."""
     out: Dict[str, Dict[str, Any]] = {}
     for aid, a in (getattr(hub, "agents", None) or {}).items():
         if aid in CORE_IDS or not is_active(a):
@@ -222,13 +222,13 @@ def routing_roles(hub) -> Dict[str, Dict[str, Any]]:
 
 
 def task_role_ids(hub) -> set:
-    """Backlog görevi alabilen tüm roller: çekirdek roller + etkin özel ajanlar."""
+    """All roles that can take a backlog task: core roles + enabled custom agents."""
     return set(BASE_ROLES) | set(routing_roles(hub))
 
 
 def match_by_capability(roles: Dict[str, Dict[str, Any]], work_type: str, text: str) -> Optional[str]:
-    """Rolü belirtilmemiş / bilinmeyen göreve özel ajan seçer: iş türünü yapabilen VE odak sözcüklerinden biri görev metninde geçen ajan.
-    Odağı olmayan ajan kendiliğinden görev kapmaz (yanlışlıkla yönlendirme olmaz)."""
+    """Picks a custom agent for a task with no role / an unknown role: an agent that can do the work type AND has one of its focus words in the task text.
+    An agent with no focus does not grab tasks on its own (no accidental routing)."""
     low = str(text or "").lower()
     for aid, spec in roles.items():
         if work_type and work_type not in spec["capabilities"]:
@@ -239,7 +239,7 @@ def match_by_capability(roles: Dict[str, Dict[str, Any]], work_type: str, text: 
 
 
 def roles_prompt_section(hub) -> str:
-    """Mimarın backlog yönergesine eklenen özel ajan listesi (boşsa boş metin)."""
+    """The custom agent list added to the architect's backlog directive (empty text if none)."""
     roles = routing_roles(hub)
     if not roles:
         return ""
@@ -253,7 +253,7 @@ def roles_prompt_section(hub) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Şirket geneli kayıt (agents/registry.json)
+# Company-wide registry (agents/registry.json)
 # ---------------------------------------------------------------------------
 _LOCK = threading.RLock()
 _CACHE: Dict[str, Any] = {"path": None, "mtime": None, "data": {}}
@@ -264,7 +264,7 @@ def registry_path() -> str:
 
 
 def load_global() -> Dict[str, Dict[str, Any]]:
-    """{id: tanım}. Dosya yoksa/bozuksa boş."""
+    """{id: definition}. Empty if the file is missing/corrupt."""
     path = registry_path()
     with _LOCK:
         try:
@@ -332,7 +332,7 @@ def _runtime_fields(agent_id: str, definition: Dict[str, Any]) -> Dict[str, Any]
 
 
 def apply_global_to_agent(agent: Dict[str, Any], global_def: Dict[str, Any]) -> Dict[str, Any]:
-    """Projedeki kaydı globalden yenilemek: farkı (`overrides`) olmayan tanım alanları globalden gelir."""
+    """Refreshing the project's record from the global one: definition fields without a difference (`overrides`) come from the global one."""
     effective = merged_definition(global_def, agent.get("overrides") or {})
     for key in DEFINITION_FIELDS:
         if key in effective:
@@ -343,14 +343,14 @@ def apply_global_to_agent(agent: Dict[str, Any], global_def: Dict[str, Any]) -> 
 
 
 def sync_globals(agents: Dict[str, Dict[str, Any]]) -> List[str]:
-    """Projenin ajan sözlüğünü şirket geneli kayıtla eşitler: kayıttaki her ajan projede görünür (yoksa eklenir), `inherits` olanlar yenilenir.
-    Projede aynı kimlikle `inherits`siz bir ajan varsa o projeye özgüdür ve dokunulmaz. Dönüş: değişen kimlikler."""
+    """Syncs the project's agent dictionary with the company-wide registry: every agent in the registry is visible in the project (added if missing), those with `inherits` are refreshed.
+    If the project has an agent with the same id without `inherits`, it is project-specific and is left untouched. Returns: the changed ids."""
     changed: List[str] = []
     glob = load_global()
     for aid, gdef in glob.items():
         cur = agents.get(aid)
         if cur is None:
-            if not gdef.get("auto_assign"):                    # havuz kaydı: projeye yalnızca yönetici isteyince eklenir (add_from_pool)
+            if not gdef.get("auto_assign"):                    # pool record: added to the project only when the manager asks (add_from_pool)
                 continue
             rec = _runtime_fields(aid, gdef)
             rec["overrides"] = {}
@@ -361,7 +361,7 @@ def sync_globals(agents: Dict[str, Dict[str, Any]]) -> List[str]:
             apply_global_to_agent(cur, gdef)
             if json.dumps({k: cur.get(k) for k in DEFINITION_FIELDS}, sort_keys=True, default=str) != before:
                 changed.append(aid)
-    # Globalden silinmiş ajanlar projede kalır ama proje sahipliğine geçer
+    # Agents deleted from the global scope stay in the project but pass to project ownership
     for aid, cur in agents.items():
         if cur.get("inherits") and cur["inherits"] not in glob:
             cur.pop("inherits", None)
@@ -371,8 +371,8 @@ def sync_globals(agents: Dict[str, Dict[str, Any]]) -> List[str]:
 
 
 def add_from_pool(agents: Dict[str, Dict[str, Any]], pool_id: str, mode: str = "linked", new_id: str = "") -> Dict[str, Any]:
-    """Havuzdaki ajanı projeye ekler. `linked`: havuza bağlı (tanım havuzda değişince farksız alanlar güncellenir, projeye özgü fark `overrides`);
-    `copy`: bağımsız kopya (havuzdan kopar, tamamen projeye ait)."""
+    """Adds a pool agent to the project. `linked`: linked to the pool (fields without a difference are updated when the definition changes in the pool, the project-specific difference is in `overrides`);
+    `copy`: an independent copy (detached from the pool, fully owned by the project)."""
     gid = clean_id(pool_id)
     gdef = load_global().get(gid)
     if gdef is None:
@@ -401,10 +401,10 @@ def with_scope(agent: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Dışa / içe aktarma ve şablon kütüphanesi
+# Export / import and the template library
 # ---------------------------------------------------------------------------
 def definition_of(agent: Dict[str, Any]) -> Dict[str, Any]:
-    """Bir proje ajanının paylaşılabilir tanımı (çalışma zamanı alanları olmadan)."""
+    """The shareable definition of a project agent (without runtime fields)."""
     d = {k: agent.get(k) for k in DEFINITION_FIELDS if agent.get(k) not in (None,)}
     d["id"] = agent.get("id")
     d["role_base"] = d.get("role_base") or (base_role_of(agent) if base_role_of(agent) in BASE_ROLES else "BACKEND_DEV")
@@ -475,11 +475,11 @@ def template_definitions(key: str) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Sağlık (§4.2.5)
+# Health (§4.2.5)
 # ---------------------------------------------------------------------------
 def health(hub, agent_id: str, prompt_versions: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
-    """Rol başına başarı ölçütleri (aktif projenin koşularından): teslim, ilk seferde geçme, düzeltme turu, başarısız adım, token, prompt sürümleri.
-    İlk seferde geçme: teslimi DONE olan ve aynı koşuda o madde için düzeltme turu açılmamış adımlar."""
+    """Success metrics per role (from the active project's runs): delivery, first-time pass, fix rounds, failed steps, tokens, prompt versions.
+    First-time pass: steps whose delivery is DONE and for which no fix round was opened for that item in the same run."""
     aid = clean_id(agent_id)
     delivered = first_pass = fix_rounds = failed = 0
     for run in hub.runs.values():

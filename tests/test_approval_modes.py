@@ -1,4 +1,4 @@
-"""El kaldırma modları (C4): should_wait kararları ve 'not al ve devam et' akışı; hız ayarı (C5)."""
+"""Raise-hand modes (C4): should_wait decisions and the 'take a note and continue' flow; pacing setting (C5)."""
 
 import time
 
@@ -18,9 +18,9 @@ def _result(status="SUCCESS"):
     ("auto", 2, "SUCCESS", "SKIP"),
     ("auto", 2, "FAILED", "SKIP"),
     ("critical_only", 1, "SUCCESS", "SKIP"),
-    ("critical_only", 2, "SUCCESS", "WAIT"),      # ARCHITECT kritik
-    ("critical_only", 3, "FAILED", "WAIT"),       # başarısız adım
-    ("critical_only", 9, "SUCCESS", "WAIT"),      # PO UAT kritik
+    ("critical_only", 2, "SUCCESS", "WAIT"),      # ARCHITECT is critical
+    ("critical_only", 3, "FAILED", "WAIT"),       # failed step
+    ("critical_only", 9, "SUCCESS", "WAIT"),      # PO UAT is critical
     ("every_step", 3, "SUCCESS", "WAIT"),
     ("note_and_continue", 3, "SUCCESS", "NOTE"),
     ("note_and_continue", 6, "FAILED", "WAIT"),
@@ -48,7 +48,7 @@ def test_note_and_continue_records_raised_hands(client, hub, tmp_project):
         if run["is_terminal"]:
             break
         time.sleep(0.1)
-    assert run["status"] == "COMPLETED"  # hiç durmadan bitti
+    assert run["status"] == "COMPLETED"  # finished without stopping at all
     hands = client.get("/api/pipeline/raised-hands").json()
     assert hands["unreviewed"] == 2
     assert [h["order"] for h in hands["raised_hands"]] == [2, 1]
@@ -82,14 +82,14 @@ async def test_pacing_instant_skips_sleep(hub, tmp_project, monkeypatch):
     assert calls == []
     await hub.update_settings({"pacing": "natural"})
     await P.pace(hub, run, 5.0)
-    assert calls == [3.0]  # tavan 3 sn
+    assert calls == [3.0]  # cap 3 s
     run.engine = "mcp_client"
     await P.pace(hub, run, 5.0)
-    assert calls == [3.0]  # MCP istemcisinde uyunmaz
+    assert calls == [3.0]  # no sleeping in the MCP client
 
 
 async def test_auto_all_is_scoped_to_its_run(hub, tmp_project):
-    """AUTO_ALL kararı yalnızca verildiği koşunun kalan adımlarını atlar; sonraki koşu yine onay bekler."""
+    """The AUTO_ALL decision skips only the remaining steps of the run it was given for; the next run waits for approval again."""
     from server.runs import build_run
     from server.steps.registry import SERVER_SIDE_ORDERS
 
@@ -102,7 +102,7 @@ async def test_auto_all_is_scoped_to_its_run(hub, tmp_project):
     hub.gate.register(run_a.approval_token, {"order": 1})
     await P.apply_approval_decision(hub, run_a, "AUTO_ALL")
     assert hub.auto_proceed_all is True and hub.auto_proceed_run_id == run_a.run_id
-    assert hub.step_by_step_mode is True  # hub modu değişmedi
+    assert hub.step_by_step_mode is True  # hub mode did not change
 
     handler = get_handler(2, next(i for i in issues if i["id"] == "JIRA-2"))
     ok = StepResult(status="SUCCESS", summary="x", action=handler.action, next_agent_id=handler.next_agent_id)
@@ -110,7 +110,7 @@ async def test_auto_all_is_scoped_to_its_run(hub, tmp_project):
 
     run_b = build_run(project_id=hub.active_project_id, project_dir=tmp_project, issues=issues, selected=[2], engine="template",
                       custom_prompt="", step_by_step=True, server_side_orders=SERVER_SIDE_ORDERS)
-    assert P.should_wait(hub, run_b, handler, ok) == "WAIT"  # başka koşu etkilenmez
+    assert P.should_wait(hub, run_b, handler, ok) == "WAIT"  # another run is not affected
 
     await P.finalize_run(hub, run_a, status="COMPLETED")
     assert hub.auto_proceed_all is False and hub.auto_proceed_run_id is None

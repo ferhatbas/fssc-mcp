@@ -1,10 +1,10 @@
-"""Hafif MCP stdio proxy: web sunucusu zaten çalışırken `python -m server.main --mode stdio` bunu kullanır.
+"""Lightweight MCP stdio proxy: `python -m server.main --mode stdio` uses this when the web server is already running.
 
-Neden: `server.main` hub, FastAPI ve tüm panoyu yükler (~14 sn); Claude'un MCP bağlantı sınırı 30 sn olduğundan yük altında `CONNECT_TIMEOUT`
-oluşuyordu. Proxy modunda araçlar zaten çalışan sunucuya HTTP ile iletilir, bu yüzden burada yalnızca `mcp`, `httpx` ve pydantic modelleri yüklenir.
+Why: `server.main` loads the hub, FastAPI and the whole dashboard (~14 s); since Claude's MCP connection limit is 30 s, `CONNECT_TIMEOUT`
+occurred under load. In proxy mode the tools are forwarded to the already running server over HTTP, so only `mcp`, `httpx` and the pydantic models are loaded here.
 
-Araç imzaları `server.main` ile BİREBİR aynı olmalıdır (tests/test_stdio_proxy.py bunu denetler). Web sunucusu yoksa ya da
-`FSSC_EMBEDDED_HUB=1` ise bu yol kullanılmaz; `server.main` tam yoldan devam eder.
+Tool signatures must be IDENTICAL to `server.main` (tests/test_stdio_proxy.py checks this). If there is no web server or
+`FSSC_EMBEDDED_HUB=1` this path is not used; `server.main` continues on the full path.
 """
 
 import functools
@@ -38,7 +38,7 @@ def web_server_up(timeout: float = 1.5) -> bool:
 
 
 def should_use(argv: List[str]) -> bool:
-    """`--mode stdio` ve çalışan bir web sunucusu varsa hafif yol; aksi halde (başlatma/gömülü kip) tam `server.main`."""
+    """Lightweight path with `--mode stdio` and a running web server; otherwise (startup/embedded mode) the full `server.main`."""
     if os.environ.get("FSSC_EMBEDDED_HUB") == "1":
         return False
     try:
@@ -61,7 +61,7 @@ def runs_api() -> ProxyRunsApi:
 
 
 async def _record_call(name: str, kwargs: Dict[str, Any], outcome: str, result: Any = None) -> None:
-    """Araç çağrısını web sunucusunun Claude iletişim günlüğüne yazar (`server.main._record_mcp_tool_call` proxy yolunun ikizi)."""
+    """Writes the tool call to the web server's Claude communication log (the twin of `server.main._record_mcp_tool_call` for the proxy path)."""
     try:
         client = _client_info(kwargs.get("ctx"), str(kwargs.get("client_name") or ""))
         args = " ".join(f"{k}={kwargs[k]}" for k in _LOG_ARG_KEYS if kwargs.get(k) not in (None, "", []))
@@ -74,7 +74,7 @@ async def _record_call(name: str, kwargs: Dict[str, Any], outcome: str, result: 
 
 
 def _tool(*tool_args, **tool_kwargs):
-    """`server.main._logged_tool` ikizi: aracı kaydeder, çift kayıt olmasın diye iş döngüsü araçları hariç her çağrıyı günlüğe yazar."""
+    """Twin of `server.main._logged_tool`: records the tool, writes every call to the log except job-loop tools so there is no double record."""
     register = mcp.tool(*tool_args, **tool_kwargs)
 
     def apply(fn):
@@ -108,7 +108,7 @@ async def _rest(method: str, path: str, json_body: Optional[Dict[str, Any]] = No
 
 
 # ---------------------------------------------------------------------------
-# Telemetri / pano araçları (web sunucusunun REST uçlarına iletilir)
+# Telemetry / dashboard tools (forwarded to the web server's REST endpoints)
 # ---------------------------------------------------------------------------
 @_tool()
 async def emit_agent_event(
@@ -194,7 +194,7 @@ async def reset_mesh_state() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Çekme (pull) modeli araçları
+# Pull model tools
 # ---------------------------------------------------------------------------
 @_tool()
 async def start_pipeline_run(

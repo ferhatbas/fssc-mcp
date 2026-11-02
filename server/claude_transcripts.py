@@ -1,12 +1,12 @@
 """
-Claude oturum aynası (G2 / K3): Claude Code / Claude Desktop Code sekmesi oturum transkriptlerinin okunması ve izlenmesi.
+Claude session mirror (G2 / K3): reading and following the session transcripts of the Claude Code / Claude Desktop Code tab.
 
-Claude Code her oturumu `~/.claude/projects/<kodlanmış çalışma klasörü>/<session-id>.jsonl` olarak diskte tutar
-(`D:\\x\\y` → `D--x-y`). Satırlar: `user` (istem ve araç sonuçları), `assistant` (`message.content` içinde `text`,
-`thinking`, `tool_use` blokları), `attachment`, `queue-operation`, `custom-title` … Bu modül yalnızca okur; hiçbir şey yazmaz.
+Claude Code keeps every session on disk as `~/.claude/projects/<encoded working folder>/<session-id>.jsonl`
+(`D:\\x\\y` → `D--x-y`). Lines: `user` (prompts and tool results), `assistant` (`text`, `thinking`,
+`tool_use` blocks inside `message.content`), `attachment`, `queue-operation`, `custom-title` ... This module only reads; it writes nothing.
 
-Sınırlar (dürüst): düşünce bloklarının METNİ istemci sürümüne/modele göre boş olabilir (yalnızca imza saklanır); Claude Desktop
-Chat sekmesi oturumlarının yerel transkripti yoktur. Bu durumlarda ayna "düşünce saklanmamış" der, uydurmaz.
+Limits (honest): the TEXT of thinking blocks may be empty depending on the client version/model (only the signature is stored); Claude Desktop
+Chat tab sessions have no local transcript. In these cases the mirror says "thinking not stored" and does not make anything up.
 """
 from __future__ import annotations
 
@@ -24,13 +24,13 @@ POLL_INTERVAL_S = 2.0
 
 
 def transcripts_root(override: Optional[str] = None) -> str:
-    """`~/.claude/projects` (ayar `claude.transcripts_dir` ya da `CLAUDE_TRANSCRIPTS_DIR` ile değiştirilebilir)."""
+    """`~/.claude/projects` (can be changed with the `claude.transcripts_dir` setting or `CLAUDE_TRANSCRIPTS_DIR`)."""
     cand = override or os.environ.get("CLAUDE_TRANSCRIPTS_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "projects")
     return os.path.abspath(cand)
 
 
 def encode_project_dir(path: str) -> str:
-    """Claude Code'un klasör adı kodlaması: harf/rakam dışındaki her karakter `-` olur (`D:\\Personal\\mcp_server` → `D--Personal-mcp-server`)."""
+    """Claude Code's folder-name encoding: every character other than letters/digits becomes `-` (`D:\\Personal\\mcp_server` → `D--Personal-mcp-server`)."""
     p = os.path.abspath(path).replace("/", "\\") if os.name == "nt" else os.path.abspath(path)
     return re.sub(r"[^A-Za-z0-9]", "-", p)
 
@@ -40,7 +40,7 @@ def project_transcript_dir(project_dir: str, root: Optional[str] = None) -> str:
 
 
 def _title_from_head(path: str, max_lines: int = 60) -> Dict[str, Any]:
-    """Dosyanın başından başlık/ilk istem/giriş noktası (büyük dosyanın tamamı okunmaz)."""
+    """Title/first prompt/entry point from the start of the file (the whole of a large file is not read)."""
     info: Dict[str, Any] = {"title": None, "first_prompt": None, "entrypoint": None, "version": None, "git_branch": None, "cwd": None}
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -72,7 +72,7 @@ def _title_from_head(path: str, max_lines: int = 60) -> Dict[str, Any]:
 
 
 def list_sessions(project_dir: str, root: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
-    """Projenin (FS-SC deposunun) Claude Code oturumları, en yeniden eskiye."""
+    """Claude Code sessions of the project (the FS-SC repository), newest to oldest."""
     d = project_transcript_dir(project_dir, root)
     if not os.path.isdir(d):
         return []
@@ -102,7 +102,7 @@ def _cap(value: Any, limit: int = MAX_INPUT_CHARS) -> Any:
 
 
 def parse_entry(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Bir transkript satırını normalleştirilmiş olaylara çevirir (bir satırda birden çok blok olabilir)."""
+    """Converts a transcript line into normalised events (one line may hold several blocks)."""
     t = raw.get("type")
     base = {"ts": raw.get("timestamp"), "session_id": raw.get("sessionId"), "uuid": raw.get("uuid"), "parent_uuid": raw.get("parentUuid")}
     out: List[Dict[str, Any]] = []
@@ -149,7 +149,7 @@ def parse_entry(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def read_events(path: str, offset: int = 0, max_bytes: int = 8_000_000) -> Tuple[List[Dict[str, Any]], int]:
-    """`offset` baytından itibaren yeni satırları okur; (olaylar, yeni offset). Yarım satır bir sonraki okumaya bırakılır."""
+    """Reads new lines from byte `offset`; returns (events, new offset). A partial line is left for the next read."""
     events: List[Dict[str, Any]] = []
     try:
         with open(path, "rb") as f:
@@ -176,7 +176,7 @@ def read_events(path: str, offset: int = 0, max_bytes: int = 8_000_000) -> Tuple
 
 
 def session_events(path: str, limit: int = 400, kinds: Optional[List[str]] = None) -> Dict[str, Any]:
-    """Oturumun son `limit` olayı (tamamı okunur; büyük dosyada son 8 MB)."""
+    """The last `limit` events of the session (read in full; the last 8 MB for a large file)."""
     try:
         size = os.path.getsize(path)
     except OSError:
@@ -193,7 +193,7 @@ def session_events(path: str, limit: int = 400, kinds: Optional[List[str]] = Non
 
 
 class TranscriptWatcher:
-    """Seçilen transkript dosyalarını yoklar, yeni olayları panoya yayınlar (`CLAUDE_TRANSCRIPT_EVENT`) ve isteğe bağlı günlüğe yazar."""
+    """Polls the chosen transcript files, publishes new events to the dashboard (`CLAUDE_TRANSCRIPT_EVENT`) and optionally writes them to the log."""
 
     def __init__(self, hub, interval_s: float = POLL_INTERVAL_S):
         self.hub = hub

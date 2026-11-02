@@ -1,7 +1,7 @@
-"""Claude Desktop oturumunda görünürlük (F5, belge §9.5): `display_md` metinleri ve etkinlik akışı.
+"""Visibility in the Claude Desktop session (F5, doc §9.5): `display_md` texts and the activity feed.
 
-`get_next_step` ve `submit_step_result` yanıtlarındaki `display_md`, istemcinin oturuma AYNEN yazdığı hazır metindir.
-Ajanlar arası mesajlar (devir notları) hem alıcıya hem yöneticiye bu metinle görünür. İçerik sunucu verisinden gelir; istemci yorum katmaz.
+`display_md` in the `get_next_step` and `submit_step_result` responses is ready text the client writes to the session VERBATIM.
+Messages between agents (handoff notes) are shown with this text to both the recipient and the manager. The content comes from server data; the client adds no commentary.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def _k(n: float) -> str:
 
 
 def spend_line(hub, run, sprint: Optional[int]) -> str:
-    """"Harcama: sprint 41 dk / 300 dk · 380 bin / 3 milyon token" (sunucu verisi; rakamları istemci değiştirmez)."""
+    """"Spend: sprint 41 min / 300 min · 380k / 3 million tokens" (server data; the client does not change the figures)."""
     if not sprint:
         return ""
     b = DRV.budget(hub)
@@ -40,7 +40,7 @@ def _label(hub, record) -> str:
 
 
 def step_start_md(hub, run, record, agent_id: str) -> str:
-    """Adım başında: sprint ve adım sırası, ajan, iş maddesi ve türü; bu ajana gelen mesajlar."""
+    """At step start: sprint and step order, agent, work item and type; messages coming to this agent."""
     pos = tx("adım {a}/{b}", a=run.cursor + 1, b=len(run.steps))
     sprint = tx("Sprint {n} · ", n=record.sprint) if record.sprint else ""
     kind = {"fix": tx(" (düzeltme {n})", n=record.fix_round), "meeting": tx(" (toplantı)"), "rescope": tx(" (yeniden kapsamlama)"), "diagnose": tx(" (teşhis)"), "structure": tx(" (görev kırılımı)")}.get(record.kind, "")
@@ -51,7 +51,7 @@ def step_start_md(hub, run, record, agent_id: str) -> str:
 
 def step_end_md(hub, run, record, agent_id: str, summary: str = "", written: Optional[List[str]] = None, verification: Optional[Dict[str, Any]] = None,
                 commit: Optional[str] = None, extra: Optional[Dict[str, Any]] = None) -> str:
-    """Adım sonunda: yapılanın özeti, yazılan dosyalar, doğrulama sonucu, commit, çıkan mesajlar, harcama ve sıradaki adım."""
+    """At step end: summary of what was done, files written, verification result, commit, outgoing messages, spend and the next step."""
     verbosity = DRV.display_cfg(hub)["verbosity"]
     written = written or []
     lines = [tx("✔ {agent} teslim etti", agent=agent_id) + (tx(": {n} dosya", n=len(written)) if written else "")]
@@ -93,7 +93,7 @@ def meeting_md(hub, meeting: Dict[str, Any]) -> str:
 
 
 def stop_md(hub, run, reason: str, detail: str = "", todo: str = "") -> str:
-    """Sınır ya da durma: neden, harcanan süre ve token, yöneticinin ne yapması gerektiği."""
+    """Limit or stop: why, time and tokens spent, what the manager must do."""
     sprint = (run.current_step.sprint if run.current_step else None) or next((s.sprint for s in reversed(run.steps) if s.sprint), None)
     lines = [tx("⏸ Durdu: {reason}", reason=reason) + (f" — {detail}" if detail else "")]
     sp = spend_line(hub, run, sprint)
@@ -105,7 +105,7 @@ def stop_md(hub, run, reason: str, detail: str = "", todo: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Etkinlik akışı (get_activity_feed)
+# Activity feed (get_activity_feed)
 # ---------------------------------------------------------------------------
 def activity_feed(hub, limit: int = 30) -> Dict[str, Any]:
     st = SP.ensure_state(hub)

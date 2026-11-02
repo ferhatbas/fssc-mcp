@@ -1,9 +1,9 @@
-"""Hedef projenin dökümanlarına, test dosyalarına ve commit ayrıntılarına salt-okunur erişim (pano: Dökümanlar, kanıt dosyası, commit penceresi).
+"""Read-only access to the target project's documents, test files and commit details (dashboard: Documents, evidence file, commit window).
 
-Test dosyalarında kodun yanında okunabilir "sözel" senaryo listesi de verilir: describe/it/test başlıkları (JS/TS), `test_*` işlevleri + docstring (Python), `Test*` işlevleri (Go),
-@Test yöntemleri (Java). Böylece yazılan test kodunun ne dediği kod okumadan görülür.
+For test files, a human-readable "verbal" scenario list is provided next to the code: describe/it/test titles (JS/TS), `test_*` functions + docstrings (Python), `Test*` functions (Go),
+@Test methods (Java). This way what the written test code says can be seen without reading the code.
 
-Güvenlik: yol proje klasöründen çıkamaz; `.git`, `node_modules`, `.fs-workspace`, gizli dosyalar (`.env*`, anahtarlar) ve ikili dosyalar okunmaz; boyut sınırlıdır.
+Security: a path cannot leave the project folder; `.git`, `node_modules`, `.fs-workspace`, secret files (`.env*`, keys) and binary files are not read; size is limited.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def project_dir_of(hub) -> str:
 
 
 def safe_path(project_dir: str, rel: str) -> str:
-    """Göreli yolu proje klasörü içinde çözer; dışarı çıkan, yasaklı klasör/gizli dosya yollarını reddeder."""
+    """Resolves a relative path inside the project folder; rejects paths that escape it, forbidden folders and secret files."""
     rel = str(rel or "").replace("\\", "/").strip().lstrip("/")
     if not rel or rel.startswith("..") or "/../" in f"/{rel}/" or ":" in rel.split("/")[0]:
         raise FileAccessError(tx("Geçersiz yol."))
@@ -70,13 +70,13 @@ def _category(rel: str) -> str:
 
 
 def list_documents(hub) -> Dict[str, Any]:
-    """Döküman klasörü (docs), proje kökündeki belgeler ve proje genelindeki test dosyaları."""
+    """The docs folder (docs), documents at the project root and project-wide test files."""
     from .paths import hub_docs_path
     root = project_dir_of(hub)
     out: Dict[str, Any] = {"project_dir": root, "docs": [], "tests": [], "root": []}
     if not os.path.isdir(root):
         return out
-    # Belge klasörü projeye göre değişir (`docs` ya da `FS-docs`); ikisi de varsa ikisi de taranır
+    # The docs folder varies by project (`docs` or `FS-docs`); if both exist, both are scanned
     docs_dirs = []
     for rel in (hub_docs_path(hub, "", root).strip("/"), "docs", "FS-docs"):
         full = os.path.join(root, *rel.split("/")) if rel else ""
@@ -112,7 +112,7 @@ def list_documents(hub) -> Dict[str, Any]:
 
 
 def list_dir(hub, rel: str = "") -> Dict[str, Any]:
-    """Proje klasöründe tek düzey listeleme (dosya gezgini, tembel açılır). Yasaklı klasörler ve gizli dosyalar listelenmez."""
+    """Single-level listing in the project folder (file explorer, lazily expanded). Forbidden folders and secret files are not listed."""
     root = os.path.realpath(project_dir_of(hub))
     rel = str(rel or "").replace("\\", "/").strip().strip("/")
     full = safe_path(root, rel) if rel else root
@@ -141,7 +141,7 @@ def list_dir(hub, rel: str = "") -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Sözel senaryo çıkarımı
+# Verbal scenario extraction
 # ---------------------------------------------------------------------------
 _JS_SUITE = re.compile(r"^(\s*)(?:describe|context|suite)(?:\.\w+)?\s*\(\s*(['\"`])(.+?)\2")
 _JS_CASE = re.compile(r"^(\s*)(?:it|test)(?:\.\w+)?\s*\(\s*(['\"`])(.+?)\2")
@@ -159,11 +159,11 @@ def _humanize(name: str) -> str:
 
 
 def extract_scenarios(text: str, path: str = "") -> List[Dict[str, Any]]:
-    """Test dosyasındaki senaryo başlıkları: [{suite, name, line, doc?}] (en çok 200)."""
+    """Scenario titles in a test file: [{suite, name, line, doc?}] (at most 200)."""
     out: List[Dict[str, Any]] = []
     lines = text.splitlines()
     low = path.lower()
-    stack: List[tuple] = []                                   # (girinti, ad)
+    stack: List[tuple] = []                                   # (indent, name)
     for i, line in enumerate(lines, start=1):
         if len(out) >= 200:
             break
@@ -204,7 +204,7 @@ def extract_scenarios(text: str, path: str = "") -> List[Dict[str, Any]]:
 
 
 def _header_summary(text: str) -> str:
-    """Dosya başındaki açıklama yorumu (varsa): testin amacını anlatan ilk blok."""
+    """The descriptive comment at the top of the file (if any): the first block explaining the purpose of the test."""
     lines = text.splitlines()[:25]
     block: List[str] = []
     in_block = False
@@ -249,7 +249,7 @@ def read_document(hub, rel: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Commit ayrıntısı
+# Commit detail
 # ---------------------------------------------------------------------------
 def _git(root: str, args: List[str], timeout: float = 20.0) -> str:
     r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,

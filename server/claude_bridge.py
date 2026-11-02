@@ -1,16 +1,16 @@
 """
-Başsız Claude Code köprüsü (G2 / K1): panodan "▶ Claude'u başlat".
+Headless Claude Code bridge (G2 / K1): the dashboard's "Claude'u başlat" (start Claude) button.
 
-Sunucu, Claude Code CLI'yi (`claude -p … --output-format stream-json`) alt süreç olarak başlatır. Üretim yine kullanıcının
-aboneliğiyle, Claude'un kendi modeliyle yapılır (API anahtarı yok); sunucu yalnızca süreci başlatır, akışı okur, kaydeder ve panoya akıtır.
-Yalnızca FS-SC MCP araçlarına izin verilir (`--allowedTools mcp__fssc-visual-observer__*`), dosya yazma/komut koşma yapılamaz
-(hedef belge §12 madde 11 korkuluğu). Oturum kimliği sunucuda tutulur: "Yeniden bağlan" aynı oturumu `--resume` ile sürdürür.
+The server starts the Claude Code CLI (`claude -p … --output-format stream-json`) as a subprocess. Generation is still done with the user's
+subscription and Claude's own model (no API key); the server only starts the process, reads the stream, records it and pipes it to the dashboard.
+Only the FS-SC MCP tools are allowed (`--allowedTools mcp__fssc-visual-observer__*`); no file writing or command running is possible
+(the guard rail of target document §12 item 11). The session id is kept on the server: "Reconnect" resumes the same session with `--resume`.
 
-Akış biçimi (Claude Code stream-json): `{"type":"system","subtype":"init","session_id":…}`, `{"type":"assistant","message":{content:[text|tool_use|thinking]}}`,
+Stream format (Claude Code stream-json): `{"type":"system","subtype":"init","session_id":…}`, `{"type":"assistant","message":{content:[text|tool_use|thinking]}}`,
 `{"type":"user","message":{content:[tool_result]}}`, `{"type":"result","subtype":"success|error…","num_turns":…,"session_id":…}`.
-Bilinmeyen satırlar ham olarak saklanır; ayrıştırıcı toleranslıdır (sürümle değişebilir).
+Unknown lines are stored raw; the parser is tolerant (may change between versions).
 
-CLI kurulu değilse `status()` bunu söyler ve pano kurulum yönergesini gösterir; sunucu hiçbir şey kurmaz.
+If the CLI is not installed, `status()` says so and the dashboard shows the installation instructions; the server installs nothing.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ SESSIONS_REL = os.path.join(".fs-workspace", "claude-sessions")
 ALLOWED_TOOLS = "mcp__fssc-visual-observer__*"
 DEFAULT_CLAUDE: Dict[str, Any] = {"cli": "claude", "max_turns": 80, "model": "", "extra_args": "", "transcripts_dir": "", "auto_watch": True,
                                   "auto_runner": False, "auto_runner_interval_min": 2}
-AUTO_RUNNER_MIN_INTERVAL_S = 15.0     # döngü en az bu sıklıkta yoklar (testler düşürür)
+AUTO_RUNNER_MIN_INTERVAL_S = 15.0     # the loop polls at most this often (tests lower it)
 STDERR_TAIL = 4000
 
 RUNNER_PROMPT = N_("""FS-SC ekibinin sıradaki işini yürüt. Yalnızca fssc-visual-observer MCP araçlarını kullan; dosya düzenleme, komut çalıştırma.
@@ -52,7 +52,7 @@ Kullanıcıya soru sorma. Sorunun yeri teslimdeki questions alanıdır.""")
 
 
 def scheduled_task_prompt() -> str:
-    """Claude Desktop zamanlanmış görevinin talimatı: başsız runner talimatı + görevin kendi aralığını get_runner_schedule'dan okuyup eşitlemesi."""
+    """Instruction of the Claude Desktop scheduled task: the headless runner instruction + the task syncing its own interval by reading it from get_runner_schedule."""
     step0 = tx("0. get_runner_schedule çağır. Zamanlanmış görev araçların varsa (update_scheduled_task) bu görevin aralığını `interval_minutes` ile eşitle "
                "(duraklatılmışsa daha uzun). `job` yoksa (koşu bitti / iş yok) bu görevi sil ve bitir. Araç yoksa bu adımı atla.\n")
     claim = tx("1. claim_work çağır.")
@@ -93,14 +93,14 @@ def cfg(hub) -> Dict[str, Any]:
     return sanitize_claude((hub.get_settings() or {}).get("claude"))
 
 
-# Başsız oturumun ücretli (API faturalı) yola düşmesini önleyen ortam değişkenleri: yalnızca abonelik girişi kullanılır
+# Environment variables that keep the headless session from falling onto the paid (API-billed) path: only the subscription login is used
 PAID_API_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
                 "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_BEARER_TOKEN_BEDROCK")
 
 
 def subscription_only_env(env: Dict[str, str]) -> Dict[str, str]:
-    """API anahtarı / özel uç nokta / bulut sağlayıcı değişkenlerini çıkarır. FS-SC hiçbir zaman API anahtarıyla (token başına ücretli) çalışmaz: üretim kullanıcının
-    Claude aboneliğiyledir. Giriş yoksa oturum "Not logged in" ile hemen biter (0 token), sessizce ücretli yola düşmez."""
+    """Strips the API key / custom endpoint / cloud provider variables. FS-SC never runs with an API key (billed per token): generation is with the user's
+    Claude subscription. If there is no login the session ends immediately with "Not logged in" (0 tokens); it does not silently fall onto the paid path."""
     return {k: v for k, v in env.items() if k.upper() not in PAID_API_ENV}
 
 
@@ -109,8 +109,8 @@ def _version_key(name: str) -> tuple:
 
 
 def desktop_bundled_cli() -> Optional[str]:
-    """Claude Desktop'ın paketlediği Claude Code CLI'si (PATH'te `claude` yoksa): `<Claude veri klasörü>/claude-code/<sürüm>/<karma>/claude(.exe)`, en yeni sürüm.
-    Saha (2026-10-14): CLI makinede vardı ama PATH'te olmadığından otomatik runner başsız oturum açamıyordu."""
+    """The Claude Code CLI bundled with Claude Desktop (if `claude` is not on PATH): `<Claude data folder>/claude-code/<version>/<hash>/claude(.exe)`, newest version.
+    Field (2026-10-14): the CLI was on the machine but not on PATH, so the auto runner could not open a headless session."""
     exe = "claude.exe" if os.name == "nt" else "claude"
     roots = [os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code"),
              os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Claude", "claude-code"),
@@ -135,7 +135,7 @@ def desktop_bundled_cli() -> Optional[str]:
 
 
 def _resolve_exe(exe: str) -> Optional[str]:
-    """Çalıştırılabilir yol: verilen dosya, PATH'te bulunan, yoksa (yalnızca varsayılan `claude` adı için) Claude Desktop'ın paketlediği CLI."""
+    """Executable path: the given file, the one found on PATH, else (only for the default `claude` name) the CLI bundled with Claude Desktop."""
     found = exe if os.path.isfile(exe) else (shutil.which(exe) or shutil.which(exe + ".cmd") or shutil.which(exe + ".exe"))
     if not found and os.path.basename(exe).lower() in ("claude", "claude.exe"):
         found = desktop_bundled_cli()
@@ -154,7 +154,7 @@ def _split_cli(cli: str) -> List[str]:
     if parts[0].lower() in ("claude", "claude.exe") and not (shutil.which(parts[0]) or shutil.which(parts[0] + ".cmd") or shutil.which(parts[0] + ".exe")):
         bundled = desktop_bundled_cli()
         if bundled:
-            parts[0] = bundled                         # PATH'te yok ama Desktop'ın paketlediği CLI var
+            parts[0] = bundled                         # not on PATH but the CLI bundled with Desktop exists
     return parts
 
 
@@ -162,7 +162,7 @@ _STATUS_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def cli_status(cli: str = "claude", use_cache: bool = True) -> Dict[str, Any]:
-    """Claude Code CLI bulunuyor mu, sürümü ne? (10 sn zaman aşımı; sonuç önbelleklenir.)"""
+    """Is the Claude Code CLI present, and what version? (10 s timeout; the result is cached.)"""
     key = str(cli or "claude")
     if use_cache and key in _STATUS_CACHE:
         return _STATUS_CACHE[key]
@@ -190,7 +190,7 @@ def cli_status(cli: str = "claude", use_cache: bool = True) -> Dict[str, Any]:
 
 
 def mcp_config_path(hub) -> str:
-    """Alt sürecin kullanacağı MCP yapılandırması: stdio süreci BU sunucuya (doğru port) proxy'lensin diye üretilir."""
+    """MCP configuration the subprocess will use: produced so that the stdio process is proxied to THIS server (the right port)."""
     from . import claude_log as CL
     base = CL.project_path(hub) or REPO_ROOT
     path = os.path.join(os.path.abspath(base), ".fs-workspace", "claude-mcp.json")
@@ -226,7 +226,7 @@ def build_command(cli: str, prompt: str, mcp_config: str, max_turns: int = 80, m
 
 
 def _lite_event(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """stream-json satırını panoya uygun küçük olaylara çevirir."""
+    """Converts a stream-json line into small events suited to the dashboard."""
     t = raw.get("type")
     ts = _now()
     sid = raw.get("session_id")
@@ -281,7 +281,7 @@ class ClaudeBridge:
                 "events": 0, "turns": 0, "last_event": None, "result": None, "error": None, "prompt": None, "resume_of": None, "cmd": [],
                 "session_file": None, "stderr_tail": ""}
 
-    # ------------------------------------------------------------------ dosyalar
+    # ------------------------------------------------------------------ files
     def sessions_dir(self) -> str:
         from . import claude_log as CL
         base = CL.project_path(self.hub) or REPO_ROOT
@@ -323,14 +323,14 @@ class ClaudeBridge:
                 out.extend(_lite_event(raw))
         return out[-max(1, min(int(limit), 5000)):]
 
-    # ------------------------------------------------------------------ yaşam döngüsü
+    # ------------------------------------------------------------------ lifecycle
     def status(self) -> Dict[str, Any]:
         c = cfg(self.hub)
         return {**self.state, "cli": cli_status(c["cli"]), "config": c, "runner_prompt": tx(RUNNER_PROMPT), "allowed_tools": ALLOWED_TOOLS,
                 "auto_runner": {**self.auto_state, "enabled": bool(c["auto_runner"]), "interval_min": self._effective_interval_min(),
                                 "running": bool(self._auto_task and not self._auto_task.done())}}
 
-    # ------------------------------------------------------------------ otomatik runner (G3): Desktop zamanlanmış görevinin sunucu tarafı karşılığı
+    # ------------------------------------------------------------------ auto runner (G3): the server-side counterpart of the Desktop scheduled task
     def _effective_interval_min(self) -> int:
         try:
             from . import driver as DRV
@@ -339,7 +339,7 @@ class ClaudeBridge:
             return int(cfg(self.hub)["auto_runner_interval_min"])
 
     def sync_auto_runner(self) -> Dict[str, Any]:
-        """Ayar `claude.auto_runner` ile döngüyü başlatır/durdurur (sunucu açılışında ve ayar değişince)."""
+        """Starts/stops the loop based on the `claude.auto_runner` setting (at server start and when the setting changes)."""
         enabled = bool(cfg(self.hub)["auto_runner"])
         self.auto_state["enabled"] = enabled
         if enabled and (self._auto_task is None or self._auto_task.done()):
@@ -349,7 +349,7 @@ class ClaudeBridge:
         return self.status()["auto_runner"]
 
     async def auto_tick(self) -> Dict[str, Any]:
-        """Tek yoklama: iş varsa ve CLI hazırsa başsız oturum başlatır; nedenini kaydeder (boş yere oturum açılmaz)."""
+        """A single poll: starts a headless session if there is work and the CLI is ready; records the reason (no session is opened needlessly)."""
         from . import driver as DRV
         self.auto_state["last_check"] = _now()
         if not cfg(self.hub)["auto_runner"]:
@@ -377,7 +377,7 @@ class ClaudeBridge:
         while True:
             try:
                 from . import driver as DRV
-                interval = max(AUTO_RUNNER_MIN_INTERVAL_S, float(DRV.check_interval_min(self.hub)) * 60.0)     # duraklatılmışsa daha seyrek (örn. 30 dk), değilse 10 dk
+                interval = max(AUTO_RUNNER_MIN_INTERVAL_S, float(DRV.check_interval_min(self.hub)) * 60.0)     # less often if paused (e.g. 30 min), otherwise 10 min
                 self.auto_state["next_check_at"] = (datetime.now(timezone.utc) + timedelta(seconds=interval)).isoformat()
                 await asyncio.sleep(interval)
                 await self.auto_tick()
@@ -425,7 +425,7 @@ class ClaudeBridge:
     async def _pump(self) -> None:
         assert self.proc is not None
         proc = self.proc
-        fh = None    # oturum dosyası CLI'nin bildirdiği oturum kimliğiyle açılır (init olayından sonra); o yüzden ilk satırda açılır
+        fh = None    # the session file is opened with the session id reported by the CLI (after the init event); hence it is opened on the first line
         try:
             async def read_err():
                 assert proc.stderr is not None

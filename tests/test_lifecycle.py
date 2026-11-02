@@ -1,6 +1,6 @@
 """
-Tam otomatik geliştirme döngüsü: backlog genişletme, sunucu doğrulaması, düzeltme turları,
-SCM commit, PO iyileştirme turu, uygulama başlatıcı ve kalıcılık.
+Fully automatic development loop: backlog expansion, server verification, fix rounds,
+SCM commit, PO improvement round, app launcher and persistence.
 """
 
 import json
@@ -64,11 +64,11 @@ def test_infer_commands_from_manifests(tmp_path):
     cmds = verify.infer_commands(str(tmp_path))
     if verify.shutil.which("npm"):
         assert "cd frontend && npm install" in cmds["install"] and "cd frontend && npm run build" in cmds["build"]
-        assert "npm test" not in cmds.get("test", "")  # 'no test specified' atlanır
+        assert "npm test" not in cmds.get("test", "")  # 'no test specified' is skipped
 
 
 async def test_plain_python_resolves_to_server_interpreter(tmp_path):
-    """Makinede birden çok Python varsa `python ...` komutları FS-SC'nin yorumlayıcısına çözülmeli (pytest/uvicorn orada kurulu)."""
+    """If the machine has several Pythons, `python ...` commands must resolve to FS-SC's interpreter (pytest/uvicorn are installed there)."""
     res = await verify.run_command('python -c "import sys; print(sys.executable)"', str(tmp_path), 30)
     assert res["exit_code"] == 0, res
     assert os.path.normcase(res["output"].strip()) == os.path.normcase(sys.executable)
@@ -88,7 +88,7 @@ async def test_run_verification_syntax_then_commands(tmp_path):
     assert "boom" in verify.failure_excerpt(res) and res["results"][0]["name"].startswith("py_compile")
 
     res = await verify.run_verification(str(tmp_path), {"test": NO_TESTS_CMD}, files_written=[])
-    assert res["status"] == "SKIPPED"  # pytest 5: hiç test yok
+    assert res["status"] == "SKIPPED"  # pytest 5: no tests at all
 
     res = await verify.run_verification(str(tmp_path), {"install": PASS_CMD, "test": PASS_CMD}, files_written=[], do_install=False)
     assert res["status"] == "PASSED" and res["ran_install"] is False and [r["name"] for r in res["results"]] == ["test"]
@@ -97,7 +97,7 @@ async def test_run_verification_syntax_then_commands(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Backlog normalizasyonu
+# Backlog normalization
 # ---------------------------------------------------------------------------
 def test_normalize_backlog_orders_dependencies_and_limits():
     raw = [
@@ -117,7 +117,7 @@ def test_normalize_backlog_orders_dependencies_and_limits():
 
 
 # ---------------------------------------------------------------------------
-# Pipeline: backlog genişletme (MCP istemcisi akışı, REST ikizi ile)
+# Pipeline: backlog expansion (MCP client flow, with its REST twin)
 # ---------------------------------------------------------------------------
 def test_architect_backlog_expands_run_and_saves_verification(client, hub, tmp_project):
     hub.step_by_step_mode = False
@@ -143,7 +143,7 @@ def test_architect_backlog_expands_run_and_saves_verification(client, hub, tmp_p
 
     r = client.get(f"/api/runs/{rid}").json()["run"]
     assert [s["order"] for s in r["steps"]] == [2, 3, 11, 12, 13]
-    assert [s["role"] for s in r["steps"][2:]] == ["BACKEND_DEV", "FRONTEND_DEV", "DEVOPS"]  # bağımlılık sırası: T-01 önce
+    assert [s["role"] for s in r["steps"][2:]] == ["BACKEND_DEV", "FRONTEND_DEV", "DEVOPS"]  # dependency order: T-01 first
     assert r["backlog_expanded"] is True
     j11 = hub.jira_issues["JIRA-11"]
     assert j11["kind"] == "task" and j11["task_key"] == "T-01" and j11["parent_id"] == "JIRA-2" and j11["status"] == "BACKLOG"
@@ -152,7 +152,7 @@ def test_architect_backlog_expands_run_and_saves_verification(client, hub, tmp_p
     assert ver["test"] == "python -m pytest -q" and "lint" not in ver and ver["health_url"].endswith("/health")
     assert any(e["action"] == "BACKLOG_PUBLISHED" for e in hub.events)
 
-    # İskelet adımı (3) → sonra görev adımı (11): prompt görev bağlamını ve mimari artefaktı taşır
+    # Skeleton step (3) -> then task step (11): the prompt carries the task context and the architecture artifact
     nxt = client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "curl"}}).json()
     assert nxt["order"] == 3 and "BACKEND İSKELETİ" in nxt["user_context"]
     client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env("BACKEND_DEV", "FRONTEND_DEV", "BACKEND_API_EXPOSED",
@@ -163,12 +163,12 @@ def test_architect_backlog_expands_run_and_saves_verification(client, hub, tmp_p
     uc = nxt["user_context"]
     assert "GET/POST /events" in uc and "201 döner" in uc and "Mimari artefakt: docs/ARCHITECTURE.md" in uc and "src/main.py" in uc
     assert hub.jira_issues["JIRA-11"]["status"] == "IN_PROGRESS"
-    # Görev teslimi dosyasız olamaz
+    # A task delivery cannot be without files
     bad = client.post(f"/api/runs/{rid}/steps/11/result", json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_CODE", [])}).json()
     assert bad["status"] == "REJECTED" and "files" in bad["validation_errors"][0]
     ok = client.post(f"/api/runs/{rid}/steps/11/result", json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_CODE",
                                                                                     [{"path": "src/events.py", "content": "EVENTS = []\n"}], task_key="T-01")}).json()
-    assert ok["status"] == "NEXT" and ok["next_order"] == 12 and ok["verification"] is None  # auto_verify kapalı
+    assert ok["status"] == "NEXT" and ok["next_order"] == 12 and ok["verification"] is None  # auto_verify off
     assert hub.jira_issues["JIRA-11"]["status"] == "DONE"
     assert os.path.isfile(os.path.join(tmp_project, "src", "events.py"))
 
@@ -183,13 +183,13 @@ def test_backlog_only_written_to_jira_for_single_step_run(client, hub):
     res = client.post(f"/api/runs/{rid}/steps/2/result", json={"result_json": env}).json()
     assert res["status"] == "RUN_COMPLETE" and res["inserted_steps"] == 0
     assert hub.jira_issues["JIRA-11"]["kind"] == "task" and hub.runs[rid].backlog_expanded is False
-    # Sonradan yalnızca bu görevi koşmak mümkün (order 11)
+    # Afterwards it is possible to run only this task (order 11)
     run2 = build_run(hub.active_project_id, hub.default_project_path, hub.get_jira_issues(), [11], engine="mcp_client")
     assert run2.steps[0].kind == "task" and run2.steps[0].title == "Tek görev"
 
 
 # ---------------------------------------------------------------------------
-# Pipeline: doğrulama → düzeltme turu → limit; geçince commit
+# Pipeline: verification -> fix round -> limit; commit when it passes
 # ---------------------------------------------------------------------------
 async def test_verification_failure_opens_bounded_fix_rounds(client, hub, tmp_project):
     hub.step_by_step_mode = False
@@ -214,12 +214,12 @@ async def test_verification_failure_opens_bounded_fix_rounds(client, hub, tmp_pr
     assert "düzeltme 1" in nxt["todo_title"]
     assert "boom: AssertionError" in nxt["user_context"] and "Mevcut dosya: src/calc.py" in nxt["user_context"] and "return a - b" in nxt["user_context"]
 
-    # 1. düzeltme de kalır → 2. tur
+    # the 1st fix also fails -> 2nd round
     res = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_FIX",
                                                                                     [{"path": "src/calc.py", "content": "def add(a, b):\n    return a + b\n"}])}).json()
     assert res["fix_requested"] is True and hub.runs[rid].steps[-1].fix_round == 2
     client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "curl"}})
-    # 2. düzeltme de kalır → limit: adım FAILED, koşu yine de ilerler (biter)
+    # the 2nd fix also fails -> limit: step FAILED, the run still proceeds (finishes)
     res = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_FIX",
                                                                                     [{"path": "src/calc.py", "content": "def add(a, b):\n    return a + b  # v3\n"}])}).json()
     assert res["status"] == "RUN_COMPLETE" and res["fix_requested"] is False
@@ -227,7 +227,7 @@ async def test_verification_failure_opens_bounded_fix_rounds(client, hub, tmp_pr
     assert hub.runs[rid].status == "COMPLETED" and hub.runs[rid].fix_rounds_total == 2
     audits = [a["action"] for a in hub.jira_issues["JIRA-3"]["audit_trail"]]
     assert "FIX_REQUESTED" in audits and "FIX_LIMIT_REACHED" in audits
-    # G1: düzeltme hakkı biten son adım kayıtta da FAILED görünür (DONE değil); koşu "tamamlandı ama hatalı" sonucunu verir
+    # G1: the last step whose fix rights ran out also shows as FAILED in the record (not DONE); the run reports "completed but with errors"
     statuses = [s.status for s in hub.runs[rid].steps]
     assert statuses[-1] == "FAILED" and all(s == "DONE" for s in statuses[:-1])
     done = client.get(f"/api/runs/{rid}").json()["run"]
@@ -246,7 +246,7 @@ async def test_syntax_error_is_caught_without_test_command(client, hub, tmp_proj
     client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "curl"}})
     res = client.post(f"/api/runs/{rid}/steps/3/result", json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_FIX",
                                                                                     [{"path": "src/broken.py", "content": "def x():\n    pass\n"}])}).json()
-    assert res["status"] == "RUN_COMPLETE" and res["verification"]["status"] == "SKIPPED"  # sözdizimi geçti, test komutu yok
+    assert res["status"] == "RUN_COMPLETE" and res["verification"]["status"] == "SKIPPED"  # syntax passed, no test command
 
 
 @pytest.mark.skipif(not scm.git_available(), reason="git yok")
@@ -285,7 +285,7 @@ async def test_scm_guards(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Pipeline: PO reddi → iyileştirme turu (görevler + QA/UAT yeniden), tur sınırı
+# Pipeline: PO rejection -> improvement round (tasks + QA/UAT again), round limit
 # ---------------------------------------------------------------------------
 def test_po_rejection_opens_improvement_round_once(client, hub, tmp_project):
     hub.step_by_step_mode = False
@@ -305,14 +305,14 @@ def test_po_rejection_opens_improvement_round_once(client, hub, tmp_project):
     r = hub.runs[rid]
     assert [(s.order, s.kind, s.round) for s in r.steps] == [(6, "phase", 1), (9, "phase", 1), (11, "task", 2), (12, "task", 2), (6, "phase", 2), (9, "phase", 2), (10, "phase", 1)]
     assert r.uat_round == 1
-    # UAT reddedildi: PO maddesi DONE görünmez (ret kaydı denetim izinde), iyileştirme turundan sonra yeniden değerlendirilir
+    # UAT rejected: the PO item does not appear DONE (the rejection is in the audit trail), re-evaluated after the improvement round
     assert hub.jira_issues["JIRA-9"]["status"] != "DONE"
     assert hub.jira_issues["JIRA-9"]["audit_trail"][-1]["action"] == "UAT_REJECTED"
     j11 = hub.jira_issues["JIRA-11"]
     assert j11["parent_id"] == "JIRA-9" and j11["issue_type"] == "FEATURE" and j11["task_key"] == "UAT-01" and j11["priority"] == "P0"
     assert any(e["action"] == "REQUEST_ENHANCEMENT" and e["from_agent"] == "PO" for e in hub.events)
 
-    # İyileştirme görevleri + QA 2. tur
+    # Improvement tasks + QA round 2
     for order in (11, 12):
         nxt = client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "curl"}}).json()
         assert nxt["order"] == order and nxt["kind"] == "task"
@@ -322,7 +322,7 @@ def test_po_rejection_opens_improvement_round_once(client, hub, tmp_project):
     client.post(f"/api/runs/{rid}/steps/6/result", json={"result_json": _env("QA", "E2E_TESTER", "APPROVE_BUILD", [{"path": "docs/QA_REPORT.md", "content": "ok2"}])})
     nxt = client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "curl"}}).json()
     assert nxt["order"] == 9 and "İyileştirme turu hakkı kalmadı" in nxt["user_context"]
-    # İkinci red: tur hakkı yok → görevler yalnızca Jira'ya yazılır, koşu docs (10) ile devam eder
+    # Second rejection: no round left -> tasks are only written to Jira, the run continues with docs (10)
     res = client.post(f"/api/runs/{rid}/steps/9/result", json={"result_json": rejected}).json()
     assert res["status"] == "NEXT" and res["inserted_steps"] == 0 and res["next_order"] == 10
     assert any(a["action"] == "UAT_LIMIT_REACHED" for a in hub.jira_issues["JIRA-9"]["audit_trail"])
@@ -330,7 +330,7 @@ def test_po_rejection_opens_improvement_round_once(client, hub, tmp_project):
 
 
 # ---------------------------------------------------------------------------
-# Şablon motoru: düzeltme/görev adımları çevrimdışı da koşar; kalıcılık
+# Template engine: fix/task steps also run offline; persistence
 # ---------------------------------------------------------------------------
 def test_task_and_fix_records_roundtrip():
     run = PipelineRun(project_id="p", steps=[StepRecord(order=11, issue_id="JIRA-11", role="BACKEND_DEV", kind="task", title="x",
@@ -343,7 +343,7 @@ def test_task_and_fix_records_roundtrip():
     assert back.uat_round == 1 and back.backlog_expanded is True and d["progress"]["fixes"] == 1 and d["progress"]["current_index"] == 0
     assert run.files_written() == []
     old = PipelineRun.from_dict({"project_id": "p", "steps": [{"order": 1, "issue_id": "JIRA-1", "role": "PM"}]})
-    assert old.steps[0].kind == "phase"  # eski kayıtlar
+    assert old.steps[0].kind == "phase"  # old records
 
 
 def test_task_handler_template_and_registry():
@@ -356,7 +356,7 @@ def test_task_handler_template_and_registry():
 
 
 # ---------------------------------------------------------------------------
-# Uygulama başlatıcı (E2E adımı için)
+# App launcher (for the E2E step)
 # ---------------------------------------------------------------------------
 async def test_app_runner_starts_waits_and_stops(tmp_path):
     port = _free_port()

@@ -1,8 +1,8 @@
-"""Tasarım teslimi tamlık denetimi (sunucu): ajanın "tamamladım" beyanına değil dosyalara bakar.
+"""Design delivery completeness check (server): looks at the files, not at the agent's "I'm done" claim.
 
-Yenileme turunda (tüm ekranlar + akışlar) şunları ister: her mockup mobil uyumlu (viewport + @media), betiksiz/harici kaynaksız, en az iki durumlu (dolu + alternatif);
-`coverage.md` backend uç gruplarının tamamını anar; `flows.md` ve `flows.html` var; bildirilen ekran dosyaları gerçekten var.
-Eksik varsa teslim doğrulama hatası gibi düzeltme turu doğurur (pipeline.finish_step).
+On the refresh round (all screens + flows) it requires: every mockup is mobile-friendly (viewport + @media), script-free/without external resources, has at least two states (filled + alternative);
+`coverage.md` mentions all the backend endpoint groups; `flows.md` and `flows.html` exist; the reported screen files really exist.
+If anything is missing, the delivery spawns a fix round like a validation error (pipeline.finish_step).
 """
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ def _read(path: str) -> str:
 
 
 def check(project_dir: str, docs_root: str, design: Dict[str, Any] | None = None, redesign: bool = True, only: set | None = None) -> List[str]:
-    """`only`: bu teslimin yazdığı ekran dosyalarının adları (hedefli teslim). Verilirse yalnızca onlar denetlenir; başka işlerin ekranlarındaki
-    eksikler bu teslimi düşürmez (aksi halde tek ekranlık bir konsept, klasördeki tüm ekranların durum bölümlerinden sorumlu tutulur)."""
+    """`only`: names of the screen files this delivery wrote (targeted delivery). When given, only those are checked; gaps in other jobs' screens
+    do not fail this delivery (otherwise a one-screen concept would be held responsible for the state sections of every screen in the folder)."""
     base = os.path.join(project_dir, *docs_root.replace("\\", "/").split("/"), "design")
     issues: List[str] = []
     shots = os.path.join(base, "screens")
@@ -69,7 +69,7 @@ def check(project_dir: str, docs_root: str, design: Dict[str, Any] | None = None
             rel = f.replace("\\", "/").replace("<docs>/", "")
             root = docs_root.replace("\\", "/").strip("/")
             if rel.startswith(root + "/"):
-                rel = rel[len(root) + 1:]                  # ajan `<docs>/` yerine gerçek klasör adını yazdıysa ('docs/design/...') ikinci kez eklenmez
+                rel = rel[len(root) + 1:]                  # when the agent wrote the real docs folder name instead of the `<docs>` token, the root is not prepended twice
             if not (os.path.isfile(os.path.join(project_dir, *root.split("/"), *rel.split("/"))) or os.path.isfile(os.path.join(project_dir, *f.replace("\\", "/").split("/")))):
                 issues.append(tx("Bildirilen ekran dosyası yok: {file}", file=f))
     return issues

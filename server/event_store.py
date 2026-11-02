@@ -1,9 +1,9 @@
 """
-Kalıcı olay deposu (JSONL) — ajan zaman çizelgesi için.
+Persistent event store (JSONL) - for the agent timeline.
 
-Bellekteki olay kuyruğu 500 ile sınırlıdır ve registry de aynı kuyruğu saklar; bu yüzden eski
-geçmiş diskte yoktu. Her olay projenin `.fs-workspace/events.jsonl` dosyasına bir satır olarak eklenir.
-Sorgular iş parçacığında (asyncio.to_thread) çalıştırılmalıdır.
+The in-memory event queue is limited to 500 and the registry keeps the same queue; so older
+history was not on disk. Each event is appended as one line to the project's `.fs-workspace/events.jsonl`.
+Queries must be run in a thread (asyncio.to_thread).
 """
 
 from __future__ import annotations
@@ -20,13 +20,13 @@ _ID_SEQ_RE = re.compile(r"(\d+)$")
 
 
 def _seq(event: Dict[str, Any]) -> int:
-    """`evt-000123` → 123 (kayıt sırası). Kimlik başka biçimdeyse 0."""
+    """`evt-000123` -> 123 (record order). 0 if the id has another format."""
     m = _ID_SEQ_RE.search(str(event.get("id") or ""))
     return int(m.group(1)) if m else 0
 
 
 def _sort_key(event: Dict[str, Any]) -> Tuple[float, int]:
-    """Yeniden eskiye sıralama anahtarı: zaman damgası, eşitlikte kayıt sırası (aynı milisaniyedeki olaylar kararlı sıralansın)."""
+    """Newest-to-oldest sort key: timestamp, record order on ties (so events in the same millisecond sort stably)."""
     ts = _parse_ts(event.get("timestamp"))
     return (ts.timestamp() if ts else 0.0, _seq(event))
 
@@ -36,7 +36,7 @@ def events_path(project_path: str) -> str:
 
 
 def append_event(project_path: str, event: Dict[str, Any]) -> None:
-    """Olayı JSONL dosyasına ekler (küçük, sıralı yazım; hatalar sessizce yutulur)."""
+    """Appends the event to the JSONL file (small, sequential write; errors are swallowed silently)."""
     try:
         path = events_path(project_path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -79,7 +79,7 @@ def _parse_ts(value: Optional[str]) -> Optional[datetime]:
 
 
 def tail_events(project_path: str, limit: int = 500) -> List[Dict[str, Any]]:
-    """Dosyadaki son `limit` olayı eskiden yeniye döner (bellekteki canlı kuyruğu yeniden doldurmak için)."""
+    """Returns the last `limit` events in the file, oldest to newest (to refill the in-memory live queue)."""
     if not project_path or limit <= 0:
         return []
     return sorted(_iter_events(project_path), key=_sort_key)[-int(limit):]
@@ -94,8 +94,8 @@ def query_events(
     fallback: Optional[Iterable[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Ajanın (gönderen veya alıcı olarak) yer aldığı olayları, en yeniden eskiye döner.
-    Dosya yoksa `fallback` (bellekteki kuyruk) kullanılır. Aynı olay kimliği tekilleştirilir.
+    Returns the events the agent took part in (as sender or receiver), newest to oldest.
+    If the file does not exist, `fallback` (the in-memory queue) is used. The same event id is deduplicated.
     """
     aid = (agent_id or "").upper()
     since_dt, until_dt = _parse_ts(since), _parse_ts(until)
@@ -130,7 +130,7 @@ def query_events(
 
 
 def summarize_interactions(agent_id: str, events: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Karşı ajan başına gönderilen/alınan sayıları ve son zamanı çıkarır."""
+    """Extracts per-counterpart-agent sent/received counts and the last time."""
     aid = agent_id.upper()
     summary: Dict[str, Dict[str, Any]] = {}
     for e in events:

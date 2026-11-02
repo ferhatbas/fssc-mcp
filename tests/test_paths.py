@@ -1,4 +1,4 @@
-"""F1: `docs_root` yardımcısı, belirteç çözümü ve eski düzen (göç etmemiş proje) davranışı."""
+"""F1: the `docs_root` helper, token resolution and old layout (unmigrated project) behaviour."""
 
 import os
 import time
@@ -25,16 +25,16 @@ def test_new_project_uses_fs_docs(tmp_path):
 def test_legacy_layout_detected_only_with_known_files(tmp_path):
     legacy = _legacy_project(tmp_path / "a")
     assert docs_root(legacy) == "docs"
-    # projenin kendi docs/ klasörü (FS-SC dosyası yok) eski düzen sayılmaz
+    # the project's own docs/ folder (no FS-SC files) does not count as the old layout
     own = tmp_path / "b"
     (own / ".fs-workspace").mkdir(parents=True)
     (own / "docs").mkdir()
     (own / "docs" / "guide.md").write_text("x", encoding="utf-8")
     assert docs_root(str(own)) == "FS-docs"
-    # tek bir bilinen dosya (PRD.md) tek başına yetmez
+    # a single known file (PRD.md) is not enough by itself
     one = _legacy_project(tmp_path / "c", files=("PRD.md",))
     assert docs_root(one) == "FS-docs"
-    # .fs-workspace yoksa FS-SC projesi değildir
+    # without .fs-workspace it is not an FS-SC project
     no_ws = tmp_path / "d"
     (no_ws / "docs").mkdir(parents=True)
     for n in ("PRD.md", "ARCHITECTURE.md"):
@@ -57,7 +57,7 @@ def test_sanitize_rejects_unsafe(bad):
 def test_sanitize_accepts_relative():
     assert sanitize_docs_root("FS-docs") == "FS-docs"
     assert sanitize_docs_root("team\\docs/") == "team/docs"
-    assert sanitize_docs_root("\\team") is None  # baştaki ayraç mutlak yol sayılır
+    assert sanitize_docs_root("\\team") is None  # a leading separator counts as an absolute path
 
 
 def test_resolve_tokens_deep():
@@ -88,7 +88,7 @@ def _wait_done(client, run_id, timeout=30.0):
 
 
 def test_unmigrated_project_keeps_writing_to_docs(client, hub, tmp_project):
-    """Göç etmemiş (eski düzen) proje bozulmaz: çıktılar docs/ altında kalır, FS-docs/ oluşmaz."""
+    """An unmigrated (old layout) project is not broken: outputs stay under docs/, FS-docs/ is not created."""
     from pathlib import Path
     _legacy_project(Path(tmp_project))
     hub.step_by_step_mode = False
@@ -109,7 +109,7 @@ def test_new_project_run_writes_only_fs_docs(client, hub, tmp_project):
     for rel in ("PRD.md", "openapi_spec.json", "handshake_sync.json", "manuals/user_guide.md", "reports/status_report.md"):
         assert os.path.isfile(os.path.join(tmp_project, "FS-docs", *rel.split("/"))), rel
     assert not os.path.exists(os.path.join(tmp_project, "docs"))
-    # sabit "docs/" yolu içeren çözülmemiş belirteç ya da eski yol dosyalara sızmamalı
+    # an unresolved token containing the fixed "docs/" path or an old path must not leak into files
     for cur, _, files in os.walk(os.path.join(tmp_project, "FS-docs")):
         for f in files:
             text = open(os.path.join(cur, f), encoding="utf-8", errors="ignore").read()

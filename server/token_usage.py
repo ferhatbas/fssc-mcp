@@ -1,9 +1,9 @@
-"""Gerçek token kullanımı: Claude oturumlarının transkriptlerinden (`~/.claude/projects/<proje>/*.jsonl`, her asistan mesajında `usage`).
+"""Real token usage: from the transcripts of Claude sessions (`~/.claude/projects/<project>/*.jsonl`, `usage` in each assistant message).
 
-Neden: panodaki token sayıları tahmindi (sabit 60 / işleyici sabitleri / modelin kendi tahmini); MCP istemcisi gerçek kullanımı bildirmez. Transkriptte ise her asistan mesajının
-gerçek `usage` değeri vardır (girdi, çıktı, önbellek yazma/okuma). Burada mesajlar zaman damgasıyla adım pencerelerine (başlangıç..bitiş) ve ajan rollerine bağlanır.
+Why: the token counts on the dashboard were estimates (a constant 60 / handler constants / the model's own estimate); the MCP client does not report real usage. The transcript, however, has a real `usage` value for each assistant message
+(input, output, cache write/read). Here messages are matched by timestamp to step windows (start..end) and to agent roles.
 
-Not: bu bilgi yalnızca bilgilendiricidir; abonelik girişinde token başına ücret kesilmez. Önbellek okuma çok büyük görünür (her turda bağlamın yeniden okunması), asıl iş yükü çıktı + yeni girişidir.
+Note: this information is only informational; no per-token charge applies on subscription sign-in. Cache reads look very large (the context is re-read on every turn); the real workload is output + new input.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def claude_projects_dir() -> str:
 
 
 def transcript_dirs(project_dir: str) -> List[str]:
-    """Projenin Claude transkript klasörü: yol, harf/rakam dışındaki her karakter `-` olacak biçimde (D:\\a\\b → D--a-b)."""
+    """The project's Claude transcript folder: the path with every character other than letters/digits replaced by `-` (D:\\a\\b → D--a-b)."""
     base = claude_projects_dir()
     name = re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(project_dir))
     out = []
@@ -42,7 +42,7 @@ def _parse_ts(value: Any) -> Optional[datetime]:
 
 
 def _read_file(path: str) -> List[Dict[str, Any]]:
-    """Bir transkriptin asistan kullanım satırları; (mtime, boyut) değişmedikçe önbellekten."""
+    """The assistant usage lines of a transcript; from the cache as long as (mtime, size) do not change."""
     try:
         st = os.stat(path)
     except OSError:
@@ -65,7 +65,7 @@ def _read_file(path: str) -> List[Dict[str, Any]]:
             if d.get("type") != "assistant" or not isinstance(u, dict):
                 continue
             mid = msg.get("id") or d.get("uuid")
-            if mid in seen:                                   # aynı mesajın parçalı kayıtları bir kez sayılır
+            if mid in seen:                                   # parts of the same message are counted once
                 continue
             seen.add(mid)
             ts = _parse_ts(d.get("timestamp"))
@@ -104,7 +104,7 @@ def _add(acc: Dict[str, int], r: Dict[str, Any]) -> None:
 
 
 def step_windows(hub, project_id: str) -> List[Dict[str, Any]]:
-    """Projenin koşu adımlarının zaman pencereleri: başlangıçtan bitişe (bitiş yoksa sonraki adımın başlangıcına / şimdiye)."""
+    """Time windows of the project's run steps: from start to end (to the start of the next step / now if there is no end)."""
     wins: List[Dict[str, Any]] = []
     for run in hub.runs.values():
         if run.project_id != project_id:
@@ -125,7 +125,7 @@ def step_windows(hub, project_id: str) -> List[Dict[str, Any]]:
 
 
 def summarize(hub) -> Dict[str, Any]:
-    """Gerçek kullanım özeti: toplam, ajan (rol) ve koşu kırılımı + panodaki tahminle karşılaştırma."""
+    """Real usage summary: total, agent (role) and run breakdown + comparison with the dashboard's estimate."""
     pid = hub.active_project_id
     project_dir = (hub.projects.get(pid) or {}).get("path") or hub.default_project_path
     rows = read_usage(project_dir)

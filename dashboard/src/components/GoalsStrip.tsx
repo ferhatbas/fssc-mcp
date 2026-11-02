@@ -8,7 +8,7 @@ interface Goal {
   progress: { done: number; total: number; open_tasks: number; checked: boolean };
 }
 
-/** Yönetici hedefleri: açık hedef varken kapsam dışı iş sprinte alınmaz ve mimar yeni iş açmaz; ilerleme ölçülür (ekran hedefi: ekran uyumu denetimi). */
+/** Manager goals: while a goal is open, out-of-scope work is not taken into the sprint and the architect opens no new work; progress is measured (screen goal: screen conformance check). */
 export const GoalsStrip: React.FC = () => {
   const { t } = useI18n();
   const [goals, setGoals] = useState<Goal[]>([]);

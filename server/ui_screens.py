@@ -1,11 +1,11 @@
-"""Ekran sözleşmesi: Frontend ekran geliştirince Tester'a "bu ekranda neler yapılabilir" bilgisini teslimiyle bildirir (`screens[]`).
+"""Screen contract: when the Frontend develops a screen it tells the Tester "what can be done on this screen" with its delivery (`screens[]`).
 
-Sunucu bunu projede `e2e/screens/<id>.json` olarak saklar, E2E_TESTER/QA'ya devir notu bırakır ve E2E adımında her ekran + eylem için Playwright
-senaryosu üretip koşar; her ekranın ekran görüntüsü alınır (`screenshot` adımı). Senaryo kod değildir; FE yalnızca bildirir, Tester yorumlamadan koşar.
+The server stores this in the project as `e2e/screens/<id>.json`, leaves a handoff note for E2E_TESTER/QA, and in the E2E step generates and runs a Playwright
+scenario for every screen + action; a screenshot of each screen is taken (`screenshot` step). A scenario is not code; FE only reports, the Tester runs it without interpreting.
 
 ```json
-{"id": "login", "title": "Giriş", "route": "/login", "ready_selector": "#login-form", "ac_refs": ["AC-13"],
- "actions": [{"name": "gecerli-giris", "steps": [{"fill": ["#email", "ali@x.com"]}, {"fill": ["#pass", "Parola1!"]}, {"click": "#submit"}, {"expect_text": "Hoş geldin"}]}]}
+{"id": "login", "title": "Login", "route": "/login", "ready_selector": "#login-form", "ac_refs": ["AC-13"],
+ "actions": [{"name": "valid-login", "steps": [{"fill": ["#email", "ali@x.com"]}, {"fill": ["#pass", "Parola1!"]}, {"click": "#submit"}, {"expect_text": "Welcome"}]}]}
 ```
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ CONTRACT_HINT = N_(
     "\"actions\":[{\"name\":\"gecerli-giris\",\"steps\":[{\"fill\":[\"#email\",\"a@b.com\"]},{\"click\":\"#submit\"},{\"expect_text\":\"Hoş geldin\"}]}]}`. "
     "Adımlar: goto, click, fill [seçici,değer], expect_text, expect_selector, expect_url_contains. Seçiciler kodundaki gerçek id/data-testid olsun; "
     "ekranın görünür durumlarını (boş, hata, dolu) ayrı eylem olarak yaz. Ekran yoksa `screens: []`."
-)     # kullanımda çevrilir: tx(CONTRACT_HINT) (steps/tasks.py)
+)     # translated at use: tx(CONTRACT_HINT) (steps/tasks.py)
 
 
 def slug(text: Any) -> str:
@@ -51,7 +51,7 @@ def _steps(raw: Any) -> List[Dict[str, Any]]:
 
 
 def normalize(raw: Any) -> List[Dict[str, Any]]:
-    """Geçerli ekran kayıtlarını döner (kimlik ve rota zorunlu; bozuk kayıt sessizce atlanır, `invalid_screens` ile sayılır)."""
+    """Returns the valid screen records (id and route are required; a broken record is silently skipped, counted in `invalid_screens`)."""
     out: List[Dict[str, Any]] = []
     for r in raw if isinstance(raw, list) else []:
         if not isinstance(r, dict):
@@ -71,7 +71,7 @@ def normalize(raw: Any) -> List[Dict[str, Any]]:
 
 
 def ingest(project_dir: str, raw: Any) -> List[str]:
-    """Ekranları `e2e/screens/<id>.json` olarak yazar (aynı kimlik güncellenir). Yazılan göreli yolları döner."""
+    """Writes the screens as `e2e/screens/<id>.json` (the same id is updated). Returns the relative paths written."""
     written: List[str] = []
     screens = normalize(raw)
     if not screens or not project_dir or not os.path.isdir(project_dir):
@@ -96,7 +96,7 @@ def load(project_dir: str) -> List[Dict[str, Any]]:
 
 
 def to_scenarios(project_dir: str) -> List[Dict[str, Any]]:
-    """Her ekran için 'ekran açılır + görüntü' senaryosu, her eylem için ayrı senaryo (eylem sonrası görüntüsüyle) üretir."""
+    """Generates an 'open screen + screenshot' scenario for each screen and a separate scenario for each action (with a screenshot after the action)."""
     out: List[Dict[str, Any]] = []
     for sc in load(project_dir):
         head: List[Dict[str, Any]] = [{"goto": sc["route"]}]
@@ -112,7 +112,7 @@ def to_scenarios(project_dir: str) -> List[Dict[str, Any]]:
 
 
 def handoff_notes(screens: List[Dict[str, Any]]) -> List[Dict[str, str]]:
-    """Tester'a (E2E_TESTER) ve QA'ya gidecek devir notları."""
+    """Handoff notes for the Tester (E2E_TESTER) and QA."""
     if not screens:
         return []
     lines = []

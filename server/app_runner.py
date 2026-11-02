@@ -1,9 +1,9 @@
 """
-E2E adımı (7) için uygulama başlatıcı.
+Application launcher for the E2E step (7).
 
-Mimarın/DevOps'un verdiği `run` komutuyla uygulamayı proje klasöründe başlatır, `health_url` (yoksa `app_url`)
-yanıt verene kadar bekler, Playwright testi bittikten sonra süreç ağacını kapatır. Komut yoksa hiçbir şey
-başlatılmaz ve çağıran taraf mevcut `e2e_target_url` ayarına düşer.
+Starts the application in the project folder with the `run` command given by the architect/DevOps, waits until `health_url` (or `app_url`
+if absent) responds, and kills the process tree after the Playwright test finishes. If there is no command, nothing is
+started and the caller falls back to the existing `e2e_target_url` setting.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ class RunningApp:
             return
         try:
             if sys.platform.startswith("win"):
-                # Süreç ağacını kapat (npm → node, uvicorn → worker ...)
+                # Kill the process tree (npm -> node, uvicorn -> worker ...)
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.proc.pid)], capture_output=True, timeout=30, **hidden())
             else:
                 import signal
@@ -68,21 +68,21 @@ class RunningApp:
 def _probe(url: str, timeout: float = 3.0) -> Optional[int]:
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "fssc-app-runner"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (yerel adres)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (local address)
             return resp.status
-    except urllib.error.HTTPError as e:  # sunucu ayakta ama 4xx/5xx döndü
+    except urllib.error.HTTPError as e:  # the server is up but returned 4xx/5xx
         return e.code
     except Exception:
         return None
 
 
 def _healthy(status: Optional[int]) -> bool:
-    """G1: sağlık adresi 2xx/3xx dönmeli; 401/403 'ayakta ama korumalı' sayılır. 404 (yanlış adres) ve 5xx (çöküyor) ayakta DEĞİLDİR."""
+    """G1: the health URL must return 2xx/3xx; 401/403 counts as 'up but protected'. 404 (wrong URL) and 5xx (crashing) are NOT up."""
     return status is not None and (status < 400 or status in (401, 403))
 
 
 async def wait_until_up_detail(url: str, timeout_s: float) -> Dict[str, Any]:
-    """{'status': sağlıklı kod | None, 'last': son görülen kod | None}"""
+    """{'status': healthy code | None, 'last': last seen code | None}"""
     deadline = time.time() + timeout_s
     loop = asyncio.get_running_loop()
     last: Optional[int] = None
@@ -104,8 +104,8 @@ _NPM_RUN = re.compile(r"^(?P<cd>cd\s+(?P<dir>[^&]+?)\s*&&\s*)?npm\s+run\s+(?P<sc
 
 
 def resolve_run_cmd(project_dir: str, run_cmd: str) -> str:
-    """`npm run <betik>` komutundaki betik package.json'da yoksa (ör. `start:prod` önerilmiş ama yalnızca `start` var) var olan `start`/`dev` betiğine düşer;
-    aksi halde uygulama hiç başlamaz (APP_START_FAILED) ve iş boşuna düzeltme turlarına girer."""
+    """If the script in an `npm run <script>` command is missing from package.json (e.g. `start:prod` was suggested but only `start` exists), falls back to the existing `start`/`dev` script;
+    otherwise the app never starts (APP_START_FAILED) and the work needlessly goes into fix rounds."""
     m = _NPM_RUN.match((run_cmd or "").strip())
     if not m:
         return run_cmd
@@ -126,8 +126,8 @@ def resolve_run_cmd(project_dir: str, run_cmd: str) -> str:
 async def start_app(project_dir: str, run_cmd: str, health_url: str, log_dir: Optional[str] = None,
                     timeout_s: float = APP_START_TIMEOUT_S, extra_env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
-    Uygulamayı başlatır ve sağlık adresini bekler.
-    Dönüş: {'ok': bool, 'app': RunningApp|None, 'status': int|None, 'error': str|None, 'log': str}
+    Starts the application and waits for the health URL.
+    Returns: {'ok': bool, 'app': RunningApp|None, 'status': int|None, 'error': str|None, 'log': str}
     """
     run_cmd = resolve_run_cmd(project_dir, run_cmd)
     log_dir = log_dir or os.path.join(project_dir, ".fs-workspace")
@@ -137,7 +137,7 @@ async def start_app(project_dir: str, run_cmd: str, health_url: str, log_dir: Op
     env = {**subprocess_env(), "BROWSER": "none", **(extra_env or {})}
     try:
         log_fh = open(log_path, "wb")
-        kwargs: Dict[str, Any] = hidden()                  # Windows: pencere açma (uygulamanın alt süreçleri gizli konsolu devralır)
+        kwargs: Dict[str, Any] = hidden()                  # Windows: do not open a window (the app's child processes inherit the hidden console)
         if not sys.platform.startswith("win"):
             kwargs["start_new_session"] = True
         proc = await asyncio.create_subprocess_shell(

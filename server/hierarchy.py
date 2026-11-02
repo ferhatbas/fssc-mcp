@@ -1,10 +1,10 @@
-"""Jira hiyerarşisi: her iş (hikâye, görev, hata) oluşturulurken en uygun hikâyeye ya da epiğe bağlanır; hiçbir iş "ortada" kalmaz.
+"""Jira hierarchy: every work item (story, task, bug) is linked to the best-fitting story or epic when created; no item is left "in the middle".
 
-Çözüm sırası (`resolve_parent`): 1) zaten geçerli bir hikâye/epik ebeveyni varsa dokunma; 2) kabul kriteri kimliği (`ac_refs`) bir hikâyede geçiyorsa o hikâye (hikâyenin kendisi için o hikâyenin epiği);
-3) bağımlı olduğu işin hikâyesi/epiği; 4) metinde anılan iş anahtarı (JIRA-n / DEV-n) ve onun ebeveyni; 5) başlık/açıklama benzerliği (en benzer hikâye, yoksa epik);
-6) hiçbiri tutmazsa iş türüne göre sistem epiği: altyapı/belge/karar işleri "Platform, altyapı ve belgeler", hata/iyileştirme/test işleri "Kalite, hata ve iyileştirmeler".
-Eşleşme bulunamayan özellik işi bağsız kalır (uydurma bağ kurulmaz). Eski işler yalnızca `link_orphans(apply=True)` ile (önce kuru plan) bağlanır;
-yeni oluşan işler (kesim zamanından sonra) her adımın sonunda `link_recent_orphans` ile kendiliğinden bağlanır.
+Resolution order (`resolve_parent`): 1) if it already has a valid story/epic parent, leave it; 2) if the acceptance criterion id (`ac_refs`) appears in a story, that story (for a story itself, that story's epic);
+3) the story/epic of the item it depends on; 4) a work key mentioned in the text (JIRA-n / DEV-n) and its parent; 5) title/description similarity (the most similar story, otherwise epic);
+6) if none match, the system epic by work type: infrastructure/docs/decision work "Platform, altyapı ve belgeler", bug/improvement/test work "Kalite, hata ve iyileştirmeler".
+A feature item with no match stays unlinked (no made-up link is created). Old items are linked only with `link_orphans(apply=True)` (dry plan first);
+newly created items (after the cutoff time) are linked automatically at the end of each step with `link_recent_orphans`.
 """
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def _text(i: Dict[str, Any]) -> str:
 
 
 def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
-    """Önerilen ebeveyn: {parent_id, reason} ya da {system: 'PLATFORM'|'QUALITY', reason}; bulunamazsa {parent_id: None}. Hiçbir şeyi değiştirmez."""
+    """Suggested parent: {parent_id, reason} or {system: 'PLATFORM'|'QUALITY', reason}; {parent_id: None} if not found. Changes nothing."""
     kind = _kind(issue)
     live = _live(hub)
     stories = [i for i in live if _kind(i) == "story" and i["id"] != issue["id"]]
@@ -76,12 +76,12 @@ def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
     def attach(target: Optional[Dict[str, Any]], reason: str) -> Optional[Dict[str, Any]]:
         if target is None or _kind(target) not in ("story", "epic"):
             return None
-        if kind == "story":                                    # hikâyenin ebeveyni epiktir
+        if kind == "story":                                    # a story's parent is the epic
             eid = _epic_of(hub, target)
             return {"parent_id": eid, "reason": reason} if eid else None
         return {"parent_id": target["id"], "reason": reason}
 
-    # 2) kabul kriteri kimliği
+    # 2) acceptance criterion id
     refs = {str(a).upper() for a in (issue.get("ac_refs") or [])}
     if refs:
         def shared(st: Dict[str, Any]) -> set:
@@ -90,7 +90,7 @@ def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
         r = attach(hit, tx("kabul kriteri {ids}", ids=', '.join(sorted(shared(hit))))) if hit else None
         if r:
             return r
-    # 3) bağımlı olduğu iş
+    # 3) the item it depends on
     for d in issue.get("depends_on") or []:
         dep = hub.jira_issues.get(d)
         if dep is not None:
@@ -98,7 +98,7 @@ def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
             r = attach(tgt if tgt is not None and _kind(tgt) in ("story", "epic") else None, tx("bağımlı olduğu iş {key}", key=dep.get('key') or d))
             if r:
                 return r
-    # 4) metinde anılan iş anahtarı
+    # 4) a work key mentioned in the text
     for m in _KEY_RX.finditer(_text(issue)):
         ref = hub.jira_issues.get(f"JIRA-{m.group(1)}")
         if ref is not None and ref["id"] != issue["id"]:
@@ -106,7 +106,7 @@ def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
             r = attach(tgt if tgt is not None and _kind(tgt) in ("story", "epic") else None, tx("metinde anılan {key}", key=ref.get('key') or ref['id']))
             if r:
                 return r
-    # 5) benzerlik
+    # 5) similarity
     toks = SP._title_tokens(_text(issue))
     if len(toks) >= 3:
         def score(c: Dict[str, Any]) -> float:
@@ -118,7 +118,7 @@ def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
             r = attach(best, tx("başlık/açıklama benzerliği ({key})", key=best.get('key') or best['id']))
             if r:
                 return r
-    # 6) sistem epiği
+    # 6) system epic
     wt = str(issue.get("work_type") or "").upper()
     origin = str(issue.get("origin") or "").upper()
     if kind != "story":
@@ -132,11 +132,11 @@ def resolve_parent(hub, issue: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def ensure_system_epic(hub, key: str) -> str:
-    """Sistem epiğini (yoksa) açar ve kimliğini döner."""
+    """Opens the system epic (if missing) and returns its id."""
     src_title, src_desc = SYSTEM_EPICS[key]
     title, desc = tx(src_title), tx(src_desc)
     for i in _live(hub):
-        if i.get("issue_type") == "EPIC" and I18N.matches(i.get("title"), src_title):      # eşleştirme dilden bağımsız: proje dili değişse de aynı sistem epiği bulunur
+        if i.get("issue_type") == "EPIC" and I18N.matches(i.get("title"), src_title):      # matching is language-independent: the same system epic is found even if the project language changes
             return i["id"]
     order = max([int(i.get("order", 0) or 0) for i in hub.jira_issues.values()] or [0]) + 1
     iid = f"JIRA-{order}"
@@ -147,7 +147,7 @@ async def ensure_system_epic(hub, key: str) -> str:
 
 
 async def _set_parent(hub, issue: Dict[str, Any], parent_id: str, reason: str, by: str = "SYSTEM") -> None:
-    """Yalnızca hiyerarşi bağını kurar (dondurulmuş maddede de; denetime işlenir)."""
+    """Sets up only the hierarchy link (also on a frozen item; recorded in the audit)."""
     from . import jira_plus as JP
     issue.setdefault("history", [])
     old = issue.get("parent_id")
@@ -171,12 +171,12 @@ async def link_issue(hub, issue_id: str, apply: bool = True) -> Optional[Dict[st
     if pid and apply:
         await _set_parent(hub, issue, pid, res.get("reason") or "")
     elif apply:
-        issue["parent_linked"] = True                                    # bulunamadı: aynı iş tekrar tekrar denenmez
+        issue["parent_linked"] = True                                    # not found: the same work is not retried again and again
     return out
 
 
 async def link_orphans(hub, apply: bool = False) -> Dict[str, Any]:
-    """Tüm bağsız işler için plan (kuru) ya da uygulama. Eşleşme bulunamayanlar `unresolved` sayılır."""
+    """A plan (dry) or application for all unlinked items. Those with no match are counted as `unresolved`."""
     plan: List[Dict[str, Any]] = []
     for i in sorted(_live(hub), key=lambda x: int(x.get("order", 0) or 0)):
         if _kind(i) != "epic" and _is_orphan(hub, i):
@@ -198,7 +198,7 @@ def cutoff(hub) -> str:
 
 
 async def link_recent_orphans(hub, limit: int = 30) -> int:
-    """Kesim zamanından sonra oluşan, henüz denenmemiş bağsız işleri bağlar (her adımın sonunda). Eski işlere dokunmaz."""
+    """Links unlinked items created after the cutoff time that have not been tried yet (at the end of each step). Does not touch old items."""
     cut = cutoff(hub)
     n = 0
     for i in _live(hub):

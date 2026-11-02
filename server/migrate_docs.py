@@ -1,10 +1,10 @@
 """
-`docs/` → `FS-docs/` göçü (hedef belge §5.3, karar 13).
+`docs/` → `FS-docs/` migration (target document §5.3, decision 13).
 
-Tek seferliktir ve YALNIZCA FS-SC'nin eski sürümlerde ürettiği bilinen dosyaları taşır (`paths.KNOWN_DOC_FILES`,
-`docs/tasks/` altındaki FS-SC adlı görev notları). Projenin kendi `docs/` içeriğine dokunulmaz. Hedefte aynı yolda
-dosya varsa o dosya ATLANIR (asla ezilmez). Proje bir git deposunun kökündeyse ve dosya izleniyorsa `git mv`, değilse düz taşıma.
-Varsayılan kuru önizlemedir; `apply=True` ile uygulanır.
+One-off, and moves ONLY files known to have been produced by FS-SC in older versions (`paths.KNOWN_DOC_FILES`,
+FS-SC-named task notes under `docs/tasks/`). The project's own `docs/` content is not touched. If a file exists at the same path
+in the target that file is SKIPPED (never overwritten). If the project is at the root of a git repository and the file is tracked, `git mv`, otherwise a plain move.
+The default is a dry preview; it is applied with `apply=True`.
 """
 
 from __future__ import annotations
@@ -19,10 +19,10 @@ from .paths import DEFAULT_DOCS_ROOT, KNOWN_DOC_FILES, LEGACY_DOCS_ROOT, WORKSPA
 from .proc import hidden
 from .i18n import translate as tx, N_
 
-# FS-SC'nin görev notu adları: task_7.md, T-01.md, T-01_fix1.md, UAT-01.md
+# FS-SC task note names: task_7.md, T-01.md, T-01_fix1.md, UAT-01.md
 _TASK_NOTE_RE = re.compile(r"^(task_\d+|[A-Z]+-\d+(_fix\d+)?)\.md$")
 
-# Eski prompt kopyalarındaki sabit yollar → yer tutucu (A13)
+# Hard-coded paths in old prompt copies → placeholder (A13)
 _PROMPT_REWRITES = [
     (re.compile(r"docs/prd/auth_service\.md"), "{docs_root}/PRD.md"),
     (re.compile(r"docs/architecture/auth_contract\.json"), "{docs_root}/openapi_spec.json"),
@@ -32,7 +32,7 @@ _PROMPT_REWRITES = [
 
 
 def _candidates(project_dir: str) -> List[str]:
-    """Taşınacak göreli yollar (docs köküne göre), yalnızca var olan dosyalar."""
+    """Relative paths to move (relative to the docs root), only files that exist."""
     docs = os.path.join(project_dir, LEGACY_DOCS_ROOT)
     found = [rel for rel in KNOWN_DOC_FILES if os.path.isfile(os.path.join(docs, *rel.split("/")))]
     tasks_dir = os.path.join(docs, "tasks")
@@ -69,9 +69,9 @@ def _is_tracked(project_dir: str, rel: str) -> bool:
 
 def migrate_docs(project_dir: str, apply: bool = False) -> Dict[str, Any]:
     """
-    Dönüş: {applied, source, target, moved[], conflicts[], skipped_user_files, prompts_updated[], notes[]}
-    `moved` kuru önizlemede "taşınacaklar" anlamına gelir.
-    """
+        Returns: {applied, source, target, moved[], conflicts[], skipped_user_files, prompts_updated[], notes[]}
+        In a dry preview `moved` means "to be moved".
+        """
     project_dir = os.path.abspath(project_dir)
     result: Dict[str, Any] = {
         "applied": bool(apply), "source": LEGACY_DOCS_ROOT, "target": DEFAULT_DOCS_ROOT,
@@ -84,7 +84,7 @@ def migrate_docs(project_dir: str, apply: bool = False) -> Dict[str, Any]:
     docs = os.path.join(project_dir, LEGACY_DOCS_ROOT)
     target_root = os.path.join(project_dir, DEFAULT_DOCS_ROOT)
     candidates = _candidates(project_dir)
-    # Göç kapsamı dışında kalan (projenin kendi) dosyalar: yalnızca sayı olarak raporlanır, dokunulmaz
+    # Files outside the migration scope (the project's own): reported only as a count, not touched
     total_files = sum(len(fs) for _, _, fs in os.walk(docs)) if os.path.isdir(docs) else 0
     result["untouched_files"] = max(0, total_files - len(candidates))
 
@@ -114,7 +114,7 @@ def migrate_docs(project_dir: str, apply: bool = False) -> Dict[str, Any]:
         emptied_dirs.add(os.path.dirname(src))
 
     if apply:
-        # Yalnızca bizim boşalttığımız alt klasörleri sil (docs/ kökü ve projenin kendi klasörleri kalır)
+        # Delete only the subfolders we emptied (the docs/ root and the project's own folders stay)
         for d in sorted(emptied_dirs, key=len, reverse=True):
             if os.path.abspath(d) != os.path.abspath(docs):
                 try:
@@ -128,7 +128,7 @@ def migrate_docs(project_dir: str, apply: bool = False) -> Dict[str, Any]:
 
 
 def _rewrite_prompt_copies(project_dir: str, dry_run: bool = False) -> List[str]:
-    """`.fs-workspace/agents/<AJAN>.md` içindeki eski sabit yolları `{docs_root}` ile değiştirir (yeni sürüm olarak)."""
+    """Replaces the old hard-coded paths in `.fs-workspace/agents/<AGENT>.md` with `{docs_root}` (as a new version)."""
     from .fs_workspace import save_agent_markdown
 
     agents_dir = os.path.join(project_dir, WORKSPACE_DIR, "agents")

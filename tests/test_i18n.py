@@ -1,4 +1,4 @@
-"""Proje dili (server/i18n.py): katalog bütünlüğü, çeviri davranışı, çıktı dili yönergesi, karışık dil denetimi."""
+"""Project language (server/i18n.py): catalog integrity, translation behaviour, output-language directive, mixed-language check."""
 import ast
 import glob
 import os
@@ -13,7 +13,7 @@ CALLEES = {"_", "translate", "N_", "tx"}
 
 
 def _keys_used():
-    """server/ altında `_("...")`, `translate("...")`, `N_("...")` çağrılarının sabit ilk argümanları: {metin: [dosya:satır]}."""
+    """The constant first arguments of `_("...")`, `translate("...")`, `N_("...")` calls under server/: {text: [file:line]}."""
     used = {}
     for path in sorted(glob.glob(os.path.join(ROOT, "server", "**", "*.py"), recursive=True)):
         if os.sep + "locales" + os.sep in path or path.endswith(("i18n.py", "langcheck.py")):
@@ -54,7 +54,7 @@ def test_translate_is_identity_in_turkish_and_formats_placeholders():
         assert I18N._("Görev: {t}", t="X") == "Görev: X"
         assert I18N._("Hiç bilinmeyen cümle") == "Hiç bilinmeyen cümle"
     with I18N.use_lang("en"):
-        assert I18N._("Hiç bilinmeyen cümle") == "Hiç bilinmeyen cümle"          # karşılığı yoksa Türkçe kalır ve missing() ile görünür
+        assert I18N._("Hiç bilinmeyen cümle") == "Hiç bilinmeyen cümle"          # if there is no translation it stays Turkish and shows up through missing()
         assert "Hiç bilinmeyen cümle" in I18N.missing()
 
 

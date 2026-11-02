@@ -4,11 +4,7 @@ import { X, ClipboardList, RefreshCw } from 'lucide-react';
 import { api } from '../config';
 import { useI18n } from '../i18n';
 
-/**
- * G8: Yönetim Merkezi — sunucudaki hazır verilerin ekranları: toplantılar ve karar kayıtları (ADR), iş planı ağacı (epik ▸ hikâye ▸ görev),
- * öğrenme döngüsü (sprint eğilimi, retro aksiyonları, istem değişiklikleri + geri alma), Claude etkinliği ve runner durumu.
- * Sunucu olayları (MEETING_CLOSED, ADR_RECORDED, PLAN_GENERATED, PROMPT_CHANGED ...) `versions` ile ekranı tazeler.
- */
+/**\n * G8: Management Center — screens for the ready-made data on the server: meetings and decision records (ADR), work plan tree (epic ▸ story ▸ task),\n * learning loop (sprint trend, retro actions, prompt changes + rollback), Claude activity and runner state.\n * Server events (MEETING_CLOSED, ADR_RECORDED, PLAN_GENERATED, PROMPT_CHANGED ...) refresh the screen through `versions`.\n */
 interface Props {
   isOpen: boolean;
   onClose: () => void;
@@ -16,7 +12,7 @@ interface Props {
 }
 
 type Tab = 'MEETINGS' | 'PLAN' | 'LEARNING' | 'ACTIVITY';
-// yedek metinler; çeviri sprint.mgmt.tab.<ANAHTAR>
+// fallback texts; the translation is sprint.mgmt.tab.<KEY>
 const TABS: { key: Tab; label: string }[] = [
   { key: 'MEETINGS', label: 'Toplantılar & ADR' }, { key: 'PLAN', label: 'İş planı' }, { key: 'LEARNING', label: 'Öğrenme' }, { key: 'ACTIVITY', label: 'Claude etkinliği' },
 ];

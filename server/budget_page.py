@@ -1,4 +1,4 @@
-"""Tek sayfalık bütçe ekranı (/budget): panodan bağımsız, önbellek/arayüz sorunlarından etkilenmez. Sınırı artırır ve engellenen sprinti sürdürür."""
+"""Single-page budget screen (/budget): independent of the dashboard, unaffected by cache/UI problems. Raises the limit and resumes the blocked sprint."""
 
 PAGE = """<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title id="doc_title">Sprint Bütçesi</title><style>

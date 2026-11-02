@@ -1,5 +1,5 @@
 """
-.fs-workspace ve Ajan Markdown Versiyonlama Birim Testleri (unittest)
+.fs-workspace and Agent Markdown Versioning unit tests (unittest)
 """
 
 import os
@@ -43,11 +43,11 @@ class TestFsWorkspace(unittest.TestCase):
         )
 
     def test_version_save_and_restore(self):
-        # v1 oluşsun
+        # let v1 be created
         info_v1 = get_agent_markdown_info(self.temp_project, "QA", "QA")
         self.assertEqual(info_v1["current_version"], "v1")
 
-        # v2 kaydet
+        # save v2
         v2_content = info_v1["active_content"] + "\n\n### Özel Kural: Tüm testler pytest ile çalışmalı."
         info_v2 = save_agent_markdown(
             project_path=self.temp_project,
@@ -61,7 +61,7 @@ class TestFsWorkspace(unittest.TestCase):
         self.assertEqual(len(info_v2["versions"]), 2)
         self.assertIn("Özel Kural", info_v2["active_content"])
 
-        # v1'e geri dön (Rollback)
+        # go back to v1 (rollback)
         info_restored = restore_agent_version(
             project_path=self.temp_project,
             agent_id="QA",

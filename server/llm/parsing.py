@@ -1,7 +1,7 @@
 """
-LLM / MCP istemcisinden gelen adım çıktısını toleranslı biçimde ayrıştırır.
+Tolerantly parses the step output coming from the LLM / MCP client.
 
-Beklenen zarf (A2A):
+Expected envelope (A2A):
 {
   "trace_id": "...", "from_agent": "PM", "to_agent": "ARCHITECT",
   "intent": "TASK_DISPATCH", "status": "SUCCESS",
@@ -11,7 +11,7 @@ Beklenen zarf (A2A):
   },
   "metadata": {"tokens_used": 0, "current_file": "{docs_root}/PRD.md"}
 }
-Model bazen JSON'u ```json çiti içinde, bazen düz metin arasında verir; hepsi denenir.
+The model sometimes gives the JSON inside a ```json fence, sometimes amid plain text; all are tried.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class StepOutputError(ValueError):
 
 
 def _balanced_json_object(text: str) -> Optional[str]:
-    """Metindeki ilk dengeli `{...}` bloğunu döner (string içi süslü parantezleri atlar)."""
+    """Returns the first balanced `{...}` block in the text (skips braces inside strings)."""
     start = text.find("{")
     while start != -1:
         depth = 0
@@ -61,8 +61,8 @@ def _balanced_json_object(text: str) -> Optional[str]:
 
 def extract_json_block(text: str) -> Tuple[Dict[str, Any], str]:
     """
-    Sırasıyla dener: (1) son ```json çiti, (2) ilk dengeli JSON nesnesi, (3) tüm metin.
-    (nesne, ham_json_metni) döner; hiçbiri geçerli değilse StepOutputError fırlatır.
+    Tries in order: (1) the last ```json fence, (2) the first balanced JSON object, (3) the whole text.
+    Returns (object, raw_json_text); raises StepOutputError if none is valid.
     """
     if text is None:
         raise StepOutputError(tx("Boş çıktı."))
@@ -99,13 +99,13 @@ def normalize_a2a(
     trace_id: str,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """
-    Zarfı bilinen alanlara indirger; eksikleri varsayılanlarla doldurur.
-    Geri dönüş: (normalize_zarf, uyarılar). Kritik eksikler StepOutputError fırlatır.
+    Reduces the envelope to known fields; fills missing ones with defaults.
+    Returns: (normalized_envelope, warnings). Critical gaps raise StepOutputError.
     """
     warnings: List[str] = []
     payload = obj.get("payload")
     if payload is None:
-        # Zarf yerine doğrudan payload gönderilmiş olabilir
+        # A payload may have been sent directly instead of an envelope
         if any(k in obj for k in ("summary", "files", "user_stories", "endpoints")):
             payload = {k: v for k, v in obj.items() if k not in ("trace_id", "from_agent", "to_agent", "intent", "status", "metadata")}
             warnings.append(tx("Zarf eksik: kök nesne payload olarak kabul edildi."))
@@ -147,9 +147,9 @@ def normalize_a2a(
         tokens_used = 0
 
     if not payload.get("summary") and isinstance(obj.get("summary"), str) and obj["summary"].strip():
-        payload["summary"] = obj["summary"].strip()          # §10.8: `summary` zarfın kökünde de gelebilir
+        payload["summary"] = obj["summary"].strip()          # §10.8: `summary` may also come at the root of the envelope
     if not payload.get("handoff") and isinstance(obj.get("handoff"), list):
-        payload["handoff"] = obj["handoff"]                  # §10.8: devir notları zarfın kökünde de gelebilir
+        payload["handoff"] = obj["handoff"]                  # §10.8: handoff notes may also come at the root of the envelope
     if not payload.get("summary"):
         payload["summary"] = tx("{agent} adımı tamamlandı ({intent}).", agent=from_agent, intent=intent)
         warnings.append(tx("payload.summary eksik; varsayılan üretildi."))

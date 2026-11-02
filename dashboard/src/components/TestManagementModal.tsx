@@ -6,16 +6,16 @@ import { ResultBadge, TestCasesPanel } from './TestCasesPanel';
 import { E2EScenarioEditor } from './E2EScenarioEditor';
 import { useI18n } from '../i18n';
 
-/** G7: Test Yönetimi — özet/kapsama, case'ler, test run'lar, izlenebilirlik matrisi, E2E senaryo editörü, test planı (server/testing.py). */
+/** G7: Test Management — summary/coverage, cases, test runs, traceability matrix, E2E scenario editor, test plan (server/testing.py). */
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  /** `TESTING_UPDATED` olayında artar: ekran yeniden yüklenir. */
+  /** Increments on the `TESTING_UPDATED` event: the screen reloads. */
   version?: number;
 }
 
 type Tab = 'SUMMARY' | 'CASES' | 'RUNS' | 'MATRIX' | 'SCENARIOS' | 'PLAN';
-// yedek metinler; çeviri sprint.test.tab.<ANAHTAR>
+// fallback texts; translation sprint.test.tab.<KEY>
 const TABS: { key: Tab; label: string }[] = [
   { key: 'SUMMARY', label: 'Özet' }, { key: 'CASES', label: "Case'ler" }, { key: 'RUNS', label: 'Çalıştırmalar' },
   { key: 'MATRIX', label: 'İzlenebilirlik' }, { key: 'SCENARIOS', label: 'E2E senaryoları' }, { key: 'PLAN', label: 'Test planı' },
@@ -23,7 +23,7 @@ const TABS: { key: Tab; label: string }[] = [
 const STATE_STYLE: Record<string, string> = {
   COVERED: 'bg-okd text-ok border-ok/40', FAILING: 'bg-errd text-err border-err/40', UNTESTED: 'bg-sunk text-warn border-warn/40', NO_CASE: 'bg-sunk text-ink3 border-line',
 };
-// yedek metinler; çeviri sprint.test.state.<KOD>
+// fallback texts; translation sprint.test.state.<CODE>
 const STATE_LABEL: Record<string, string> = { COVERED: 'kapsandı', FAILING: 'başarısız', UNTESTED: 'koşmadı', NO_CASE: 'case yok' };
 
 const getJson = async <T,>(path: string): Promise<T | null> => {
@@ -65,7 +65,7 @@ export const TestManagementModal: React.FC<Props> = ({ isOpen, onClose, version 
       getJson<{ summary: TestingSummary }>('/api/testing/summary'), getJson<{ cases: TestCase[] }>('/api/testing/cases'), getJson<{ runs: TestRun[] }>('/api/testing/runs'),
       getJson<{ matrix: TestMatrix }>('/api/testing/matrix'), getJson<{ scenarios: E2EScenario[] }>('/api/testing/scenarios'), getJson<{ config: TestingConfig }>('/api/testing/config'),
     ]);
-    setAvailable(!!s);                                   // eski sunucuda uçlar yoktur
+    setAvailable(!!s);                                   // the endpoints do not exist on an old server
     setSummary(s?.summary ?? null);
     setCases(c?.cases ?? []);
     setRuns(r?.runs ?? []);

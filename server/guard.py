@@ -1,6 +1,6 @@
-"""Korkuluklar (F6, belge §12): komut izin listesi, komut yalıtımı (konteyner), sır taraması, hata imzası, bitmişlik tanımı (DoD).
+"""Guardrails (F6, doc §12): command allowlist, command isolation (container), secret scanning, error signature, definition of done (DoD).
 
-Hepsi sunucunun işidir; hiçbir ajan bunları kendi çıktısıyla gevşetemez (§12 madde 2: `.fs-workspace/**` ve `.git/**` altına yazamaz).
+All of these are the server's job; no agent can loosen them with its own output (§12 item 2: cannot write under `.fs-workspace/**` and `.git/**`).
 """
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ from .i18n import translate as tx
 from .proc import hidden
 
 # ---------------------------------------------------------------------------
-# Ayarlar: sandbox.mode (host | container), sandbox.command_policy (denylist | allowlist), sandbox.allowlist (yönetici onaylı ek önekler)
+# Settings: sandbox.mode (host | container), sandbox.command_policy (denylist | allowlist), sandbox.allowlist (extra prefixes approved by the manager)
 # ---------------------------------------------------------------------------
-# G4: izin listesi VARSAYILAN politikadır (bilinmeyen araç koşmaz, soru olur); yasak listesi yalnızca geriye uyum için seçilebilir
+# G4: the allowlist is the DEFAULT policy (an unknown tool does not run, it becomes a question); the denylist is selectable only for backward compatibility
 DEFAULT_SANDBOX: Dict[str, Any] = {"mode": "host", "command_policy": "allowlist", "allowlist": [], "image": ""}
 MODES = ("host", "container")
 POLICIES = ("denylist", "allowlist")
 
-# Bilinen güvenli komut önekleri (izin listesi politikasında yönetici ek öneklerle genişletir)
+# Known safe command prefixes (under the allowlist policy the manager extends them with extra prefixes)
 DEFAULT_ALLOW_PREFIXES = (
     # Python
     "python -m pytest", "python -m pip install", "python -m uvicorn", "python -m py_compile", "python -m unittest", "python manage.py test",
@@ -34,10 +34,10 @@ DEFAULT_ALLOW_PREFIXES = (
     # PHP / Go / Rust / JVM / .NET
     "composer install", "vendor/bin/phpunit", "vendor\\bin\\phpunit", "php ", "go build", "go test", "go run", "go vet", "go mod", "cargo ", "rustc ",
     "mvn ", "gradle ", "dotnet build", "dotnet test", "dotnet run",
-    # Konteyner ve zararsızlar
+    # Container and harmless tools
     "docker build", "docker compose", "docker-compose", "echo ",
 )
-# Not: izin listesi "hangi araç koşabilir" sorusunu cevaplar; aracın içindeki kod (python -c …) için gerçek yalıtım konteyner kipidir.
+# Note: the allowlist answers "which tool may run"; for the code inside the tool (python -c ...) the real isolation is container mode.
 
 
 def sanitize_sandbox(raw: Any, fallback: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -60,7 +60,7 @@ def sandbox(hub) -> Dict[str, Any]:
 
 
 def _split_chain(cmd: str) -> List[str]:
-    """`a && b ; c || d | e` zincirini TIRNAK DIŞINDAKİ ayraçlarda böler (G4): `python -c "x; y"` tek komuttur; borunun sağ tarafı da komuttur."""
+    """Splits the `a && b ; c || d | e` chain at delimiters OUTSIDE QUOTES (G4): `python -c "x; y"` is a single command; the right side of a pipe is a command too."""
     parts: List[str] = []
     buf: List[str] = []
     quote: Optional[str] = None
@@ -91,12 +91,12 @@ def _split_chain(cmd: str) -> List[str]:
 
 
 def _strip_cd(cmd: str) -> List[str]:
-    """`cd frontend && npm test && …` gibi zincirleri komut parçalarına ayırır (cd önekleri komut sayılmaz)."""
+    """Splits chains like `cd frontend && npm test && ...` into command parts (cd prefixes do not count as commands)."""
     return [p for p in _split_chain(cmd) if not re.match(r"^cd\s+[\w./\\-]+$", p)]
 
 
 def _norm(part: str) -> str:
-    """Yürütülebilir dosyanın tam yolunu (tırnaklı ya da değil) adına indirger: `"C:\\Py 312\\python.exe" -m pytest` → `python -m pytest`."""
+    """Reduces the full path of the executable (quoted or not) to its name: `"C:\\Py 312\\python.exe" -m pytest` → `python -m pytest`."""
     m = re.match(r'^("([^"]+)"|\S+)\s*(.*)$', part.strip())
     if not m:
         return part.strip()
@@ -109,7 +109,7 @@ def _norm(part: str) -> str:
 
 
 def command_allowed(hub, cmd: str) -> Tuple[bool, List[str]]:
-    """İzin listesi politikasında komutun her parçası bilinen ya da yönetici onaylı bir önekle başlamalı. Dönüş: (izinli_mi, izin_dışı_parçalar)."""
+    """Under the allowlist policy every part of the command must start with a known or manager-approved prefix. Returns: (allowed, disallowed_parts)."""
     sb = sandbox(hub)
     if sb["command_policy"] != "allowlist":
         return True, []
@@ -123,19 +123,19 @@ def command_allowed(hub, cmd: str) -> Tuple[bool, List[str]]:
 
 
 # ---------------------------------------------------------------------------
-# Komut yalıtımı: konteyner
+# Command isolation: container
 # ---------------------------------------------------------------------------
 _IMAGE_FOR = (("package.json", "node:20-slim"), ("composer.json", "composer:2"), ("go.mod", "golang:1.22"), ("pom.xml", "maven:3-eclipse-temurin-21"))
 
 
 _DOCKER_CACHE: Dict[str, Any] = {"ts": 0.0, "ok": False}
 DOCKER_CACHE_TTL_S = 60.0
-DOCKER_NEGATIVE_TTL_S = 15.0        # Docker yeni başlatıldıysa kısa sürede fark edilsin
+DOCKER_NEGATIVE_TTL_S = 15.0        # so that a freshly started Docker is noticed quickly
 
 
 def docker_available(ttl_s: float = DOCKER_CACHE_TTL_S) -> bool:
-    """Docker sunucusuna ulaşılıyorsa True (yalnızca istemci yeterli değildir; `docker version` sunucu sürümünü döndürmeli — `docker info`'dan
-    çok daha hafiftir, imaj sayısıyla yavaşlamaz). G4: sonuç `ttl_s` boyunca önbelleklenir (olumsuz sonuç daha kısa); `ttl_s=0` taze sorgu."""
+    """True if the Docker server is reachable (client only is not enough; `docker version` must return the server version - much
+    lighter than `docker info`, does not slow down with image count). G4: the result is cached for `ttl_s` (a negative result for a shorter time); `ttl_s=0` is a fresh query."""
     import time as _t
     now = _t.time()
     if ttl_s > 0 and _DOCKER_CACHE["ts"]:
@@ -154,7 +154,7 @@ def docker_available(ttl_s: float = DOCKER_CACHE_TTL_S) -> bool:
 
 
 def docker_available_fresh() -> bool:
-    """Önbelleği atlar (ayar değişikliği gibi kullanıcı eylemlerinde)."""
+    """Bypasses the cache (for user actions such as a settings change)."""
     _DOCKER_CACHE["ts"] = 0.0
     return docker_available()
 
@@ -162,7 +162,7 @@ def docker_available_fresh() -> bool:
 def sandbox_image(project_dir: str, configured: str = "") -> str:
     if configured:
         return configured
-    from .verify import _manifest_dirs      # kök + alt klasörler + apps/<uygulama>: manifest nerede olursa olsun imaj seçilir
+    from .verify import _manifest_dirs      # root + subfolders + apps/<app>: the image is chosen wherever the manifest is
     for sub in _manifest_dirs(project_dir):
         for marker, image in _IMAGE_FOR:
             if os.path.isfile(os.path.join(project_dir, sub, marker)):
@@ -171,7 +171,7 @@ def sandbox_image(project_dir: str, configured: str = "") -> str:
 
 
 def find_dockerfile(project_dir: str) -> str:
-    """Dockerfile'ın proje köküne göreli yolu: kökte `Dockerfile`, yoksa bir klasörün altında (`devops/Dockerfile`); bulunamazsa ''."""
+    """Path of the Dockerfile relative to the project root: `Dockerfile` at the root, otherwise under a folder (`devops/Dockerfile`); '' if not found."""
     if os.path.isfile(os.path.join(project_dir, "Dockerfile")):
         return "Dockerfile"
     try:
@@ -179,7 +179,7 @@ def find_dockerfile(project_dir: str) -> str:
             if not name.startswith(".") and name != "node_modules" and os.path.isfile(os.path.join(project_dir, name, "Dockerfile")):
                 return f"{name}/Dockerfile"
         dev = os.path.join(project_dir, "devops")
-        for sub in sorted(os.listdir(dev)) if os.path.isdir(dev) else []:                   # devops/<uygulama>/Dockerfile (çok uygulamalı düzen)
+        for sub in sorted(os.listdir(dev)) if os.path.isdir(dev) else []:                   # devops/<app>/Dockerfile (multi-app layout)
             if os.path.isfile(os.path.join(dev, sub, "Dockerfile")):
                 return f"devops/{sub}/Dockerfile"
     except OSError:
@@ -188,7 +188,7 @@ def find_dockerfile(project_dir: str) -> str:
 
 
 def wrap_for_container(cmd: str, project_dir: str, image: str = "") -> str:
-    """Komutu `docker run --rm` içine alır: proje klasörü /work olarak bağlanır; ağ açık kalır (bağımlılık kurulumu için), ev dizini yazılabilir değildir."""
+    """Wraps the command in `docker run --rm`: the project folder is mounted as /work; network stays open (for dependency installation), the home directory is not writable."""
     img = sandbox_image(project_dir, image)
     return (f"docker run --rm -v {shlex.quote(os.path.abspath(project_dir))}:/work -w /work --cap-drop ALL --security-opt no-new-privileges "
             f"{img} sh -c {shlex.quote(cmd)}")
@@ -221,7 +221,7 @@ def _image_id(ref: str) -> str:
 
 
 def _prune_verify_images(keep_tag: str, old_id: str = "") -> None:
-    """Doğrulama imajlarından yalnızca en sonuncusu (keep_tag) kalır: aynı etiketin önceki imajı ve diğer `fssc-verify:*` etiketleri silinir."""
+    """Only the latest verification image (keep_tag) is kept: the previous image of the same tag and other `fssc-verify:*` tags are deleted."""
     new_id = _image_id(keep_tag)
     if old_id and new_id and old_id != new_id:
         _docker_out(["rmi", old_id])
@@ -231,8 +231,8 @@ def _prune_verify_images(keep_tag: str, old_id: str = "") -> None:
 
 
 def container_verify(project_dir: str, health_url: str = "", timeout_s: float = 600.0, health_timeout_s: float = 60.0) -> Dict[str, Any]:
-    """Sprint kapanışı (§7.7): DevOps dosyaları değiştiyse imaj build edilir; `health_url` verilmişse konteyner GERÇEKTEN başlatılır
-    (adresteki port eşlenir) ve sağlık adresi 2xx/3xx ya da 401/403 dönmeli (G4). Docker yoksa SKIPPED döner (kapanışı engellemez)."""
+    """Sprint close (§7.7): if DevOps files changed the image is built; if `health_url` is given the container is ACTUALLY started
+    (the port in the address is mapped) and the health URL must return 2xx/3xx or 401/403 (G4). If there is no Docker it returns SKIPPED (does not block the close)."""
     if not docker_available():
         return {"status": "SKIPPED", "reason": tx("Docker kullanılamıyor")}
     dockerfile = find_dockerfile(project_dir)
@@ -282,15 +282,15 @@ def container_verify(project_dir: str, health_url: str = "", timeout_s: float = 
 
 
 # ---------------------------------------------------------------------------
-# G4: tek konteynerde doğrulama oturumu — kurulum sonraki komutlara kalır; pip/npm önbelleği adlandırılmış hacimde;
-# komutlar proje içindeki bir kabuk betiğiyle koşar (Windows/sh alıntılama sorunu yok)
+# G4: verification session in a single container - installs persist for later commands; pip/npm cache in a named volume;
+# commands run through a shell script inside the project (no Windows/sh quoting problem)
 # ---------------------------------------------------------------------------
 def container_name(project_dir: str) -> str:
     return "fssc-verify-" + _project_digest(project_dir, 10)
 
 
 def container_start_cmd(project_dir: str, image: str = "") -> str:
-    """Bekleyen (sleep) bir konteyner açar: proje /work, pip/npm önbellekleri hacimde, yetkiler düşük, ağ açık (bağımlılık kurulumu için)."""
+    """Opens a waiting (sleep) container: project at /work, pip/npm caches in a volume, low privileges, network open (for dependency installation)."""
     img = sandbox_image(project_dir, image)
     mount = os.path.abspath(project_dir) + ":/work"
     return (f'docker run -d --rm --name {container_name(project_dir)} -v "{mount}" -v fssc-pip-cache:/root/.cache/pip -v fssc-npm-cache:/root/.npm '
@@ -306,14 +306,14 @@ def container_stop_cmd(project_dir: str) -> str:
 
 
 _HOST_PY_RX = re.compile(
-    r'"[^"]*[\\/]python(?:\d+(?:\.\d+)?)?(?:\.exe)?"'                                   # tırnaklı tam yol
-    r'|(?<![\w"])[A-Za-z]:[\\/][^\s"]*python(?:\d+(?:\.\d+)?)?(?:\.exe)?(?=\s|$)'        # Windows tam yol
-    r'|(?<![\w"])/[^\s"]*/python(?:\d+(?:\.\d+)?)?(?=\s|$)'                             # POSIX tam yol
+    r'"[^"]*[\\/]python(?:\d+(?:\.\d+)?)?(?:\.exe)?"'                                   # quoted full path
+    r'|(?<![\w"])[A-Za-z]:[\\/][^\s"]*python(?:\d+(?:\.\d+)?)?(?:\.exe)?(?=\s|$)'        # Windows full path
+    r'|(?<![\w"])/[^\s"]*/python(?:\d+(?:\.\d+)?)?(?=\s|$)'                             # POSIX full path
 )
 
 
 def containerize_command(cmd: str, project_dir: str) -> str:
-    """Host'a özgü parçaları konteyner karşılığına çevirir: host/venv Python yolu → `python`, proje kökü (her iki eğik çizgi) → `/work`."""
+    """Converts host-specific parts to their container equivalents: host/venv Python path -> `python`, project root (both slash styles) -> `/work`."""
     out = _HOST_PY_RX.sub("python", str(cmd or ""))
     base = os.path.abspath(project_dir)
     fwd = base.replace("\\", "/")
@@ -325,7 +325,7 @@ def containerize_command(cmd: str, project_dir: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Sır taraması (§12 madde 4) ve maskeleme
+# Secret scanning (§12 item 4) and masking
 # ---------------------------------------------------------------------------
 _SECRET_PATTERNS = [
     ("PRIVATE_KEY", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
@@ -340,13 +340,13 @@ _SCAN_SKIP_DIRS = {".git", ".fs-workspace", "node_modules", ".venv", "venv", "__
 _SCAN_SKIP_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".woff", ".woff2", ".ttf", ".lock", ".pyc"}
 
 
-# Yazım anında (teslim diske inmeden) reddedilen yüksek güvenli kalıplar; atanmış parola/secret kalıbı commit öncesi ikinci ağda kalır
+# High-confidence patterns rejected at write time (before the delivery hits disk); the assigned password/secret pattern stays as a second net before commit
 HIGH_CONFIDENCE_KINDS: Tuple[str, ...] = ("PRIVATE_KEY", "AWS_ACCESS_KEY", "GITHUB_TOKEN", "API_KEY", "SLACK_TOKEN")
 _TOKEN_PREFIX_RX = re.compile(r"^(?:AKIA|gh[pousr]_|sk-|xox[abprs]-)")
 
 
 def _placeholder_like(kind: str, value: str) -> bool:
-    """`AKIAXXXXXXXXXXXXXXXX`, `sk-xxxxxxxxxxxxxxxxxxxx`, `password: "changeme"` gibi belge/örnek yer tutucuları bulgu sayılmaz."""
+    """Document/example placeholders such as `AKIAXXXXXXXXXXXXXXXX`, `sk-xxxxxxxxxxxxxxxxxxxx`, `password: "changeme"` do not count as findings."""
     if kind == "PRIVATE_KEY":
         return False
     body = _TOKEN_PREFIX_RX.sub("", str(value))
@@ -371,8 +371,8 @@ def scan_text(text: str, name: str = "") -> List[Dict[str, Any]]:
 
 
 def scan_delivery(files: Any, kinds: Tuple[str, ...] = HIGH_CONFIDENCE_KINDS) -> List[Dict[str, Any]]:
-    """G4 (§12 madde 4): ajan tesliminin `payload.files[]` içeriğini diske yazılmadan ÖNCE tarar. Yalnızca yüksek güvenli kalıplar
-    (gerçek bir teslim yanlış pozitifle reddedilmesin); atanmış parola/secret kalıpları commit öncesi taramada yakalanır."""
+    """G4 (§12 item 4): scans the `payload.files[]` content of an agent delivery BEFORE it is written to disk. Only high-confidence patterns
+    (so a real delivery is not rejected by a false positive); assigned password/secret patterns are caught in the pre-commit scan."""
     out: List[Dict[str, Any]] = []
     for f in (files if isinstance(files, list) else []):
         if not isinstance(f, dict):
@@ -390,7 +390,7 @@ def mask(value: str) -> str:
 
 
 def redact(text: str) -> str:
-    """Tutanak ve bağlam metinlerinde sır değerlerini maskeler (şartnamedeki gizli değerler tutanağa kopyalanmaz)."""
+    """Masks secret values in minutes and context texts (secret values in the specification are not copied into the minutes)."""
     out = str(text)
     for kind, rx in _SECRET_PATTERNS:
         if kind == "ASSIGNED_SECRET":
@@ -405,14 +405,14 @@ _TEST_PATH_RX = re.compile(
 
 
 def is_test_path(rel: str) -> bool:
-    """Test/örnek veri dosyası mı (tests/, __tests__/, fixtures/, *.spec.ts, test_*.py, conftest.py ...)? `contest.ts`, `latest.py` gibi adlar eşleşmez."""
+    """Is this a test/sample data file (tests/, __tests__/, fixtures/, *.spec.ts, test_*.py, conftest.py ...)? Names like `contest.ts`, `latest.py` do not match."""
     return bool(_TEST_PATH_RX.search(str(rel).replace("\\", "/")))
 
 
 def scan_files(project_dir: str, rel_paths: List[str]) -> List[Dict[str, Any]]:
-    """Commit edilecek dosyalar. `.env*` zaten .gitignore'dadır; yine de içeriği taranmaz (commit'lenmez).
-    Test/örnek veri dosyalarında yalnızca yüksek güvenli kalıplar (özel anahtar, AWS/GitHub/Slack belirteci) bulgudur: testlerin sahte
-    `password: 'Sifre-12345'` değerleri commit'i durdurup düzeltme turu yemez (saha notu C1)."""
+    """Files to be committed. `.env*` is already in .gitignore; even so its content is not scanned (it is not committed).
+    In test/sample data files only high-confidence patterns (private key, AWS/GitHub/Slack token) are findings: the tests' fake
+    `password: 'Sifre-12345'` values do not stop the commit and cost a fix round (field note C1)."""
     findings: List[Dict[str, Any]] = []
     for rel in rel_paths:
         parts = rel.replace("\\", "/").split("/")
@@ -432,10 +432,10 @@ def scan_files(project_dir: str, rel_paths: List[str]) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Döngü kırıcı (§12 madde 6): hata imzası
+# Loop breaker (§12 item 6): error signature
 # ---------------------------------------------------------------------------
 def error_signature(verification: Optional[Dict[str, Any]]) -> str:
-    """Başarısız komutun çıktısından kaba bir imza: sayılar, yollar ve zaman damgaları atılır. Aynı imza art arda görülürse tur harcanmaz."""
+    """A rough signature from the failed command's output: numbers, paths and timestamps are dropped. If the same signature is seen repeatedly, no round is spent."""
     if not verification or verification.get("status") != "FAILED":
         return ""
     failed = next((r for r in verification.get("results", []) if r.get("status") == "FAILED"), None)
@@ -451,10 +451,10 @@ def error_signature(verification: Optional[Dict[str, Any]]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Bitmişlik tanımı (§7.7)
+# Definition of done (§7.7)
 # ---------------------------------------------------------------------------
 def tests_ran(verification: Optional[Dict[str, Any]]) -> bool:
-    """En az bir test gerçekten koştu ve geçti mi? ("hiç test yok" pytest 5 → SKIPPED; bitmiş saymaz)"""
+    """Did at least one test actually run and pass? ("no tests" pytest 5 -> SKIPPED; not counted as done)"""
     return any(r.get("name") == "test" and r.get("status") == "PASSED" and not r.get("noop") for r in (verification or {}).get("results", []))
 
 
@@ -467,18 +467,18 @@ def _non_code(path: str) -> bool:
 
 
 def docs_only(written: List[str]) -> bool:
-    """Teslimde yalnızca belge / altyapı yapılandırması (md, yml, sh, Dockerfile...) varsa True: bu dosyalar için çalıştırılacak birim testi yoktur."""
+    """True if the delivery has only docs / infrastructure config (md, yml, sh, Dockerfile...): there is no unit test to run for these files."""
     return bool(written) and all(_non_code(w) for w in written)
 
 
 def test_not_needed(verification: Optional[Dict[str, Any]], written: List[str]) -> bool:
-    """Test koşmadı AMA gerekmiyordu: değişiklik yalnızca belge ve doğrulamadaki test komutu boş yer tutucuydu (gerçek test koştu sayılmaz, DoD bunu açıkça belirtir)."""
+    """Tests did not run BUT were not needed: the change was docs only and the test command in verification was an empty placeholder (does not count as a real test run; the DoD states this explicitly)."""
     return docs_only(written) and any(r.get("name") == "test" and r.get("noop") for r in (verification or {}).get("results", []))
 
 
 def task_dod(verification: Optional[Dict[str, Any]], commit_status: str, pending_fix: bool, auto_commit: bool = True, written: Optional[List[str]] = None,
              waive_tests: bool = False) -> List[Dict[str, Any]]:
-    """Bir görevin bitmiş sayılma koşulları: 1) doğrulama PASSED  2) test koştu ve geçti  3) teslim commit'lendi  4) bekleyen düzeltme yok."""
+    """Conditions for a task to count as done: 1) verification PASSED  2) tests ran and passed  3) delivery committed  4) no pending fix."""
     v = verification or {}
     return [
         {"key": "verification_passed", "ok": v.get("status") == "PASSED", "text": tx("Doğrulama PASSED döndü (SKIPPED bitmiş saymaz)")},
@@ -495,7 +495,7 @@ _TEST_FILE_RX = re.compile(r"(?i)(^|/)(tests?|__tests__|e2e|spec)/|(^|/)test_[^/
 
 
 def ac_mentions(project_dir: str) -> Dict[str, List[str]]:
-    """Test dosyalarında anılan kabul kriteri kimlikleri → o kriteri anan dosyalar (`# AC-12`, `test_ac12_…`, senaryo ac_refs). Anma kanıt DEĞİLDİR."""
+    """Acceptance criterion ids mentioned in test files -> files mentioning that criterion (`# AC-12`, `test_ac12_...`, scenario ac_refs). A mention is NOT evidence."""
     found: Dict[str, List[str]] = {}
     if not project_dir or not os.path.isdir(project_dir):
         return found
@@ -518,9 +518,9 @@ def ac_mentions(project_dir: str) -> Dict[str, List[str]]:
 
 
 def ac_evidence(project_dir: str, junit: Optional[Dict[str, Any]] = None) -> Dict[str, List[str]]:
-    """Kabul kriteri → kanıt (G1): junit'te GEÇEN ve adında kimliği taşıyan bir test (`test_ac12_…`) ya da kimliği anan ve junit'te hiç
-    başarısız testi olmayan (en az bir geçen) test dosyası. junit yoksa (test komutu hiç koşmadıysa) yalnızca anma döner; sıkı DoD
-    yine gerçek bir test koşusu ister, bu yüzden anma tek başına kabule yetmez."""
+    """Acceptance criterion -> evidence (G1): a test that PASSES in junit and carries the id in its name (`test_ac12_...`), or a test file that mentions the id and has no
+    failing tests in junit (at least one passing). If there is no junit (the test command never ran) only the mention is returned; strict DoD
+    still requires a real test run, so a mention alone is not enough for acceptance."""
     found = ac_mentions(project_dir)
     if junit is None:
         try:

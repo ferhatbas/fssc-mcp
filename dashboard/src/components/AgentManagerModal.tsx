@@ -46,7 +46,7 @@ interface AgentManagerModalProps {
 const CORE_AGENT_IDS = ['PM', 'ARCHITECT', 'BACKEND_DEV', 'FRONTEND_DEV', 'DESIGNER', 'QA', 'E2E_TESTER', 'DEVOPS'];
 const KNOWN_ROLES = ['E2E_TESTER', 'QA', 'BACKEND_DEV', 'FRONTEND_DEV', 'DESIGNER', 'ARCHITECT', 'PM', 'DEVOPS'];
 
-/** Ad'dan okunur kimlik (örn. "Mobil Geliştirici" → MOBIL_GELISTIRICI); çakışırsa sayı eklenir. Backlog'da `role` alanına bu kimlik yazılır. */
+/** Identifier derived from the name (e.g. "Mobil Geliştirici" → MOBIL_GELISTIRICI); a number is appended on conflict. This identifier is written to the `role` field in the backlog. */
 function makeAgentId(name: string, role: string, taken: string[]): string {
   const base = name.trim().toUpperCase()
     .replace(/İ/g, 'I').replace(/Ş/g, 'S').replace(/Ğ/g, 'G').replace(/Ü/g, 'U').replace(/Ö/g, 'O').replace(/Ç/g, 'C')
@@ -73,11 +73,11 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
   promoteAgentToGlobal
 }) => {
   const { t } = useI18n();
-  // Düzenleme modu: Hangi ajan düzenleniyor?
+  // Edit mode: which agent is being edited?
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ModalTab>('PROFILE');
 
-  // Profil Form State
+  // Profile form state
   const [name, setName] = useState('');
   const [role, setRole] = useState<AgentRole>('BACKEND_DEV');
   const [activeFile, setActiveFile] = useState('src/service.py');
@@ -86,7 +86,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
-  // Markdown & Git-Tree State
+  // Markdown & Git-tree state
   const [promptInfo, setPromptInfo] = useState<AgentPromptInfo | null>(null);
   const [promptContent, setPromptContent] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
@@ -94,15 +94,15 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
   const [isSavingPrompt, setIsSavingPrompt] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
 
-  // Global Terfi Onay Modal State
+  // Global promotion confirmation modal state
   const [showPromoteConfirm, setShowPromoteConfirm] = useState(false);
   const [isPromoting, setIsPromoting] = useState(false);
 
-  // Ajan havuzu (şirket geneli tanımlar): projeye istenince eklenir
+  // Agent pool (company-wide definitions): added to the project on request
   interface PoolAgent { id: string; name: string; role?: string; role_base?: string; description?: string; capabilities?: string[]; projects: string[]; in_project: boolean }
   const [pool, setPool] = useState<PoolAgent[]>([]);
   const loadPool = async () => {
-    try { setPool((await fetch(api('/api/agents/global')).then(r => r.json())).agents || []); } catch { /* havuz okunamazsa liste boş kalır */ }
+    try { setPool((await fetch(api('/api/agents/global')).then(r => r.json())).agents || []); } catch { /* if the pool cannot be read the list stays empty */ }
   };
   useEffect(() => { if (isOpen) void loadPool(); }, [isOpen, agents.length]);
   const poolCall = async (url: string, method: string, body: unknown, ok: string) => {
@@ -127,7 +127,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     void poolCall(`/api/agents/${a.id}/promote-definition`, 'POST', null, t('agents.mgr.promoted', { name: a.name }, '{name} ajan havuzuna aktarıldı.'));
   };
 
-  // Seçili ajan veya tab değiştiğinde prompt bilgisini getir
+  // Fetch prompt info when the selected agent or tab changes
   useEffect(() => {
     if (editingAgentId && activeTab === 'MARKDOWN_MEMORY' && fetchAgentPrompt) {
       loadPromptData(editingAgentId);
@@ -159,7 +159,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     return a ? agentScope(a) === 'core' : CORE_AGENT_IDS.includes(id);
   };
 
-  // Bir ajanı düzenleme moduna al
+  // Put an agent into edit mode
   const handleStartEdit = (agent: Agent, defaultTab: ModalTab = 'PROFILE') => {
     setEditingAgentId(agent.id);
     setActiveTab(defaultTab);
@@ -171,7 +171,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     setStatusMsg('');
   };
 
-  // Düzenleme modundan çık / formu temizle
+  // Leave edit mode / clear the form
   const handleCancelEdit = () => {
     setEditingAgentId(null);
     setActiveTab('PROFILE');
@@ -249,7 +249,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     }
   };
 
-  // Yeni Versiyon Kaydet (Commit)
+  // Save new version (commit)
   const handleSavePromptVersion = async () => {
     if (!editingAgentId || !saveAgentPrompt) return;
     if (!commitMessage.trim()) {
@@ -280,7 +280,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     }
   };
 
-  // Belirli Bir Versiyona Geri Dön (Restore / Rollback)
+  // Roll back to a specific version (restore / rollback)
   const handleRestoreVersion = async (versionId: string) => {
     if (!editingAgentId || !restoreAgentVersion) return;
     if (!await confirmDialog(t('agents.mgr.restoreConfirm', { v: versionId }, 'Bu ajanı [{v}] versiyonuna geri döndürmek istediğinizden emin misiniz?'))) return;
@@ -301,7 +301,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     }
   };
 
-  // Şirket Standart Şablonundan Yeniden Kalıt (Inherit)
+  // Re-inherit from the company standard template (inherit)
   const handleInheritStandard = async () => {
     if (!editingAgentId || !inheritAgentStandard) return;
     if (!await confirmDialog(t('agents.mgr.inheritConfirm', { std: promptInfo?.parent_standard }, 'Standart şablondan ({std}) güncel kuralları çekip öğrenilen notlarla birleştirmek istiyor musunuz?'))) return;
@@ -322,7 +322,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     }
   };
 
-  // Global Standartlara Terfi Et (Promote to Global)
+  // Promote to global standards (promote to global)
   const handleConfirmPromoteGlobal = async () => {
     if (!editingAgentId || !promoteAgentToGlobal) return;
     setIsPromoting(true);
@@ -343,7 +343,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="bg-panel border border-line2 rounded-2xl w-full max-w-4xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
         
-        {/* Modal Üst Başlık */}
+        {/* Modal header */}
         <div className="px-6 py-4 bg-sunk border-b border-line flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-acd border border-ac/40 flex items-center justify-center">
@@ -374,7 +374,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Gövdesi */}
+        {/* Modal body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {statusMsg && (
             <div className="p-3 bg-okd/80 border border-ok/60 rounded-lg text-ok text-xs flex items-center gap-2 animate-fadeIn">
@@ -383,7 +383,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
             </div>
           )}
 
-          {/* Düzenleme / Ekleme Bölümü */}
+          {/* Edit / add section */}
           <div className={`p-4 rounded-xl border transition-all space-y-4 ${
             editingAgentId 
               ? 'bg-acd border-ac/50 shadow-lg shadow-panel' 
@@ -408,7 +408,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                   )}
                 </h4>
 
-                {/* Tab Değiştirici (Sadece bir ajan düzenlenirken görünür) */}
+                {/* Tab switcher (visible only while editing an agent) */}
                 {editingAgentId && (
                   <div className="flex items-center bg-panel border border-line p-0.5 rounded-lg">
                     <button
@@ -455,7 +455,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
               )}
             </div>
 
-            {/* TAB 1: PROFİL FORMU */}
+            {/* TAB 1: PROFILE FORM */}
             {(!editingAgentId || activeTab === 'PROFILE') && (
               <form onSubmit={handleSubmitProfile} className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -613,7 +613,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
               </form>
             )}
 
-            {/* TAB 2: PROJE BAZLI MARKDOWN & GİT-TREE HAFIZASI */}
+            {/* TAB 2: PROJECT-LEVEL MARKDOWN & GIT-TREE MEMORY */}
             {editingAgentId && activeTab === 'MARKDOWN_MEMORY' && (
               <div className="space-y-4">
                 {isLoadingPrompt ? (
@@ -636,7 +636,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                   </div>
                 ) : promptInfo ? (
                   <div className="space-y-4">
-                    {/* Bilgi & Eylem Çubuğu */}
+                    {/* Info & action bar */}
                     <div className="bg-panel/90 border border-line rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="text-ink3">{t('agents.mgr.scopeFile', undefined, 'Kapsam Dosyası:')}</span>
@@ -654,7 +654,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                         </span>
                       </div>
 
-                      {/* Kalıt & Terfi Butonları */}
+                      {/* Inherit & promote buttons */}
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
@@ -680,9 +680,9 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Ana Düzenleyici & Git Ağacı İki Kolonlu Yerleşim */}
+                    {/* Main editor & git tree two-column layout */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                      {/* Sol Kolon: Markdown Düzenleyici */}
+                      {/* Left column: Markdown editor */}
                       <div className="lg:col-span-7 space-y-3">
                         <div className="flex items-center justify-between">
                           <label className="text-[11px] font-bold text-ink2 uppercase tracking-wider flex items-center gap-1.5">
@@ -702,7 +702,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                           placeholder={t('agents.mgr.mdPh', undefined, 'Ajanın bu projeye özel davranış kuralları, dosya yolları, mimari tercihler ve öğrenilen dersler...')}
                         />
 
-                        {/* Commit Alanı */}
+                        {/* Commit area */}
                         <div className="bg-panel/90 border border-line rounded-xl p-3 space-y-2.5">
                           <div className="flex items-center gap-2">
                             <GitCommit className="w-4 h-4 text-ok shrink-0" />
@@ -733,7 +733,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Sağ Kolon: Git-Tree Versiyon Zaman Çizelgesi */}
+                      {/* Right column: git-tree version timeline */}
                       <div className="lg:col-span-5 bg-sunk/70 border border-line rounded-xl p-3 flex flex-col max-h-[460px]">
                         <div className="flex items-center justify-between pb-2 mb-3 border-b border-line">
                           <h5 className="text-xs font-bold text-ink2 uppercase tracking-wider flex items-center gap-1.5">
@@ -761,7 +761,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
                                     isCurrent ? 'border-ok' : 'border-line'
                                   }`}
                                 >
-                                  {/* Node Noktası */}
+                                  {/* Node dot */}
                                   <div className={`absolute -left-[7px] top-0 w-3 h-3 rounded-full border-2 ${
                                     isCurrent 
                                       ? 'bg-ok border-ok ring-2 ring-ok/30' 
@@ -827,7 +827,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
             )}
           </div>
 
-          {/* Mevcut Ajanlar Listesi (Tıklanabilir ve Düzenlenebilir Kartlar) */}
+          {/* Existing agents list (clickable, editable cards) */}
           <div>
             <div className="flex items-center justify-between mb-3">
               <h4 className="text-xs font-bold text-ink2 uppercase tracking-wider flex items-center gap-2">
@@ -946,7 +946,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
             </div>
           </div>
 
-          {/* Ajan havuzu: şirket geneli tanımlar; projeye yalnızca istenince eklenir */}
+          {/* Agent pool: company-wide definitions; added to the project only on request */}
           <div className="p-4 rounded-xl border border-line bg-sunk/60 space-y-3">
             <div>
               <h4 className="text-xs font-bold text-ink2 uppercase tracking-wider flex items-center gap-2"><Globe className="w-4 h-4 text-ac" />{t('agents.mgr.poolTitle', undefined, 'Ajan havuzu')} ({pool.length})</h4>
@@ -975,7 +975,7 @@ export const AgentManagerModal: React.FC<AgentManagerModalProps> = ({
         </div>
       </div>
 
-      {/* GLOBAL STANDARDA TERFİ ONAY MODALI */}
+      {/* GLOBAL STANDARD PROMOTION CONFIRMATION MODAL */}
       {showPromoteConfirm && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-fadeIn">
           <div className="bg-panel border border-warn/60 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">

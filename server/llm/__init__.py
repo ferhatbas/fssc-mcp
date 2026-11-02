@@ -1,1 +1,1 @@
-"""LLM çıktı ayrıştırma ve çevrimdışı şablon sağlayıcısı."""
+"""LLM output parsing and the offline template provider."""

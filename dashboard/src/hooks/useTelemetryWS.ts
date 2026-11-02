@@ -42,7 +42,7 @@ import {
   JiraLinkType
 } from '../types/telemetry';
 
-/** Bu WebSocket mesajları Claude iletişim / "sıra kimde" görünümünü yeniler. */
+/** These WebSocket messages refresh the Claude communication / "whose turn" view. */
 import { AppNotification, describeEvent, eventGroup } from '../lib/serverEvents';
 
 const MCP_REFRESH_TYPES = new Set(['MCP_CALL', 'MCP_CLIENT_SEEN', 'RUN_UPDATED', 'STEP_WAITING_APPROVAL', 'STEP_APPROVED', 'RUN_PAUSED', 'RUN_RESUMED']);
@@ -69,9 +69,9 @@ export function useTelemetryWS() {
   const [agents, setAgents] = useState<Agent[]>(DEFAULT_AGENTS);
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [jiraIssues, setJiraIssues] = useState<JiraIssue[]>([]);
-  const [serverVersions, setServerVersions] = useState<{ plan: number; meetings: number; learning: number; testing: number }>({ plan: 0, meetings: 0, learning: 0, testing: 0 });   // G8: olay → ekran tazeleme sayaçları
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);                                                                                                   // G8: bildirim merkezi
-  const [sprintVersion, setSprintVersion] = useState<number>(0);   // G5: SPRINT_* olaylarında artar (sprint panosu yeniler)
+  const [serverVersions, setServerVersions] = useState<{ plan: number; meetings: number; learning: number; testing: number }>({ plan: 0, meetings: 0, learning: 0, testing: 0 });   // G8: event → screen refresh counters
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);                                                                                                   // G8: notification center
+  const [sprintVersion, setSprintVersion] = useState<number>(0);   // G5: incremented on SPRINT_* events (refreshes the sprint board)
   const [uploadedSpecs, setUploadedSpecs] = useState<UploadedSpec[]>([]);
   const [playwrightReports, setPlaywrightReports] = useState<PlaywrightReport[]>([]);
   const [testProfiles, setTestProfiles] = useState<TestUserProfile[]>([]);
@@ -85,7 +85,7 @@ export function useTelemetryWS() {
   const [activeEdgeId, setActiveEdgeId] = useState<string | null>(null);
   const [edgeStatus, setEdgeStatus] = useState<'SUCCESS' | 'FAILED'>('SUCCESS');
 
-  // Aktif LLM Model & Sağlayıcı (Gemini vs Claude)
+  // Active LLM Model & Provider (Gemini vs Claude)
   const [modelConfig, setModelConfig] = useState<LLMModelConfig>({
     provider: 'claude',
     model_id: 'claude-sonnet-5-5',
@@ -93,30 +93,30 @@ export function useTelemetryWS() {
     max_tokens: 8192
   });
 
-  // Adım Adım İnceleme & Devam Onayı Durumları (Aksi seçilmedikçe ilerlemesin)
+  // Step-by-Step Review & Continue Approval states (do not proceed unless otherwise chosen)
   const [pendingApproval, setPendingApproval] = useState<StepApprovalInfo | null>(null);
   const [stepByStepMode, setStepByStepMode] = useState<boolean>(true);
 
-  // Ajanlar Arası Müzakere (Deliberation Engine)
+  // Inter-Agent Deliberation (Deliberation Engine)
   const [activeDeliberation, setActiveDeliberation] = useState<DeliberationSession | null>(null);
 
-  // Sunucu tarafında bir pipeline / test süiti koşusu sürüyor mu? (JIRA_BATCH_COMPLETED / TEST_SUITE_COMPLETED ile kapanır)
+  // Is a pipeline / test suite run in progress on the server? (closed by JIRA_BATCH_COMPLETED / TEST_SUITE_COMPLETED)
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [lastRunStatus, setLastRunStatus] = useState<{ type: string; status: string; at: string } | null>(null);
 
-  // Faz B: koşu kayıtları, motor ayarları, bağlı MCP istemcileri ve canlı düşünce akışı
+  // Phase B: run records, engine settings, connected MCP clients and the live thinking stream
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [activeRun, setActiveRun] = useState<PipelineRun | null>(null);
   const [settings, setSettings] = useState<EngineSettings>({ execution_engine: 'mcp_client', approval_mode: 'every_step', pacing: 'natural' });
   const [techQuestions, setTechQuestions] = useState<TechQuestion[]>([]);
-  // Claude (MCP istemcisi) iletişimi: şimdi sıra kimde, bağlantı durumu, son araç çağrıları
+  // Claude (MCP client) communication: whose turn it is now, connection state, latest tool calls
   const [mcpActivity, setMcpActivity] = useState<McpActivity | null>(null);
-  // G2: Claude köprüsü — iki yönlü etkileşim günlüğü (canlı), başsız oturum durumu/olayları, transkript aynası olayları
+  // G2: Claude bridge — two-way interaction log (live), headless session state/events, transcript mirror events
   const [claudeLog, setClaudeLog] = useState<ClaudeLogEntry[]>([]);
   const [claudeSession, setClaudeSession] = useState<{ state: ClaudeBridgeState | null; events: ClaudeSessionEvent[] }>({ state: null, events: [] });
   const [transcriptEvents, setTranscriptEvents] = useState<TranscriptEvent[]>([]);
-  // Soru kuyruğu (sprint toplantı soruları + teknoloji gereksinimi soruları): yönetici cevaplar
+  // Question queue (sprint meeting questions + technology requirement questions): the manager answers
   const [queueQuestions, setQueueQuestions] = useState<QueueQuestion[]>([]);
   const [techDecisions, setTechDecisions] = useState<TechDecisions | null>(null);
   const [decisionsPending, setDecisionsPending] = useState<boolean>(false);
@@ -143,7 +143,7 @@ export function useTelemetryWS() {
   const reconnectAttemptRef = useRef<number>(0);
   const isUnmountingRef = useRef<boolean>(false);
 
-  /** Sunucu olayları eskiden yeniye gönderir; istemci dizisi daima YENİDEN ESKİYE tutulur. */
+  /** The server sends events oldest to newest; the client array is always kept NEWEST FIRST. */
   const normalizeEvents = (list: TelemetryEvent[] | undefined | null): TelemetryEvent[] =>
     Array.isArray(list) ? [...list].reverse() : [];
 
@@ -180,10 +180,10 @@ export function useTelemetryWS() {
         try {
           const data = JSON.parse(messageEvent.data);
 
-          // Claude bir araç çağırdı ya da koşu/onay durumu değişti: "sıra kimde" bilgisini yenile (diğer işleyicilere dokunmadan)
+          // Claude called a tool or the run/approval state changed: refresh the "whose turn" info (without touching other handlers)
           if (MCP_REFRESH_TYPES.has(String(data.type))) refreshMcpActivity();
 
-          // G8: sunucu olayı → ilgili ekranı tazele ve (önemliyse) bildirim merkezine düşür
+          // G8: server event → refresh the relevant screen and (if important) drop it into the notification center
           const group = eventGroup(String(data.type));
           if (group) setServerVersions(v => ({ ...v, [group]: v[group] + 1 }));
           const note = describeEvent(data);
@@ -211,7 +211,7 @@ export function useTelemetryWS() {
             setActiveRun(data.active_run || null);
             if (data.connected_clients) setConnectedClients(data.connected_clients);
             if (data.raised_hands) setRaisedHands(data.raised_hands);
-            // Sayfa yenileme sonrası kurtarma: sunucuda koşu sürüyorsa 'çalışıyor' durumunu geri yükle
+            // Recovery after a page reload: if a run is in progress on the server, restore the 'running' state
             const runId: string | null = data.active_run_id || (data.active_run ? data.active_run.run_id : null);
             setActiveRunId(runId);
             setIsExecuting(!!runId || !!data.pending_step_approval);
@@ -255,7 +255,7 @@ export function useTelemetryWS() {
               }
             }
           } else if (data.type === 'VERIFICATION_STARTED') {
-            // QA kartında ve canlı akışta sunucu doğrulamasının koştuğu görünsün
+            // Show on the QA card and in the live stream that server verification is running
             const cmds = data.commands ? Object.entries(data.commands as Record<string, string>).map(([k, v]) => `${k}: ${v}`).join(' · ') : '';
             setLiveThinking({
               run_id: data.run_id, agent_id: 'QA', order: data.order,
@@ -285,7 +285,7 @@ export function useTelemetryWS() {
             setTechDecisions(data.tech_decisions || null);
             setDecisionsPending(false);
           } else if (data.type === 'CROSS_PROJECT_MESSAGE') {
-            // Aktif projeye gelen mesaj zaten AGENT_INTERACTION olarak akar; hedef başka projeyse yalnızca bildir
+            // A message to the active project already flows as AGENT_INTERACTION; if the target is another project, only notify
             if (data.event && data.target_project_id && data.event.from_project !== data.target_project_id) {
               setEvents(prev => (prev.some(e => e.id === data.event.id) ? prev : [data.event, ...prev.slice(0, 499)]));
             }
@@ -376,7 +376,7 @@ export function useTelemetryWS() {
               if (a.id === newEvent.from_agent) {
                 return {
                   ...a,
-                  // Yalnızca açıkça başarısız olay hata sayılır ('IN_PROGRESS' = soru açıldı gibi olaylar hata değildir)
+                  // Only an explicitly failed event counts as an error ('IN_PROGRESS' = events such as a question being opened are not errors)
                   status: ['FAILED', 'ERROR'].includes(String(newEvent.status).toUpperCase()) ? 'ERROR' : 'WORKING',
                   last_action: newEvent.action,
                   total_tokens: a.total_tokens + (newEvent.tokens_used || 0),
@@ -424,7 +424,7 @@ export function useTelemetryWS() {
               });
             }
           } else if (typeof data.type === 'string' && (data.type.startsWith('QUESTION_') || data.type.startsWith('SPRINT_'))) {
-            // Soru açıldı/varsayılana döndü ya da sprint durumu değişti: kuyruğu ve sıra bilgisini yenile
+            // A question was opened/reverted to default or the sprint state changed: refresh the queue and the turn info
             refreshQuestions();
             refreshMcpActivity();
             if (String(data.type).startsWith('SPRINT_')) setSprintVersion(v => v + 1);
@@ -480,7 +480,7 @@ export function useTelemetryWS() {
             setEvents([]);
             setTasks([]);
             if (data.jira_issues) setJiraIssues(data.jira_issues);
-            // Sıfırlamada baloncuk/düşünce alanları temizlenir (sunucu da temizler; burada güvenlik ağı)
+            // On reset, the bubble/thinking fields are cleared (the server clears them too; this is a safety net)
             const cleared = (data.agents && data.agents.length > 0 ? data.agents : DEFAULT_AGENTS).map((a: Agent) => ({
               ...a, current_dialogue: undefined, current_thinking: undefined, current_what_doing: undefined, active_file: '',
             }));
@@ -504,7 +504,7 @@ export function useTelemetryWS() {
       const scheduleReconnect = () => {
         if (isUnmountingRef.current) return;
         if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-        // Üstel geri çekilme: 1s, 2s, 4s ... en fazla 30s (+ 0-500ms jitter)
+        // Exponential backoff: 1s, 2s, 4s ... at most 30s (+ 0-500ms jitter)
         const attempt = reconnectAttemptRef.current++;
         const delay = Math.min(30000, 1000 * 2 ** attempt) + Math.random() * 500;
         reconnectTimeoutRef.current = setTimeout(connect, delay);
@@ -532,7 +532,7 @@ export function useTelemetryWS() {
     isUnmountingRef.current = false;
     connect();
     return () => {
-      // Önce bayrak: onclose tetiklense bile yeniden bağlanma planlanmaz
+      // Flag first: even if onclose fires, no reconnect is scheduled
       isUnmountingRef.current = true;
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
       if (activeTimerRef.current) clearTimeout(activeTimerRef.current);
@@ -543,7 +543,7 @@ export function useTelemetryWS() {
     };
   }, [connect]);
 
-  /** Proje geçişi yalnızca sunucuya iletilir; yeni durum tek kaynaktan (PROJECT_SWITCHED WS mesajı) uygulanır. */
+  /** A project switch is only sent to the server; the new state is applied from a single source (PROJECT_SWITCHED WS message). */
   const switchProject = async (projectIdOrPath: string) => {
     try {
       const res = await fetch(api('/api/projects/switch'), {
@@ -560,9 +560,9 @@ export function useTelemetryWS() {
     }
   };
 
-  /** layoutMode: 'apps' (önerilen: apps/ devops/ docs/) | 'flat' (düz); verilmezse sunucunun varsayılanı. */
+  /** layoutMode: 'apps' (recommended: apps/ devops/ docs/) | 'flat' (flat); if omitted, the server's default. */
   const addProject = async (path: string, name?: string, layoutMode?: 'apps' | 'flat', projectLanguage?: 'tr' | 'en') => {
-    // Hata yutulmaz: çağıran gerçek sonucu görür (yanlış "bağlandı" mesajı çıkmaz)
+    // Errors are not swallowed: the caller sees the real result (no false "connected" message)
     const res = await fetch(api('/api/projects/add'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -589,7 +589,7 @@ export function useTelemetryWS() {
     }
   };
 
-  /** Projeyi kaldırır ve verilerini siler (scope: data = .fs-workspace + belgeler, folder = tüm klasör). Hata iletisini döner, başarıda null. */
+  /** Removes the project and deletes its data (scope: data = .fs-workspace + documents, folder = the whole folder). Returns the error message, null on success. */
   const purgeProject = async (projectId: string, scope: 'data' | 'folder', confirmName: string): Promise<string | null> => {
     try {
       const res = await fetch(api(`/api/projects/${projectId}/purge`), {
@@ -608,7 +608,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Jira Batch Runner (1'den 10'a kadar maddeleri koştur)
+  // Jira Batch Runner (run items 1 through 10)
   const executeJiraBatch = async (
     selectedIssues: (number | string)[],
     prompt?: string,
@@ -630,7 +630,7 @@ export function useTelemetryWS() {
       if (!res.ok) {
         throw new Error(data.error || translate('misc.serverError', { status: res.status }, `Sunucu hatası (${res.status})`));
       }
-      // Koşu 'JIRA_BATCH_COMPLETED' WS mesajı gelene kadar sürer
+      // The run lasts until the 'JIRA_BATCH_COMPLETED' WS message arrives
       setIsExecuting(true);
       return data;
     } catch (e) {
@@ -639,8 +639,8 @@ export function useTelemetryWS() {
     }
   };
 
-  // Adım Onayı Gönder (PROCEED, AUTO_ALL veya REJECTED) — bekleyen adımın token'ı ile
-  // REVISE: adımı `comment` geri bildirimiyle aynı sıra numarasıyla yeniden ürettirir (gerekçe zorunlu; sunucu 400 INVALID dönebilir)
+  // Send Step Approval (PROCEED, AUTO_ALL or REJECTED) — with the pending step's token
+  // REVISE: regenerates the step with the same order number using `comment` as feedback (reason required; the server may return 400 INVALID)
   const approveStep = async (decision: 'PROCEED' | 'AUTO_ALL' | 'REJECTED' | 'REVISE' = 'PROCEED', comment?: string) => {
     try {
       const res = await fetch(api('/api/pipeline/approve-step'), {
@@ -659,7 +659,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Adım Adım Modu Aç/Kapat
+  // Toggle Step-by-Step Mode
   const toggleStepMode = async (enabled: boolean) => {
     try {
       setStepByStepMode(enabled);
@@ -674,7 +674,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Müşteri Görüşme ve Dosya Yükleme
+  // Customer Interview and File Upload
   const uploadSpec = async (formData: FormData) => {
     try {
       if (currentProject && !formData.has('project_id')) {
@@ -689,7 +689,7 @@ export function useTelemetryWS() {
         setUploadedSpecs(prev => [data.spec, ...prev.filter(s => s.id !== data.spec.id)]);
       }
       if (Array.isArray(data.tasks) && data.tasks.length > 0) {
-        // Boş liste (sprint kipi ya da otomatik üretim kapalı) panoyu silmez; sunucu JIRA_UPDATED/INTAKE olaylarıyla günceller
+        // An empty list (sprint mode or auto-generation off) does not wipe the board; the server updates it via JIRA_UPDATED/INTAKE events
         setJiraIssues(data.tasks);
       }
       return data;
@@ -699,7 +699,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Şartnameyi Analiz Et ve Jira Görevlerini Otomatik Çıkar
+  // Analyze the Specification and Auto-Extract Jira Tasks
   const analyzeSpecAndGenerateTasks = async (specId?: string) => {
     try {
       const res = await fetch(api('/api/specs/analyze-and-generate-tasks'), {
@@ -709,7 +709,7 @@ export function useTelemetryWS() {
       });
       const data = await res.json();
       if (Array.isArray(data.tasks) && data.tasks.length > 0) {
-        // Boş liste (sprint kipi ya da otomatik üretim kapalı) panoyu silmez; sunucu JIRA_UPDATED/INTAKE olaylarıyla günceller
+        // An empty list (sprint mode or auto-generation off) does not wipe the board; the server updates it via JIRA_UPDATED/INTAKE events
         setJiraIssues(data.tasks);
       }
       return data;
@@ -719,7 +719,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Şartnameyi Kasadan Sil
+  // Delete the Specification from the Vault
   const deleteSpec = async (specId: string) => {
     try {
       const res = await fetch(api(`/api/specs/${specId}`), {
@@ -735,7 +735,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Şartnameden Tek Bir Dosyayı Çıkar/Sil
+  // Remove/Delete a Single File from the Specification
   const deleteSpecFile = async (specId: string, filename: string) => {
     try {
       const res = await fetch(api(`/api/specs/${specId}/files/${encodeURIComponent(filename)}`), {
@@ -759,7 +759,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Şartname Başlık veya Notlarını Güncelle
+  // Update Specification Title or Notes
   const updateSpec = async (specId: string, updates: { title?: string; client_name?: string; meeting_notes?: string }) => {
     try {
       const res = await fetch(api(`/api/specs/${specId}`), {
@@ -778,7 +778,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Playwright Canlı E2E Test Koşusu
+  // Playwright Live E2E Test Run
   const runPlaywrightTest = async (targetUrl?: string, scenario?: string, credentials?: any) => {
     try {
       const res = await fetch(api('/api/tester/run-playwright'), {
@@ -797,7 +797,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Yalnızca Test Süitini Koştur (QA Lead + Playwright E2E)
+  // Run Only the Test Suite (QA Lead + Playwright E2E)
   const runTestsOnlySuite = async (targetUrl?: string, credentials?: any, scenario?: string, projectDir?: string) => {
     try {
       const res = await fetch(api('/api/tester/run-qa-suite'), {
@@ -812,7 +812,7 @@ export function useTelemetryWS() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || translate('misc.serverError', { status: res.status }, `Sunucu hatası (${res.status})`));
-      // 'TEST_SUITE_COMPLETED' WS mesajı gelene kadar sürer
+      // Lasts until the 'TEST_SUITE_COMPLETED' WS message arrives
       setIsExecuting(true);
       return data;
     } catch (e) {
@@ -821,7 +821,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Test Profili / Şablonu Kaydet veya Güncelle
+  // Save or Update Test Profile / Template
   const saveTestProfile = async (profile: Partial<TestUserProfile>) => {
     try {
       const res = await fetch(api('/api/tester/profiles'), {
@@ -836,7 +836,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Test Profilini Sil
+  // Delete Test Profile
   const deleteTestProfile = async (profileId: string) => {
     try {
       const res = await fetch(api(`/api/tester/profiles/${profileId}`), {
@@ -849,7 +849,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Özel Kıdemli Geliştirici Ajanı Ekle
+  // Add Custom Senior Developer Agent
   const addCustomAgent = async (agentData: { id?: string; name: string; role: string; active_file?: string; description?: string }) => {
     try {
       const res = await fetch(api('/api/agents/add'), {
@@ -864,7 +864,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Mevcut Ajanı Güncelle / Düzenle (örn: Tester, QA, Backend Dev)
+  // Update / Edit an Existing Agent (e.g. Tester, QA, Backend Dev)
   const updateAgent = async (agentId: string, updates: Partial<Agent>) => {
     try {
       const res = await fetch(api(`/api/agents/${agentId}`), {
@@ -879,7 +879,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Ajanı Kaldır veya Varsayılana Sıfırla
+  // Remove an Agent or Reset to Default
   const deleteAgent = async (agentId: string) => {
     try {
       const res = await fetch(api(`/api/agents/${agentId}`), {
@@ -915,7 +915,7 @@ export function useTelemetryWS() {
   };
 
   // -------------------------------------------------------------------------
-  // Proje Bazlı Ajan Promptu (.md) & Git-Tree Versiyonlama
+  // Per-Project Agent Prompt (.md) & Git-Tree Versioning
   // -------------------------------------------------------------------------
   const fetchAgentPrompt = async (agentId: string, projectId?: string): Promise<AgentPromptInfo> => {
     try {
@@ -1026,7 +1026,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // LLM Model & Sağlayıcı Güncelle (Gemini vs Claude)
+  // Update LLM Model & Provider (Gemini vs Claude)
   const updateModelConfig = async (newConfig: Partial<LLMModelConfig>, projectId?: string) => {
     try {
       const targetProjId = projectId || (currentProject ? currentProject.id : undefined);
@@ -1049,7 +1049,7 @@ export function useTelemetryWS() {
     }
   };
 
-  // Ajan Müzakeresi Başlat
+  // Start Agent Deliberation
   const runDeliberation = async (title?: string, prompt?: string) => {
     try {
       const res = await fetch(api('/api/deliberation/run'), {
@@ -1066,8 +1066,8 @@ export function useTelemetryWS() {
     }
   };
 
-  // Göreve Audit Trail Notu Ekle
-  // Faz B: koşu başlat (mcp_client → kuyruğa alınır ve Claude Desktop çeker; template → sunucu koşar)
+  // Add Audit Trail Note to a Task
+  // Phase B: start a run (mcp_client → queued and pulled by Claude Desktop; template → the server runs it)
   const startRun = async (steps: (number | string)[], engine?: ExecutionEngine, prompt?: string, projectDir?: string, stepByStep?: boolean, forceNew?: boolean) => {
     const res = await fetch(api('/api/runs'), {
       method: 'POST',
@@ -1095,7 +1095,7 @@ export function useTelemetryWS() {
     return body;
   };
 
-  // Çok sık olay (art arda MCP çağrıları) tek istekte toplanır
+  // Very frequent events (back-to-back MCP calls) are batched into a single request
   const mcpRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshMcpActivity = () => {
     if (mcpRefreshTimer.current) return;
@@ -1105,12 +1105,12 @@ export function useTelemetryWS() {
         const res = await fetch(api('/api/mcp/activity'));
         if (res.ok) setMcpActivity(await res.json());
       } catch {
-        /* sunucu geçici olarak yanıt vermiyor olabilir; bir sonraki olayda/yoklamada yeniden denenir */
+        /* the server may be temporarily unresponsive; retried on the next event/poll */
       }
     }, 300);
   };
 
-  // ---- G2: Claude köprüsü veri/eylemleri ----
+  // ---- G2: Claude bridge data/actions ----
   const jsonOrThrow = async (res: Response, fallback: string) => {
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || body.install_hint || body.status || fallback);
@@ -1156,12 +1156,12 @@ export function useTelemetryWS() {
       const body = await res.json();
       if (Array.isArray(body.questions)) setQueueQuestions(body.questions);
     } catch {
-      /* sunucu geçici olarak yanıt vermiyor olabilir; bir sonraki yoklamada yeniden denenir */
+      /* the server may be temporarily unresponsive; retried on the next poll */
     }
   };
 
-  // Soruyu yönetici adına cevaplar (answer = seçenek anahtarı; customText verilirse serbest metin 'Diğer' cevabı).
-  // Hata iletisini fırlatır; başarıda kuyruğu yeniler.
+  // Answers the question on behalf of the manager (answer = option key; if customText is given, a free-text 'Other' answer).
+  // Throws the error message; refreshes the queue on success.
   const answerQuestion = async (questionId: string, answer: string, customText?: string) => {
     const res = await fetch(api(`/api/questions/${questionId}/answer`), {
       method: 'POST',
@@ -1174,7 +1174,7 @@ export function useTelemetryWS() {
     return body;
   };
 
-  // Yönetici müdahalesi: not bir sonraki adımın bağlamına girer; urgent=true koşuyu duraklatır
+  // Manager intervention: the note goes into the next step's context; urgent=true pauses the run
   const sendRunNote = async (runId: string, text: string, urgent = false) => {
     const res = await fetch(api(`/api/runs/${runId}/notes`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, urgent }) });
     const body = await res.json().catch(() => ({}));
@@ -1277,7 +1277,7 @@ export function useTelemetryWS() {
     return data.settings as EngineSettings;
   };
 
-  // G5 Jira+ istemci API'si (server/jira_plus.py uçları); hata gövdesindeki `error` metni fırlatılır
+  // G5 Jira+ client API (endpoints of server/jira_plus.py); the `error` text in the error body is thrown
   const jreq = (path: string, method = 'GET', body?: unknown) => fetch(api(path), {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -1330,12 +1330,12 @@ export function useTelemetryWS() {
     }
   };
 
-  // Soru kuyruğu ve Claude iletişimi: açılışta, proje değişince ve düzenli aralıkla yenilenir (olaylar ayrıca anında yeniler)
+  // Question queue and Claude communication: refreshed on open, on project change and at regular intervals (events also refresh instantly)
   useEffect(() => {
     refreshQuestions();
     refreshMcpActivity();
-    fetchClaudeLog().catch(() => { /* sunucu geçici olarak yanıt vermiyor olabilir */ });
-    fetchClaudeStatus().catch(() => { /* aynı */ });
+    fetchClaudeLog().catch(() => { /* the server may be temporarily unresponsive */ });
+    fetchClaudeStatus().catch(() => { /* same */ });
     const timer = setInterval(refreshQuestions, 20000);
     const mcpTimer = setInterval(refreshMcpActivity, 5000);
     return () => { clearInterval(timer); clearInterval(mcpTimer); };

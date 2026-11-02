@@ -14,7 +14,7 @@ export interface ServerInfo {
   hosted_in_claude_session: boolean;
 }
 
-/** Çalışan sunucunun kimliği (süreç, kip, kod güncel mi). Dakikada bir yoklanır; sunucu yoksa null kalır. */
+/** Identity of the running server (process, mode, whether the code is up to date). Polled once a minute; stays null if there is no server. */
 export function useServerInfo(intervalMs = 60000): ServerInfo | null {
   const [info, setInfo] = useState<ServerInfo | null>(null);
   useEffect(() => {
@@ -24,7 +24,7 @@ export function useServerInfo(intervalMs = 60000): ServerInfo | null {
         const res = await fetch(api('/api/server/info'));
         if (res.ok && !stop) setInfo(await res.json());
       } catch {
-        /* sunucu geçici olarak yanıt vermiyor olabilir; sonraki yoklamada yeniden denenir */
+        /* the server may be temporarily unresponsive; it is retried on the next poll */
       }
     };
     load();

@@ -36,7 +36,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1); // 1x, 2x, 4x
   const playTimerRef = useRef<any>(null);
 
-  // Kronolojik sıralı olaylar (en eskiden en yeniye)
+  // Chronologically ordered events (oldest to newest)
   const sortedEvents = React.useMemo(() => {
     return [...events].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
   }, [events]);
@@ -44,14 +44,14 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
   const totalSteps = sortedEvents.length;
   const currentEvent = sortedEvents[replayIndex] || sortedEvents[sortedEvents.length - 1];
 
-  // Zaman farkı hesaplama (başlangıçtan itibaren)
+  // Time difference calculation (from the start)
   const startTime = sortedEvents.length > 0 ? new Date(sortedEvents[0].timestamp).getTime() : 0;
   const currentTime = currentEvent ? new Date(currentEvent.timestamp).getTime() : 0;
   const elapsedSeconds = startTime > 0 && currentTime >= startTime 
     ? Math.round((currentTime - startTime) / 1000) 
     : 0;
 
-  // Otomatik Oynatma Mantığı
+  // Autoplay logic
   useEffect(() => {
     if (isPlaying && isReplayMode) {
       const intervalMs = Math.round(2000 / playbackSpeed);
@@ -123,9 +123,9 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
 
   return (
     <div className="w-full bg-panel border border-line rounded-panel shadow-panel px-4 py-2.5 flex flex-col gap-2.5 select-none z-20">
-      {/* Üst Satır: Kontroller & Zaman Bilgisi */}
+      {/* Top row: controls & time info */}
       <div className="flex items-center justify-between text-xs font-mono">
-        {/* Sol: Mod Değiştirici (Canlı vs Replay) */}
+        {/* Left: mode switcher (Live vs Replay) */}
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
@@ -158,7 +158,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
           </div>
         </div>
 
-        {/* Orta: Video / Player Kontrol Düğmeleri */}
+        {/* Middle: video / player control buttons */}
         <div className="flex items-center gap-2">
           <button
             onClick={handleGoToStart}
@@ -201,7 +201,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
             <SkipForward className="w-3.5 h-3.5" />
           </button>
 
-          {/* Hız Seçici */}
+          {/* Speed selector */}
           <div className="flex items-center ml-2 bg-sunk border border-line rounded-lg p-0.5 text-[10px]">
             {[1, 2, 4].map(speed => (
               <button
@@ -219,7 +219,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
           </div>
         </div>
 
-        {/* Sağ: O Anki Olayın Özet Bilgisi */}
+        {/* Right: summary of the current event */}
         {currentEvent && (
           <div className="flex items-center gap-3 text-[11px] font-mono">
             <div className="flex items-center gap-1 text-ink3">
@@ -242,11 +242,11 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
         )}
       </div>
 
-      {/* Alt Satır: Özel Tasarım Slider (Ray + Dolu Kısım + Checkpointler + Topuz) */}
+      {/* Bottom row: custom-designed slider (track + filled part + checkpoints + thumb) */}
       <div className="relative flex items-center w-full h-5 group">
-        {/* Ray (Track Background) */}
+        {/* Track (background) */}
         <div className="absolute left-0 right-0 h-2 bg-sunk rounded-full border border-line overflow-hidden">
-          {/* Dolu Kısım (Filled Progress) */}
+          {/* Filled progress */}
           <div 
             className="h-full bg-ac transition-all duration-75"
             style={{ 
@@ -255,7 +255,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
           />
         </div>
 
-        {/* Adım İşaretçileri (Timeline Checkpoints) */}
+        {/* Step markers (timeline checkpoints) */}
         <div className="absolute inset-0 pointer-events-none flex justify-between items-center px-1">
           {sortedEvents.map((evt, idx) => {
             const isBug = evt.status === 'FAILED';
@@ -281,7 +281,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
           })}
         </div>
 
-        {/* Topuz (Thumb Indicator) */}
+        {/* Thumb indicator */}
         <div
           style={{ 
             left: `${((isReplayMode ? replayIndex : totalSteps - 1) / (totalSteps - 1 || 1)) * 100}%` 
@@ -289,7 +289,7 @@ export const TimelinePlayer: React.FC<TimelinePlayerProps> = ({
           className="absolute w-4 h-4 rounded-full bg-panel border-[3px] border-ac shadow-panel transform -translate-x-1/2 pointer-events-none z-20 transition-all duration-75 group-hover:scale-110"
         />
 
-        {/* Görünmez Yerel Input (Erişilebilirlik ve Sürükleme için) */}
+        {/* Invisible native input (for accessibility and dragging) */}
         <input
           type="range"
           min={0}

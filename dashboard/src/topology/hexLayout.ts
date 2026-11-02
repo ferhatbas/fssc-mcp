@@ -2,12 +2,7 @@ import { Edge, MarkerType, Node } from '@xyflow/react';
 import { Agent, TelemetryEvent } from '../types/telemetry';
 import { PIPELINE_EDGES } from '../components/AgentMesh';
 
-/**
- * Petek (honeycomb) yerleşimi.
- * Düz-üst (flat-top) altıgenler, eksenel (axial) koordinatlar: q, r.
- * Bir takım altıgeni → ortada toplantı altıgeni, çevresinde departman altıgenleri (daire üzerinde eşit açıyla)
- * → içinde ajan altıgenleri (merkezden dışa spiral). Tüm iç altıgenler kapsayanın iç yarıçapı içinde kalır.
- */
+/**\n * Honeycomb layout.\n * Flat-top hexagons, axial coordinates: q, r.\n * A team hexagon → meeting hexagon in the middle, department hexagons around it (equal angles on a circle)\n * → agent hexagons inside (spiral from the center outward). All inner hexagons stay within the container's inner radius.\n */
 
 export interface TeamDepartment {
   id: string;
@@ -33,25 +28,25 @@ export interface Gathering {
 }
 
 export interface HoneycombOptions {
-  /** Ajan altıgeni yarıçapı (px) */
+  /** Agent hexagon radius (px) */
   size: number;
   gathering: Gathering;
-  /** Son olaylardan türetilecek ek kenarlar */
+  /** Extra edges derived from recent events */
   recentEvents?: TelemetryEvent[];
-  /** Kenar etiketini çevirir (isteğe bağlı) */
+  /** Translates the edge label (optional) */
   edgeLabel?: (label: string) => string;
 }
 
 const SQRT3 = Math.sqrt(3);
-/** Düz-üst altıgende iç yarıçap / dış yarıçap oranı */
+/** Ratio of inner radius to outer radius in a flat-top hexagon */
 const INRADIUS = SQRT3 / 2;
 
-/** Eksenel → piksel (düz-üst altıgen) */
+/** Axial → pixel (flat-top hexagon) */
 export function axialToPixel(q: number, r: number, size: number): { x: number; y: number } {
   return { x: size * 1.5 * q, y: size * SQRT3 * (r + q / 2) };
 }
 
-/** n hücreyi merkezden dışa doğru halkalar hâlinde döşer (spiral). Her halka (0, -halka) köşesinden başlar. */
+/** Lays n cells out in rings from the center outward (spiral). Each ring starts at the (0, -ring) corner. */
 export function spiralRing(n: number): { q: number; r: number }[] {
   const out: { q: number; r: number }[] = [];
   if (n <= 0) return out;
@@ -59,7 +54,7 @@ export function spiralRing(n: number): { q: number; r: number }[] {
   const dirs = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
   let ring = 1;
   while (out.length < n) {
-    let q = 0, r = -ring; // halkanın başlangıç köşesi (dirs[4] yönünde)
+    let q = 0, r = -ring; // the ring's starting corner (in direction dirs[4])
     for (let side = 0; side < 6 && out.length < n; side++) {
       for (let step = 0; step < ring && out.length < n; step++) {
         out.push({ q, r });
@@ -74,33 +69,29 @@ export function spiralRing(n: number): { q: number; r: number }[] {
 
 export const HEX_CLIP = 'polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%)';
 
-/** Düz-üst altıgen düğümü: merkez (cx, cy) ve dış yarıçap R → React Flow konum/boyut */
+/** Flat-top hexagon node: center (cx, cy) and outer radius R → React Flow position/size */
 function hexBox(cx: number, cy: number, R: number) {
-  // width/height üst düzeyde: kontrolsüz düğümlerde React Flow ölçümü kullanıcı nesnesine yazmaz; MiniMap bunlara bakar
+  // width/height at top level: for uncontrolled nodes React Flow does not write its measurement to the user object; MiniMap looks at these
   return { position: { x: cx - R, y: cy - R * INRADIUS }, width: R * 2, height: R * SQRT3, style: { width: R * 2, height: R * SQRT3 } };
 }
 
-/**
- * Takımlardan React Flow düğüm/kenar listesini üretir.
- * Düğüm türleri: teamHex (grup), deptHex (dekoratif grup, takımın çocuğu), meetingHex (takımın çocuğu),
- * agentHex (takımın çocuğu; departman konumu + hücre konumu; toplanma sırasında toplantı altıgenine kayar).
- */
+/**\n * Builds the React Flow node/edge list from the teams.\n * Node types: teamHex (group), deptHex (decorative group, child of the team), meetingHex (child of the team),\n * agentHex (child of the team; department position + cell position; slides to the meeting hexagon during assembly).\n */
 export function buildHoneycomb(teams: Team[], agents: Agent[], opts: HoneycombOptions): { nodes: Node[]; edges: Edge[] } {
   const { size, gathering } = opts;
   const agentsById = new Map(agents.map(a => [a.id, a]));
   const nodes: Node[] = [];
   const agentNodeIds = new Set<string>();
   const teamGap = size * 2;
-  const cellPitch = size * 1.12; // ajan altıgenleri arasında ince boşluk (kenarlıklar üst üste binmesin)
-  const meetingR = size * 2.8;  // 5 katılımcıya kadar koltuk rahat sığar
-  const labelRoom = size * 0.6; // departman etiketi için üstte pay
+  const cellPitch = size * 1.12; // thin gap between agent hexagons (so the borders do not overlap)
+  const meetingR = size * 2.8;  // seats fit comfortably up to 5 participants
+  const labelRoom = size * 0.6; // margin at the top for the department label
   let teamX = 0;
 
   for (const team of teams) {
     const depts = team.departments.filter(d => d.agent_ids.length > 0 || !team.read_only);
 
-    // Departman kümeleri: hücreler spiral, küme merkezi = hücrelerin ağırlık merkezi;
-    // departman yarıçapı tüm ajan altıgenlerini (etiket payıyla) iç yarıçap içinde tutar.
+    // Department clusters: cells are a spiral, cluster center = centroid of the cells;
+    // the department radius keeps all agent hexagons (with the label margin) within the inner radius.
     const clusters = depts.map(d => {
       const n = Math.max(1, d.agent_ids.length);
       const raw = spiralRing(n).map(c => axialToPixel(c.q, c.r, cellPitch));
@@ -112,22 +103,22 @@ export function buildHoneycomb(teams: Team[], agents: Agent[], opts: HoneycombOp
     });
     const maxDeptR = clusters.length ? Math.max(...clusters.map(c => c.R)) : size * 2;
 
-    // Departmanlar toplantı altıgeni etrafında dairede; komşular ve toplantı odası çakışmaz
+    // Departments in a circle around the meeting hexagon; neighbors and the meeting room do not collide
     const n = clusters.length;
     const gap = size * 0.7;
     const minByNeighbors = n > 1 ? (2 * maxDeptR + gap) / (2 * Math.sin(Math.PI / n)) : 0;
     const orbit = Math.max(meetingR + maxDeptR + gap, minByNeighbors);
     const centers = clusters.map((_, i) => {
-      const ang = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2; // ilk departman üstte
+      const ang = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2; // the first department is on top
       return { x: Math.cos(ang) * orbit, y: Math.sin(ang) * orbit };
     });
 
-    // Takım sınırları (takım-yerel koordinat: toplantı odası merkezde)
+    // Team bounds (team-local coordinates: meeting room in the center)
     const extent = n ? orbit + maxDeptR : meetingR;
-    const pad = size * 1.3; // takım etiketi + kesik köşeler için pay
+    const pad = size * 1.3; // margin for the team label + cut corners
     const half = extent + pad;
     const teamW = half * 2, teamH = half * 2;
-    const off = half; // yerel (0,0) → takım kutusunun merkezi
+    const off = half; // local (0,0) → center of the team box
 
     nodes.push({
       id: team.id,
@@ -142,7 +133,7 @@ export function buildHoneycomb(teams: Team[], agents: Agent[], opts: HoneycombOp
       zIndex: 0,
     });
 
-    // Toplantı altıgeni
+    // Meeting hexagon
     nodes.push({
       id: `${team.id}:meeting`,
       type: 'meetingHex',
@@ -154,7 +145,7 @@ export function buildHoneycomb(teams: Team[], agents: Agent[], opts: HoneycombOp
       zIndex: 1,
     });
 
-    // Departman altıgenleri + ajanlar
+    // Department hexagons + agents
     clusters.forEach((c, i) => {
       const center = { x: centers[i].x + off, y: centers[i].y + off };
       nodes.push({
@@ -173,11 +164,11 @@ export function buildHoneycomb(teams: Team[], agents: Agent[], opts: HoneycombOp
         const agent = agentsById.get(aid);
         const nodeId = team.read_only ? `${team.id}:${aid}` : aid;
         agentNodeIds.add(nodeId);
-        // Etiket üstte olduğundan ajan kümesini bir miktar aşağı kaydır
+        // Since the label is at the top, shift the agent cluster down a bit
         let cx = center.x + p.x, cy = center.y + p.y + labelRoom * 0.5;
         const gathered = gathering.active && !team.read_only && gathering.participants.includes(aid);
         if (gathered) {
-          // Toplantı altıgeninde koltuk düzeni (katılımcı sırasına göre daire, iç yarıçap içinde)
+          // Seat layout in the meeting hexagon (circle by participant order, within the inner radius)
           const idx = gathering.participants.indexOf(aid);
           const m = Math.max(1, gathering.participants.length);
           const ang = (idx / m) * Math.PI * 2 - Math.PI / 2;
@@ -201,7 +192,7 @@ export function buildHoneycomb(teams: Team[], agents: Agent[], opts: HoneycombOp
     teamX += teamW + teamGap;
   }
 
-  // Kenarlar: sabit pipeline kenarları (etiketli) + son olaylardan türetilen kenarlar (etiketsiz, ince)
+  // Edges: fixed pipeline edges (labeled) + edges derived from recent events (unlabeled, thin)
   const edges: Edge[] = [];
   const edgeKeys = new Set<string>();
   const addEdge = (id: string, source: string, target: string, label: string, opts2: { color?: string; dashed?: boolean; animated?: boolean; thin?: boolean } = {}) => {

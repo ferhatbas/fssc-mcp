@@ -1,12 +1,12 @@
 """
-Proje Bazlı .fs-workspace ve Ajan Markdown (Prompt/Hafıza) Yönetim Modülü.
-Her projenin kendi kök dizininde izole çalışma alanı oluşturur:
-- .fs-workspace/agents/<agent_id>.md (Aktif Prompt ve Kurallar)
-- .fs-workspace/agents/history/<agent_id>/ (Git-Tree Versiyon Snapshot'ları ve versions.json)
-- .fs-workspace/jira_issues.json (Proje Görevleri/Ticketları)
-- .fs-workspace/tasks.json (Kanban Görevleri)
-- .fs-workspace/specs/specs.json (Müşteri Şartname ve Görüşme Notları)
-- .fs-workspace/settings.json (Proje Ayarları ve Durum)
+Project-based .fs-workspace and Agent Markdown (Prompt/Memory) management module.
+Creates an isolated workspace in each project's own root directory:
+- .fs-workspace/agents/<agent_id>.md (active prompt and rules)
+- .fs-workspace/agents/history/<agent_id>/ (Git-tree version snapshots and versions.json)
+- .fs-workspace/jira_issues.json (project tasks/tickets)
+- .fs-workspace/tasks.json (Kanban tasks)
+- .fs-workspace/specs/specs.json (customer specs and meeting notes)
+- .fs-workspace/settings.json (project settings and state)
 """
 
 import os
@@ -38,17 +38,17 @@ ROLE_TO_PROMPT_MAP = {
     "SCM": "scm.md",
 }
 
-# Kanonik prompt dili; istenen dilde dosya yoksa buna düşülür
+# Canonical prompt language; falls back to it if there is no file in the requested language
 FALLBACK_PROMPT_LANG = "tr"
 
 
 def get_workspace_dir(project_path: str) -> str:
-    """Projenin .fs-workspace kök dizin yolunu döner."""
+    """Returns the path of the project's .fs-workspace root directory."""
     return os.path.join(os.path.abspath(project_path), ".fs-workspace")
 
 
 def ensure_fs_workspace(project_path: str) -> str:
-    """Proje kök dizininde .fs-workspace yapısını garanti eder ve oluşturur."""
+    """Ensures and creates the .fs-workspace structure in the project root directory."""
     ws_dir = get_workspace_dir(project_path)
     agents_dir = os.path.join(ws_dir, "agents")
     history_dir = os.path.join(agents_dir, "history")
@@ -63,33 +63,33 @@ def ensure_fs_workspace(project_path: str) -> str:
 
 DEFAULT_PROMPT_LANG = os.environ.get("AGY_PROMPT_LANG", "tr")
 
-# Ajan istem kopyasının projeye özgü bölümü: başlık proje diline göre yazılır, ama bölüm ARANIRKEN her dildeki biçimi kabul edilir
-# (proje dili sonradan değişse de mevcut kopyadaki bölüm bulunur).
+# The project-specific section of the agent prompt copy: the heading is written in the project language, but when SEARCHING for the section the form in every language is accepted
+# (so the section in an existing copy is found even if the project language changes later).
 _LEARN_PREFIX = N_("## 🧠 Öğrenilen Dersler")
 
 
 def _learn_index(text: str) -> int:
-    """Öğrenilen Dersler bölümünün (herhangi bir dildeki başlığıyla) ilk konumu; yoksa -1."""
+    """First position of the Lessons Learned section (with its heading in any language); -1 if absent."""
     found = [i for i in (text.find(v) for v in I18N.variants(_LEARN_PREFIX)) if i != -1]
     return min(found) if found else -1
 
 
 def get_standard_prompt_path(role: str, lang: Optional[str] = None) -> str:
-    """Role karşılık gelen global standart prompt dosyasının yolunu döner (örn: agents/prompts/tr/pm.md)."""
+    """Returns the path of the global standard prompt file for the role (e.g. agents/prompts/tr/pm.md)."""
     filename = ROLE_TO_PROMPT_MAP.get(role.upper(), "developer.md")
     target_lang = lang or DEFAULT_PROMPT_LANG
 
-    # 1. Öncelik: İstenen dil klasörü (agents/prompts/tr/pm.md veya agents/prompts/en/pm.md)
+    # Priority 1: requested language folder (agents/prompts/tr/pm.md or agents/prompts/en/pm.md)
     lang_path = os.path.join(GLOBAL_PROMPTS_DIR, target_lang, filename)
     if os.path.isfile(lang_path):
         return lang_path
 
-    # 2. Öncelik: Kanonik dil klasörü (tr/)
+    # Priority 2: canonical language folder (tr/)
     fallback_path = os.path.join(GLOBAL_PROMPTS_DIR, FALLBACK_PROMPT_LANG, filename)
     if os.path.isfile(fallback_path):
         return fallback_path
 
-    # 3. Öncelik: Kök klasör (eski yerleşim)
+    # Priority 3: root folder (old layout)
     root_path = os.path.join(GLOBAL_PROMPTS_DIR, filename)
     if os.path.isfile(root_path):
         return root_path
@@ -98,7 +98,7 @@ def get_standard_prompt_path(role: str, lang: Optional[str] = None) -> str:
 
 
 def get_standard_prompt_content(role: str, lang: Optional[str] = None) -> str:
-    """Global standart prompt içeriğini okur."""
+    """Reads the global standard prompt content."""
     path = get_standard_prompt_path(role, lang=lang)
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as f:
@@ -114,7 +114,7 @@ Bu ajan {role} rolünde görev yapmaktadır.
 
 
 def _get_history_info(project_path: str, agent_id: str) -> tuple[str, List[Dict[str, Any]]]:
-    """Ajanın versiyon geçmişi klasörünü ve versions.json listesini döner."""
+    """Returns the agent's version history folder and the versions.json list."""
     ws_dir = ensure_fs_workspace(project_path)
     agent_hist_dir = os.path.join(ws_dir, "agents", "history", agent_id)
     os.makedirs(agent_hist_dir, exist_ok=True)
@@ -131,7 +131,7 @@ def _get_history_info(project_path: str, agent_id: str) -> tuple[str, List[Dict[
 
 
 def _project_language(project_path: str) -> str:
-    """Projenin `.fs-workspace/settings.json` dosyasındaki `project_language` (yoksa ortam varsayılanı)."""
+    """The `project_language` in the project's `.fs-workspace/settings.json` (the environment default if absent)."""
     try:
         with open(os.path.join(project_path, ".fs-workspace", "settings.json"), "r", encoding="utf-8") as f:
             data = json.load(f) or {}
@@ -145,22 +145,22 @@ def _project_language(project_path: str) -> str:
 
 def get_agent_markdown_info(project_path: str, agent_id: str, role: str = "DEVELOPER") -> Dict[str, Any]:
     """
-    Ajanın projedeki aktif Markdown dosyasını, versiyon geçmişini ve meta bilgilerini döner.
-    Eğer henüz yoksa, global standarttan otomatik olarak kalıtıp (v1) oluşturur.
+    Returns the agent's active Markdown file in the project, its version history and metadata.
+    If it does not exist yet, it is automatically inherited from the global standard and created (v1).
     """
     ws_dir = ensure_fs_workspace(project_path)
     agent_md_path = os.path.join(ws_dir, "agents", f"{agent_id}.md")
     agent_hist_dir, versions = _get_history_info(project_path, agent_id)
 
-    # Eğer projedeki dosya henüz yoksa standarttan kalıt
+    # If the project file does not exist yet, inherit from the standard
     if not os.path.isfile(agent_md_path) or not versions:
-        project_lang = _project_language(project_path)         # proje dili (settings.project_language): kopya proje dilindeki standarttan kalıtılır
+        project_lang = _project_language(project_path)         # project language (settings.project_language): the copy is inherited from the standard in the project language
         standard_content = get_standard_prompt_content(role, lang=project_lang)
         now = datetime.now(timezone.utc).isoformat()
         learn_heading = tx("## 🧠 Öğrenilen Dersler ve Proje Tecrübeleri (Learnings & Memory)", lang=project_lang)
         learn_first = tx("- *Ajan bu projede görev yaptıkça ve kurallar eklendikçe burada yeni tecrübeler birikir.*", lang=project_lang)
 
-        # Projeye özel ön başlık ve öğrenilen tecrübeler bölümü ekle
+        # Add the project-specific front matter and the lessons-learned section
         initial_content = f"""---
 agent_id: {agent_id}
 role: {role}
@@ -178,11 +178,11 @@ project_scope: {os.path.basename(os.path.abspath(project_path))}
 {learn_heading}
 {learn_first}
 """
-        # Aktif dosyayı yaz
+        # Write the active file
         with open(agent_md_path, "w", encoding="utf-8") as f:
             f.write(initial_content)
 
-        # v1 versiyon snapshot'ını kaydet
+        # Save the v1 version snapshot
         v1_file = os.path.join(agent_hist_dir, "v1.md")
         with open(v1_file, "w", encoding="utf-8") as f:
             f.write(initial_content)
@@ -210,7 +210,7 @@ project_scope: {os.path.basename(os.path.abspath(project_path))}
         "role": role,
         "current_version": current_v,
         "active_content": active_content,
-        "versions": list(reversed(versions)),  # En yeniden en eskiye sıralı
+        "versions": list(reversed(versions)),  # Ordered from newest to oldest
         "file_path": agent_md_path,
         "parent_standard": ROLE_TO_PROMPT_MAP.get(role.upper(), "developer.md"),
         "total_versions": len(versions)
@@ -226,7 +226,7 @@ def save_agent_markdown(
     author: str = "User"
 ) -> Dict[str, Any]:
     """
-    Ajanın projedeki Markdown dosyasını günceller ve Git-Tree mantığıyla yeni bir versiyon commit'ler.
+    Updates the agent's Markdown file in the project and commits a new version with Git-tree logic.
     """
     ws_dir = ensure_fs_workspace(project_path)
     agent_md_path = os.path.join(ws_dir, "agents", f"{agent_id}.md")
@@ -237,16 +237,16 @@ def save_agent_markdown(
     now = datetime.now(timezone.utc).isoformat()
     content_hash = hashlib.md5(content.encode("utf-8")).hexdigest()[:8]
 
-    # Aktif dosyayı güncelle
+    # Update the active file
     with open(agent_md_path, "w", encoding="utf-8") as f:
         f.write(content)
 
-    # Snapshot dosyasını kaydet
+    # Save the snapshot file
     snapshot_file = os.path.join(agent_hist_dir, f"{new_version_id}.md")
     with open(snapshot_file, "w", encoding="utf-8") as f:
         f.write(content)
 
-    # Versiyon kaydını ekle
+    # Add the version record
     version_entry = {
         "version_id": new_version_id,
         "order": next_order,
@@ -272,7 +272,7 @@ def restore_agent_version(
     author: str = "User"
 ) -> Dict[str, Any]:
     """
-    Ajanın Markdown dosyasını geçmiş bir versiyona geri döndürür (Rollback) ve yeni bir restore commit'i oluşturur.
+    Rolls the agent's Markdown file back to a past version (Rollback) and creates a new restore commit.
     """
     ws_dir = ensure_fs_workspace(project_path)
     agent_hist_dir, versions = _get_history_info(project_path, agent_id)
@@ -288,7 +288,7 @@ def restore_agent_version(
     with open(snapshot_path, "r", encoding="utf-8") as f:
         restored_content = f.read()
 
-    # Yeni bir restore commit'i olarak kaydet
+    # Save as a new restore commit
     msg = tx("Geri Yükleme (Rollback): '{version}' versiyonuna dönüldü.", lang=_project_language(project_path), version=target_version_id)
     return save_agent_markdown(
         project_path=project_path,
@@ -307,14 +307,14 @@ def inherit_from_standard(
     author: str = "User"
 ) -> Dict[str, Any]:
     """
-    Ajanı global standart şablonla yeniden eşitler ve yeni bir versiyon olarak kaydeder.
+    Re-syncs the agent with the global standard template and saves it as a new version.
     """
     project_lang = _project_language(project_path)
     standard_content = get_standard_prompt_content(role, lang=project_lang)
     now = datetime.now(timezone.utc).isoformat()
     project_name = os.path.basename(os.path.abspath(project_path))
 
-    # Mevcut tecrübeleri korumaya çalış
+    # Try to keep the existing lessons
     info = get_agent_markdown_info(project_path, agent_id, role)
     current_content = info.get("active_content", "")
     learnings_section = ""
@@ -349,8 +349,8 @@ project_scope: {project_name}
 
 def promote_to_global(project_path: str, agent_id: str, role: str) -> Dict[str, Any]:
     """
-    Projedeki ajanın Markdown kurallarını ve tecrübelerini şirketin global standardına (agents/prompts/<role>.md) terfi ettirir.
-    Mevcut global şablonu backup klasöründe güvenle yedekler.
+    Promotes the agent's Markdown rules and lessons in the project to the company's global standard (agents/prompts/<role>.md).
+    Safely backs up the existing global template in the backup folder.
     """
     info = get_agent_markdown_info(project_path, agent_id, role)
     project_content = info.get("active_content", "")
@@ -358,12 +358,12 @@ def promote_to_global(project_path: str, agent_id: str, role: str) -> Dict[str, 
         raise ValueError(tx("Terfi ettirilecek ajan içeriği boş.", lang=_project_language(project_path)))
 
     standard_filename = ROLE_TO_PROMPT_MAP.get(role.upper(), f"{role.lower()}.md")
-    # Hedef: yükleyicinin okuduğu dil klasörü (agents/prompts/<lang>/), kök değil
+    # Target: the language folder the loader reads (agents/prompts/<lang>/), not the root
     lang_dir = os.path.join(GLOBAL_PROMPTS_DIR, DEFAULT_PROMPT_LANG)
     os.makedirs(lang_dir, exist_ok=True)
     target_global_path = os.path.join(lang_dir, standard_filename)
 
-    # Eski global şablonu yedekle (proje .fs-workspace'i altında; depo ağacını kirletmez)
+    # Back up the old global template (under the project's .fs-workspace; does not pollute the repo tree)
     backup_dir = os.path.join(get_workspace_dir(project_path), "promotions")
     os.makedirs(backup_dir, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -375,7 +375,7 @@ def promote_to_global(project_path: str, agent_id: str, role: str) -> Dict[str, 
         with open(backup_file, "w", encoding="utf-8") as f:
             f.write(old_global)
 
-    # Proje meta verisi (YAML ön başlık) ve proje tecrübeleri şirket standardına girmez
+    # Project metadata (YAML front matter) and project lessons do not enter the company standard
     promoted = strip_project_sections(project_content)
 
     with open(target_global_path, "w", encoding="utf-8") as f:
@@ -393,13 +393,13 @@ def promote_to_global(project_path: str, agent_id: str, role: str) -> Dict[str, 
 
 
 def strip_project_sections(content: str) -> str:
-    """Baştaki YAML ön başlığı ve '🧠 Öğrenilen Dersler' bölümünü (projeye özgü) kaldırır."""
+    """Removes the leading YAML front matter and the '🧠 Öğrenilen Dersler' section (project-specific)."""
     import re as _re
     text = _re.sub(r"\A---\r?\n.*?\r?\n---\r?\n+", "", content, count=1, flags=_re.S)
     idx = _learn_index(text)
     if idx != -1:
         text = text[:idx].rstrip()
-        # bölümden hemen önceki ayraç çizgisini de kaldır
+        # also remove the separator line just before the section
         text = _re.sub(r"\n---\s*\Z", "", text).rstrip()
     return text.rstrip() + "\n"
 
@@ -412,7 +412,7 @@ def record_agent_learning(
     task_title: str
 ) -> Optional[Dict[str, Any]]:
     """
-    Ajan görev tamamladığında edindiği tecrübeyi .fs-workspace/agents/<agent_id>.md içine otonom ekler.
+    Records, autonomously, the lesson an agent learned on completing a task into .fs-workspace/agents/<agent_id>.md.
     """
     try:
         info = get_agent_markdown_info(project_path, agent_id, role)
@@ -439,13 +439,13 @@ def record_agent_learning(
 
 
 # ---------------------------------------------------------------------------
-# Proje Genel Durumunu .fs-workspace ile Senkronize Etme
+# Syncing the project's general state with .fs-workspace
 # ---------------------------------------------------------------------------
 def build_workspace_files(project_path: str, project_data: Dict[str, Any]) -> Dict[str, str]:
     """
-    Projenin .fs-workspace dizinine yazılacak dosyaları {mutlak_yol: json_metni} olarak üretir.
-    Serileştirme çağıranın (event loop) tarafında yapılır; yazım `write_files_atomic` ile
-    bir iş parçacığında gerçekleştirilebilir.
+    Produces the files to be written to the project's .fs-workspace directory as {absolute_path: json_text}.
+    Serialization happens on the caller's side (event loop); the write can be done with `write_files_atomic`
+    in a thread.
     """
     ws_dir = ensure_fs_workspace(project_path)
     settings = {
@@ -462,7 +462,7 @@ def build_workspace_files(project_path: str, project_data: Dict[str, Any]) -> Di
             "temperature": 0.2,
             "max_tokens": 8192
         }),
-        # Motor / onay modu / hız (Faz B-C ayarları)
+        # Engine / approval mode / pace (Phase B-C settings)
         "settings": project_data.get("settings", {}),
     }
     files = {
@@ -477,7 +477,7 @@ def build_workspace_files(project_path: str, project_data: Dict[str, Any]) -> Di
         files[os.path.join(ws_dir, "sprint_state.json")] = json.dumps(project_data["sprint_state"], ensure_ascii=False, indent=2)
     ver = (project_data.get("settings") or {}).get("verification")
     if isinstance(ver, dict) and ver:
-        # Mimar/DevOps'un önerdiği çalıştırma ve doğrulama komutları: git'e giren yedek (settings.json makine durumudur ve sıfırlanabilir)
+        # Run and verification commands proposed by the architect/DevOps: a backup that goes into git (settings.json is machine state and can be reset)
         files[os.path.join(ws_dir, "verification.json")] = json.dumps(ver, ensure_ascii=False, indent=2)
     if project_data.get("deliberation"):
         files[os.path.join(ws_dir, "deliberations.json")] = json.dumps(project_data["deliberation"], ensure_ascii=False, indent=2)
@@ -491,8 +491,8 @@ SHRINK_GUARD_RATIO = 0.2
 
 
 def _keep_if_shrunk(path: str, new_size: int) -> None:
-    """Dolu bir dosya çok küçük (varsayılan/boş) içerikle ezilecekse eskisini `<dosya>.shrunk.bak` olarak sakla
-    (registry yeniden oluşunca boş durum çalışma klasörünü ezmişti; geri dönüş yolu kalsın). Yazımı engellemez."""
+    """If a non-empty file is about to be overwritten with very small (default/empty) content, keep the old one as `<dosya>.shrunk.bak`
+    (when the registry was recreated the empty state overwrote the work folder; leave a way back). Does not block the write."""
     try:
         old_size = os.path.getsize(path)
         if old_size >= SHRINK_GUARD_MIN_BYTES and new_size < old_size * SHRINK_GUARD_RATIO:
@@ -502,8 +502,8 @@ def _keep_if_shrunk(path: str, new_size: int) -> None:
 
 
 def write_files_atomic(files: Dict[str, str], backup: Optional[set] = None) -> None:
-    """Her dosyayı önce `.tmp` olarak yazıp `os.replace` ile atomik değiştirir (yarım dosya kalmaz).
-    `backup` içindeki yollar için önceki sağlam dosya `.bak` olarak saklanır (G3: bozuk kayıt dosyasından kurtarma)."""
+    """Writes each file first as `.tmp` and replaces atomically with `os.replace` (no half file is left).
+    `backup` paths keep the previous good file as `.bak` (G3: recovery from a corrupt record file)."""
     for path, content in files.items():
         directory = os.path.dirname(os.path.abspath(path))
         os.makedirs(directory, exist_ok=True)
@@ -520,7 +520,7 @@ def write_files_atomic(files: Dict[str, str], backup: Optional[set] = None) -> N
 
 
 def sync_project_to_workspace(project_path: str, project_data: Dict[str, Any]):
-    """Tüm Jira görevlerini, şartnameleri ve ayarları projenin .fs-workspace dizinine senkron kaydeder."""
+    """Saves all Jira tasks, specs and settings synchronously to the project's .fs-workspace directory."""
     try:
         write_files_atomic(build_workspace_files(project_path, project_data))
     except Exception:
@@ -528,7 +528,7 @@ def sync_project_to_workspace(project_path: str, project_data: Dict[str, Any]):
 
 
 def load_project_from_workspace(project_path: str) -> Optional[Dict[str, Any]]:
-    """Eğer projenin .fs-workspace dizini varsa oradaki güncel verileri okur."""
+    """Reads the current data from the project's .fs-workspace directory, if it exists."""
     try:
         ws_dir = get_workspace_dir(project_path)
         if not os.path.isdir(ws_dir):
@@ -554,13 +554,13 @@ def load_project_from_workspace(project_path: str) -> Optional[Dict[str, Any]]:
             with open(specs_file, "r", encoding="utf-8") as f:
                 result["uploaded_specs"] = json.load(f)
 
-        # Soru kuyruğu (F4)
+        # Question queue (F4)
         questions_file = os.path.join(ws_dir, "questions.json")
         if os.path.isfile(questions_file):
             with open(questions_file, "r", encoding="utf-8") as f:
                 result["question_store"] = json.load(f)
 
-        # Sprint durumu (F3)
+        # Sprint state (F3)
         sprint_file = os.path.join(ws_dir, "sprint_state.json")
         if os.path.isfile(sprint_file):
             with open(sprint_file, "r", encoding="utf-8") as f:
@@ -571,7 +571,7 @@ def load_project_from_workspace(project_path: str) -> Optional[Dict[str, Any]]:
             with open(ver_file, "r", encoding="utf-8") as fh:
                 result["verification"] = json.load(fh)
 
-        # Koşu geçmişi ve müzakere oturumları
+        # Run history and deliberation sessions
         for key, fname in (("runs", "runs.json"), ("deliberation", "deliberations.json")):
             p = os.path.join(ws_dir, fname)
             if os.path.isfile(p):

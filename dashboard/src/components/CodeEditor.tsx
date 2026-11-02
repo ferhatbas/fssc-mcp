@@ -20,7 +20,7 @@ import { go } from '@codemirror/lang-go';
 import { cpp } from '@codemirror/lang-cpp';
 import { php } from '@codemirror/lang-php';
 
-/** Salt okunur kod editörü (CodeMirror 6): satır numarası, sözdizimi renkleri, katlama, arama (Ctrl+F), parantez eşleme. Renkler panonun tema değişkenlerinden gelir. */
+/** Read-only code editor (CodeMirror 6): line numbers, syntax colors, folding, search (Ctrl+F), bracket matching. Colors come from the dashboard's theme variables. */
 const languageFor = (path: string): Extension[] => {
   const name = (path.split('/').pop() || '').toLowerCase();
   const ext = name.includes('.') ? name.split('.').pop() || '' : '';

@@ -6,11 +6,11 @@ import { Agent, AgentHealth, AgentTemplateInfo } from '../types/telemetry';
 import { agentScope } from './AgentCapabilityFields';
 import { useI18n } from '../i18n';
 
-/** G6: şablon kütüphanesi, ajan paketi içe/dışa aktarma, şirket geneline terfi, proje farkını geri alma ve ajan sağlığı. */
+/** G6: template library, agent bundle import/export, promotion to company-wide, reverting the project diff, and agent health. */
 interface Props {
-  /** Düzenlenen ajan (yeni ajan eklenirken yok). */
+  /** The agent being edited (absent when adding a new agent). */
   agent?: Agent | null;
-  /** Sunucuda değişiklik yapıldı (liste WebSocket olayıyla da yenilenir; bu, ek bir güvence). */
+  /** A change was made on the server (the list also refreshes via the WebSocket event; this is an extra safeguard). */
   onChanged?: () => void;
 }
 

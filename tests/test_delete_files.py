@@ -1,4 +1,4 @@
-"""Teslimde `payload.delete[]`: yalnızca var olan dosyalar silinir; korunan/yönetim yolları ve klasörler reddedilir."""
+"""`payload.delete[]` in a delivery: only existing files are deleted; protected/management paths and folders are rejected."""
 import pytest
 
 from server.llm.parsing import StepOutputError

@@ -4,7 +4,7 @@ import { api } from '../config';
 import { E2EScenario } from '../types/telemetry';
 import { useI18n } from '../i18n';
 
-/** G7: E2E senaryo editörü (`e2e/scenarios/*.json`). Senaryo kod değildir; sıralı adımlardır ve sunucunun E2E_TESTER'ı aynı dosyayı koşar. */
+/** G7: E2E scenario editor (`e2e/scenarios/*.json`). A scenario is not code; it is a sequence of steps, and the server's E2E_TESTER runs the same file. */
 interface Props {
   scenarios: E2EScenario[];
   onChanged: () => void;

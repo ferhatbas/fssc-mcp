@@ -1,9 +1,9 @@
 """
-ProxyRunsApi — stdio MCP süreci ile ayrı çalışan web sunucusu arasında köprü.
+ProxyRunsApi - bridge between the stdio MCP process and the separately running web server.
 
-`python -m server.main --mode stdio` başlatıldığında port zaten bir `--mode web` süreci tarafından
-kullanılıyorsa, bu süreçte ikinci bir TelemetryHub oluşur ve dashboard koşuyu göremez. Bu sınıf,
-MCP araç çağrılarını REST ikizlerine (httpx) yönlendirerek tek bir hub üzerinde çalışılmasını sağlar.
+When `python -m server.main --mode stdio` starts and the port is already used by a `--mode web` process,
+a second TelemetryHub would be created in this process and the dashboard could not see the run. This class
+forwards MCP tool calls to their REST twins (httpx) so that a single hub is used.
 """
 
 from __future__ import annotations
@@ -15,9 +15,9 @@ from .errors import RunsApiError
 
 class ProxyRunsApi:
     def __init__(self, base_url: str, timeout_s: float = 900.0):
-        import httpx  # lazy: yalnızca proxy modunda gerekli
+        import httpx  # lazy: needed only in proxy mode
 
-        # G3: teslim doğrulaması (kurulum/test) 300-600 sn sürebilir; okuma zaman aşımı bunun üstünde, bağlantı 10 sn
+        # G3: delivery verification (install/test) can take 300-600 s; the read timeout is above that, the connect timeout 10 s
         self.base_url = base_url.rstrip("/")
         self._client = httpx.AsyncClient(base_url=self.base_url, timeout=httpx.Timeout(timeout_s, connect=10.0))
 
@@ -29,7 +29,7 @@ class ProxyRunsApi:
             data = {"error": resp.text}
         if not isinstance(data, dict):
             data = {"result": data}
-        # İdempotent başlatma: sunucu 409 + mevcut koşu döndürür; bu bir hata değil, aynı koşudur
+        # Idempotent start: the server returns 409 + the existing run; this is not an error, it is the same run
         if resp.status_code == 409 and data.get("run"):
             return data
         if resp.status_code >= 400:

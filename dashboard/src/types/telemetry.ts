@@ -16,7 +16,7 @@ export type AgentRole =
 
 export type AgentStatus = 'IDLE' | 'WORKING' | 'BUG_FIX' | 'COMPLETED' | 'ERROR' | 'PENDING_ACTION';
 
-/** Koşunun gerçek durumundan türetilen "şimdi sıra kimde" (GET /api/mcp/activity). */
+/** "Whose turn is it now", derived from the run's real state (GET /api/mcp/activity). */
 export interface McpTurn {
   who: 'claude' | 'claude_wait' | 'manager' | 'server' | 'idle';
   label: string;
@@ -66,15 +66,15 @@ export interface Agent {
   current_dialogue?: string;
   current_thinking?: string;
   current_what_doing?: string;
-  /** Yalnızca arayüzde: koşunun gerçek durumuna göre kartın rolü (claude = Claude şu an üretiyor, manager = sıra yöneticide, waiting = Claude'dan çağrı bekleniyor). */
+  /** UI only: the card's role according to the run's real state (claude = Claude is generating now, manager = the manager's turn, waiting = waiting for a call from Claude). */
   live_role?: 'claude' | 'manager' | 'waiting';
-  /** G6 ajan tanımı (server/agent_registry.py): devralınan temel rol, görev yetenekleri (iş türleri), odak sözcükleri, profil, projede etkin mi. */
+  /** G6 agent definition (server/agent_registry.py): inherited base role, task capabilities (work types), focus words, profile, whether it is enabled in the project. */
   role_base?: string;
   capabilities?: string[];
   focus?: string[];
   profile?: AgentProfile;
   active?: boolean;
-  /** core = çekirdek rol, project = yalnızca bu proje, global = şirket geneli tanımdan gelir (`overrides` projeye özgü fark). */
+  /** core = core role, project = this project only, global = comes from the company-wide definition (`overrides` is the project-specific delta). */
   scope?: 'core' | 'project' | 'global';
   inherits?: string;
   overrides?: Record<string, unknown>;
@@ -208,16 +208,16 @@ export interface JiraIssue {
   audit_trail?: TaskAuditEntry[];
   created_at: string;
   updated_at: string;
-  /** Mimarın backlog'undan / PO iyileştirmesinden türeyen görev */
+  /** Task derived from the architect's backlog / PO improvement */
   kind?: 'task' | string;
   task_key?: string;
   depends_on?: string[];
   files_hint?: string[];
   run_id?: string;
-  /** Sprint kipi: maddenin alındığı sprint, yöneticinin sabitlediği sprint ve backlog sırası */
+  /** Sprint mode: the sprint the item was taken into, the sprint pinned by the manager, and the backlog order */
   sprint?: number | null;
   planned_sprint?: number | null;
-  /** Yönetici öncelik şeridi: 'now' = önce yap (çalışan koşuda hemen), 'next_sprint' = sıradaki sprintin başı */
+  /** Manager priority lane: 'now' = do first (immediately in a running run), 'next_sprint' = start of the next sprint */
   expedite?: 'now' | 'next_sprint' | null;
   manual_rank?: number | null;
   /** G5 Jira+ */
@@ -280,7 +280,7 @@ export interface TelemetryEvent {
   thinking?: string;
   what_doing?: string;
   what_next?: string;
-  /** Projeler arası mesajlarda dolar */
+  /** Dollars in cross-project messages */
   from_project?: string;
   to_project?: string;
 }
@@ -309,7 +309,7 @@ export interface TestUserProfile {
   name: string;
   target_url: string;
   username: string;
-  /** Sunucu düz metin şifreyi göndermez; yalnızca kaydederken doldurulur */
+  /** The server does not send the plain-text password; it is filled in only when saving */
   password?: string;
   has_password?: boolean;
   role: string;
@@ -341,11 +341,11 @@ export interface StepApprovalInfo {
   tokens_used: number;
   timestamp: string;
   is_last_step?: boolean;
-  /** Sunucunun bu adım için ürettiği onay token'ı (approve-step isteğinde geri gönderilir). */
+  /** The approval token the server generated for this step (sent back in the approve-step request). */
   approval_token?: string;
-  /** Adımın ait olduğu pipeline koşusu. */
+  /** The pipeline run the step belongs to. */
   run_id?: string;
-  /** 'decisions' ise bu bir teknoloji kararları kapısıdır (adım çıktısı değil); 'task'/'fix' dinamik adımlardır */
+  /** If 'decisions', this is a technology decisions gate (not step output); 'task'/'fix' are dynamic steps */
   kind?: 'step' | 'decisions' | 'phase' | 'task' | 'fix';
   questions?: TechQuestion[];
   fix_round?: number;
@@ -355,11 +355,11 @@ export interface StepApprovalInfo {
   commit?: string | null;
   fix_requested?: boolean;
   inserted_steps?: number;
-  /** Tasarım konsepti turu: yöneticinin seçeceği konseptler (içerik önizleme içindir). */
+  /** Design concept round: concepts for the manager to choose from (the content is for preview). */
   concepts?: Array<{ id: string; title: string; summary: string; file: string; content: string }>;
-  /** Onaydan önce okunması gereken eksikler (ör. tasarım teslimi eksik kaldı). */
+  /** Gaps that must be read before approval (e.g. the design delivery was left incomplete). */
   warnings?: string[];
-  /** Bu adımın revize geçmişi: her istek, istendiği andaki önceki teslimin özeti ve dosyalarıyla. */
+  /** Revision history of this step: each request, with the summary and files of the previous delivery at the time it was requested. */
   revisions?: Array<{ id: string; n: number; at?: string; comment: string; prev_summary?: string; prev_files?: string[]; prev_at?: string | null; reset?: boolean }>;
 }
 
@@ -395,13 +395,13 @@ export interface LLMModelConfig {
 
 
 // ---------------------------------------------------------------------------
-// Pipeline Koşuları (Faz B) — motor bağımsız koşu kaydı
+// Pipeline Runs (Phase B) — engine-independent run record
 // ---------------------------------------------------------------------------
 export type ExecutionEngine = 'mcp_client' | 'template';
 export type RunStatus = 'QUEUED' | 'ACTIVE' | 'WAITING_APPROVAL' | 'COMPLETED' | 'CANCELLED' | 'ABANDONED' | 'FAILED';
 export type StepRecordStatus = 'PENDING' | 'ACTIVE' | 'WAITING_APPROVAL' | 'DONE' | 'REJECTED' | 'FAILED' | 'SKIPPED';
 
-/** Adım türü: 1-10 fazı, mimarın backlog görevi ya da doğrulama sonrası düzeltme turu */
+/** Step type: phases 1-10, the architect's backlog task, or a fix round after verification */
 export type StepKind = 'phase' | 'task' | 'fix';
 
 export interface VerificationResult {
@@ -411,7 +411,7 @@ export interface VerificationResult {
   duration_ms?: number;
   cmd?: string;
   output?: string;
-  /** Komutun TAM çıktısı (proje köküne göreli dosya yolu; bellekteki `output` kırpılmış olabilir) */
+  /** FULL output of the command (file path relative to the project root; the in-memory `output` may be truncated) */
   log_file?: string | null;
   tests?: TestCounts | null;
 }
@@ -424,15 +424,15 @@ export interface TestCounts {
   skipped: number;
 }
 
-/** Sunucu tarafı doğrulama özeti (sözdizimi → kurulum → lint → build → test) */
+/** Server-side verification summary (syntax → setup → lint → build → test) */
 export interface VerificationSummary {
   status: 'PASSED' | 'FAILED' | 'SKIPPED' | string;
   summary: string;
   failed_step?: string | null;
   results: VerificationResult[];
-  /** junit sayıları (test komutu koştuysa) */
+  /** junit counts (if the test command ran) */
   tests?: TestCounts | null;
-  /** junit'ten ad ad başarısız testler */
+  /** failed tests by name, from junit */
   failed_tests?: { id: string; message?: string }[];
   isolation?: 'venv' | 'host' | string;
 }
@@ -461,7 +461,7 @@ export interface StepRecord {
   commit?: string | null;
 }
 
-/** Sprint/toplantı ve teknoloji gereksinimi soru kuyruğundaki bir soru (GET /api/questions). */
+/** A question in the sprint/meeting and technology requirement question queue (GET /api/questions). */
 export interface QueueQuestion {
   id: string;
   category: 'TECHNOLOGY' | 'EXTERNAL_ACTION' | 'SCOPE' | 'DESIGN' | string;
@@ -480,7 +480,7 @@ export interface QueueQuestion {
   source?: string;
 }
 
-/** Yöneticinin dashboard'dan bıraktığı not ya da revize isteği (bir sonraki adımın bağlamına girer). */
+/** A note or revision request the manager left from the dashboard (goes into the next step's context). */
 export interface ManagerNote {
   id: string;
   kind: 'note' | 'revise';
@@ -488,19 +488,19 @@ export interface ManagerNote {
   urgent: boolean;
   created_at: string;
   for_step?: number | null;
-  /** Notun iletildiği adım; null ise henüz hiçbir adıma verilmedi. */
+  /** The step the note was delivered to; if null, it has not been given to any step yet. */
   delivered_step?: number | null;
   delivered_at?: string | null;
-  /** Ajanın nota cevabı (`payload.manager_replies`). */
+  /** The agent's reply to the note (`payload.manager_replies`). */
   reply?: { answer: string; by: string; step: number; at: string } | null;
-  /** İletildiği adımda cevap verilmedi. */
+  /** No reply was given in the step it was delivered to. */
   unanswered?: boolean;
 }
 
 export type RunOutcome = 'success' | 'with_failures';
 
 export interface PipelineRun {
-  /** G1: COMPLETED koşuda hatalı (FAILED) adım sayısı ve sonuç (`with_failures` = tamamlandı ama kanıtsız/başarısız adımlar var) */
+  /** G1: number of failed (FAILED) steps in a COMPLETED run and the outcome (`with_failures` = completed but with steps lacking evidence/failed) */
   failed_steps?: number;
   outcome?: RunOutcome | null;
   run_id: string;
@@ -531,7 +531,7 @@ export interface PipelineRun {
   progress: { done: number; total: number; current_order: number | null; current_index?: number | null; tasks?: number; fixes?: number };
 }
 
-/** Doğrulama / çalıştırma komutları (mimar ve DevOps önerir, kullanıcı düzenler) */
+/** Verification / run commands (proposed by the architect and DevOps, edited by the user) */
 export interface VerificationCommands {
   install?: string;
   test?: string;
@@ -544,7 +544,7 @@ export interface VerificationCommands {
 
 export interface EngineSettings {
   execution_engine: ExecutionEngine;
-  /** 'client': koşuyu bir MCP istemcisi çeker (Claude Desktop, Muse Code…); 'api': sunucu içi sürücü model API'siyle üretir (anahtar MODEL_API_KEY ortam değişkeninde) */
+  /** 'client': an MCP client pulls the run (Claude Desktop, Muse Code…); 'api': the in-server driver generates via the model API (key in the MODEL_API_KEY environment variable) */
   api_token_budget?: number;
   api_reasoning_effort?: '' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
   execution_driver?: 'client' | 'api';
@@ -554,7 +554,7 @@ export interface EngineSettings {
   pacing: 'instant' | 'natural';
   e2e_target_url?: string;
   tech_decisions?: TechDecisions | null;
-  /** Tam yaşam döngüsü ayarları */
+  /** Full lifecycle settings */
   auto_backlog?: boolean;
   auto_verify?: boolean;
   auto_commit?: boolean;
@@ -564,7 +564,7 @@ export interface EngineSettings {
   verification?: VerificationCommands;
 }
 
-/** Teknoloji kararları kapısı (server/decisions.py) */
+/** Technology decisions gate (server/decisions.py) */
 export interface TechQuestion {
   id: string;
   question: string;
@@ -618,11 +618,11 @@ export interface LiveThinking {
 }
 
 // ---------------------------------------------------------------------------
-// G2: Claude köprüsü — tam etkileşim günlüğü, başsız oturum, transkript aynası
+// G2: Claude bridge — full interaction log, headless session, transcript mirror
 // ---------------------------------------------------------------------------
 export type ClaudeLogDirection = 'to_claude' | 'to_server' | 'manager' | 'client' | 'server';
 
-/** İki yönlü etkileşim kaydı (liste görünümünde gövdeler kırpılmıştır; tam gövde /api/claude/log/{id}) */
+/** Two-way interaction record (bodies are truncated in the list view; full body at /api/claude/log/{id}) */
 export interface ClaudeLogEntry {
   id: string;
   ts: string;
@@ -680,7 +680,7 @@ export interface ClaudeBridgeConfig {
   extra_args: string;
   transcripts_dir: string;
   auto_watch: boolean;
-  /** G3: iş varken sunucu kendisi başsız Claude oturumu açar (Desktop zamanlanmış görevinin sunucu tarafı karşılığı) */
+  /** G3: when there is work, the server itself opens a headless Claude session (the server-side counterpart of the Desktop scheduled task) */
   auto_runner: boolean;
   auto_runner_interval_min: number;
 }
@@ -810,7 +810,7 @@ export interface ClaudeStatus {
   log_file?: string | null;
 }
 
-/** Claude panelinin veri/eylem paketi (useTelemetryWS → ClaudePanel) */
+/** Data/action bundle of the Claude panel (useTelemetryWS → ClaudePanel) */
 export interface ClaudePanelData {
   claudeLog: ClaudeLogEntry[];
   claudeSession: { state: ClaudeBridgeState | null; events: ClaudeSessionEvent[] };
@@ -830,7 +830,7 @@ export interface ClaudePanelData {
 }
 
 // ---------------------------------------------------------------------------
-// G4: otonomi seviyesi, L3 ön koşulları ve komut yalıtımı (/api/autonomy/overview)
+// G4: autonomy level, L3 preconditions and command isolation (/api/autonomy/overview)
 // ---------------------------------------------------------------------------
 export type AutonomyLevel = 'L0' | 'L1' | 'L2' | 'L3';
 
@@ -859,7 +859,7 @@ export interface AutonomyOverview {
 }
 
 // ---------------------------------------------------------------------------
-// G5 Jira+: yorum, bağ, ek, geçmiş, zaman çizelgesi, kanıt, sprint panosu, kayıtlı süzgeç, istemci API'si
+// G5 Jira+: comment, link, attachment, history, timeline, evidence, sprint board, saved filter, client API
 // ---------------------------------------------------------------------------
 export type JiraLinkType = 'blocks' | 'is_blocked_by' | 'relates' | 'duplicates' | 'tests' | 'tested_by';
 
@@ -961,7 +961,7 @@ export interface JiraApi {
 }
 
 // ---------------------------------------------------------------------------
-// G7: test ekibi (server/testing.py)
+// G7: test team (server/testing.py)
 // ---------------------------------------------------------------------------
 export type TestResultValue = 'PASS' | 'FAIL' | 'BLOCKED' | 'SKIP';
 

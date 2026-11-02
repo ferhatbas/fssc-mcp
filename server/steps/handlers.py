@@ -1,9 +1,9 @@
 """
-10 adımlı pipeline'ın adım işleyicileri.
+Step handlers of the 10-step pipeline.
 
-Adım 5 (peer handshake) ve 7 (gerçek Playwright) sunucu tarafında koşar (`server_side=True`);
-diğerleri MCP istemcisi (Claude Desktop / Antigravity) veya şablon sağlayıcısı tarafından üretilir.
-Şablon içerikleri eski `runner.py` if/elif merdiveninden taşınmıştır.
+Step 5 (peer handshake) and step 7 (real Playwright) run on the server side (`server_side=True`);
+the others are produced by the MCP client (Claude Desktop / Antigravity) or by the template provider.
+The template contents were moved over from the old `runner.py` if/elif ladder.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .base import StepContext, StepEvent, StepHandler, StepResult
 
 
 def _tx_known(text: str) -> str:
-    """Katalogda anahtarı olan metni aktif dile çevirir; olmayan (teknik/yer tutucu) metne dokunmaz."""
+    """Translates text that has a key in the catalog into the active language; leaves text without one (technical/placeholder) untouched."""
     if _i18n.current() == "en":
         return _i18n._load_catalog().get(text, text)
     return text
@@ -36,8 +36,8 @@ def _tx_deep(obj: Any) -> Any:
 
 
 class _TxAttr:
-    """Sınıf düzeyi metin niteliği (`title`, `thinking`, `payload_schema`): sınıftan okununca `N_` işaretli ham değer
-    (flow.py `ArchitectHandler.payload_schema[...]` bunu modül yüklenirken okur), örnekten okununca aktif dile çevrilmiş kopya döner."""
+    """Class-level text attribute (`title`, `thinking`, `payload_schema`): read from the class it returns the raw `N_`-marked value
+    (flow.py `ArchitectHandler.payload_schema[...]` reads it at module load), read from an instance it returns a copy translated to the active language."""
 
     def __init__(self, value: Any) -> None:
         self.value = value
@@ -49,7 +49,7 @@ class _TxAttr:
 
 
 # ---------------------------------------------------------------------------
-# 1. PM — Müşteri Görüşmeleri & PRD
+# 1. PM — Customer interviews & PRD
 # ---------------------------------------------------------------------------
 class PMHandler(StepHandler):
     order = 1
@@ -80,7 +80,7 @@ class PMHandler(StepHandler):
     })
 
     def extra_user_context(self, ctx: StepContext) -> str:
-        """Var olan proje içe aktarımı: klasör ağacı ve README/CLAUDE.md özeti PM'e verilir."""
+        """Import of an existing project: the folder tree and a README/CLAUDE.md summary are given to the PM."""
         parts: List[str] = []
         if getattr(ctx.run, "mode", "legacy") == "sprint":
             from ..sprint import existing_stories
@@ -146,7 +146,7 @@ class PMHandler(StepHandler):
 
 
 # ---------------------------------------------------------------------------
-# 2. ARCHITECT — Mimari & OpenAPI sözleşmesi
+# 2. ARCHITECT — Architecture & OpenAPI contract
 # ---------------------------------------------------------------------------
 class ArchitectHandler(StepHandler):
     order = 2
@@ -166,7 +166,7 @@ class ArchitectHandler(StepHandler):
     prior_files = ["<docs>/PRD.md"]
 
     def extra_user_context(self, ctx: StepContext) -> str:
-        """Müzakerede seçilen mimari plan (varsa) mimarın bağlamına eklenir."""
+        """The architecture plan chosen in the deliberation (if any) is added to the architect's context."""
         session = None
         try:
             session = ctx.hub.deliberation_engine.get_latest_session()
@@ -288,7 +288,7 @@ class ArchitectHandler(StepHandler):
 
 
 # ---------------------------------------------------------------------------
-# 3. BACKEND_DEV — Auth & servisler
+# 3. BACKEND_DEV — Auth & services
 # ---------------------------------------------------------------------------
 class BackendHandler(StepHandler):
     order = 3
@@ -399,7 +399,7 @@ def add_item(item: ItemModel):
 
     @staticmethod
     def _strict_smoke_test(ctx: StepContext) -> List[Dict[str, str]]:
-        """Sıkı DoD açıkken (şablon motoru) iskelete yer tutucu bir test eklenir; "hiç test yok" bitmiş saymaz (§7.7). Gerçek koşuda testi ajan yazar."""
+        """With strict DoD on (template engine), a placeholder test is added to the skeleton; "no tests at all" does not count as done (§7.7). In a real run the agent writes the test."""
         try:
             from .. import quality as Q
             if not Q.strict(ctx.hub):
@@ -517,7 +517,7 @@ export function ModernDashboard() {
 
 
 # ---------------------------------------------------------------------------
-# 5. Peer Handshake — sunucu tarafında (A2A senkron olayları)
+# 5. Peer Handshake — server side (A2A sync events)
 # ---------------------------------------------------------------------------
 class HandshakeHandler(StepHandler):
     order = 5
@@ -564,7 +564,7 @@ class HandshakeHandler(StepHandler):
 
 
 # ---------------------------------------------------------------------------
-# 6. QA — birim testleri, bug döngüsü, onay
+# 6. QA — unit tests, bug loop, approval
 # ---------------------------------------------------------------------------
 class QAHandler(StepHandler):
     order = 6
@@ -589,7 +589,7 @@ class QAHandler(StepHandler):
     })
 
     def extra_user_context(self, ctx: StepContext) -> str:
-        """QA, koşu boyunca yazılan gerçek kod dosyalarını (teknolojiden bağımsız) görür; testler sunucuda koşar."""
+        """QA sees the real code files written during the run (technology-independent); tests run on the server."""
         parts: List[str] = []
         snap = ctx.project_snapshot_md(max_entries=200)
         if snap:
@@ -675,7 +675,7 @@ def test_token_invalid():
 
 
 # ---------------------------------------------------------------------------
-# 7. E2E_TESTER — sunucu tarafında gerçek Playwright
+# 7. E2E_TESTER — real Playwright on the server side
 # ---------------------------------------------------------------------------
 class E2EHandler(StepHandler):
     order = 7
@@ -692,7 +692,7 @@ class E2EHandler(StepHandler):
     ))
 
     def template_output(self, ctx: StepContext) -> Dict[str, Any]:
-        # Gerçek sonuç pipeline tarafından `ctx.record` üzerinden enjekte edilir (run_server_step)
+        # The real result is injected by the pipeline via `ctx.record` (run_server_step)
         res = getattr(ctx, "e2e_result", None) or {"status": "SKIPPED", "screenshots": [], "engine_error": tx("Playwright koşulmadı")}
         passed = res.get("status") == "PASSED"
         summary = (
@@ -716,7 +716,7 @@ class E2EHandler(StepHandler):
         result = super().render(ctx, env)
         res = env.get("payload", {}).get("e2e_result") or {}
         passed = res.get("status") == "PASSED"
-        no_ui = res.get("status") == "SKIPPED" and res.get("verdict") == "NO_UI"     # G1: arayüzü olmayan (API-only) uygulama; kusur değil
+        no_ui = res.get("status") == "SKIPPED" and res.get("verdict") == "NO_UI"     # G1: application without a UI (API-only); not a defect
         result.screenshots = list(res.get("screenshots") or [])
         result.status = "SUCCESS" if (passed or no_ui) else "FAILED"
         main = result.events[-1]
@@ -786,7 +786,7 @@ class DevOpsHandler(StepHandler):
             "thinking": self.thinking[0], "what_doing": self.thinking[1], "what_next": self.thinking[2],
             "release_status": "RELEASED_TO_PRODUCTION",
             "files": [
-                {"path": "devops/Dockerfile", "content": dockerfile},                 # kalıcı kural: Docker/compose dosyaları yalnızca devops/ altında
+                {"path": "devops/Dockerfile", "content": dockerfile},                 # permanent rule: Docker/compose files live only under devops/
                 {"path": "devops/docker-compose.yml", "content": compose},
                 {"path": "README.md", "content": readme},
             ],
@@ -820,7 +820,7 @@ class POHandler(StepHandler):
         return int(ctx.record.sprint or 0) if getattr(ctx.run, "mode", "legacy") == "sprint" else 0
 
     def display_title(self, ctx: StepContext) -> str:
-        # Sprint kipinde bu adım ürünün nihai kabulü DEĞİL, sprint kapsamının kabulüdür; sabit "Nihai Müşteri Kabulü" başlığı yanıltıcıydı
+        # In sprint mode this step is the acceptance of the sprint scope, NOT the final acceptance of the product; the fixed "Final Customer Acceptance" title was misleading
         n = self._sprint_no(ctx)
         return tx("Sprint {n} kabulü (PO UAT)", n=n) if n else ctx.title
 
@@ -934,7 +934,7 @@ class POHandler(StepHandler):
 
 
 # ---------------------------------------------------------------------------
-# 10. DOCUMENTOR + REPORTER — kılavuz & yönetici raporu
+# 10. DOCUMENTOR + REPORTER — guide & manager report
 # ---------------------------------------------------------------------------
 class DocsHandler(StepHandler):
     order = 10

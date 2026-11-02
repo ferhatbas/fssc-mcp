@@ -1,4 +1,4 @@
-"""MCP istemcisine giden koşu yanıtı özet olmalı: tam kayıt yüzlerce KB (doğrulama çıktıları) ve istemcinin bağlamını doldurur."""
+"""The run response sent to the MCP client must be a summary: the full record is hundreds of KB (verification outputs) and fills the client's context."""
 import json
 
 from server.mcp_models import compact_run

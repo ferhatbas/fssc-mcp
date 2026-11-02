@@ -1,4 +1,4 @@
-"""SCM: atomik yazımın geçici dosyaları (.fs-workspace/*.tmp) git add'e girmez; böylece kaybolan geçici dosya commit'i düşürmez."""
+"""SCM: temporary files of atomic writes (.fs-workspace/*.tmp) do not enter git add; so a vanished temporary file does not drop the commit."""
 import os
 import subprocess
 

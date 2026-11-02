@@ -1,9 +1,9 @@
 """
-Deliberation Engine (Ajanlar Arası Müzakere & Konsensüs Motoru)
-Şartname ve toplantı notları yüklendiğinde veya kullanıcı talep ettiğinde
-farklı disiplinlerdeki ajanları (PM, Mimar, Geliştiriciler, QA, PO, DevOps, SCM)
-bir araya getirir, her ajanın uzmanlık perspektifinden fikir teatisi yapmasını sağlar
-ve ortak bir konsensüs ile görev/mimari planı üretir.
+Deliberation Engine (inter-agent deliberation and consensus engine)
+When a specification and meeting notes are loaded or when the user requests it,
+brings together agents from different disciplines (PM, Architect, Developers, QA, PO, DevOps, SCM),
+has each agent exchange ideas from its own expertise perspective,
+and produces a task/architecture plan with a shared consensus.
 """
 
 import asyncio
@@ -40,18 +40,18 @@ class DeliberationSession:
         self.session_id = session_id
         self.title = title
         self.spec_summary = spec_summary
-        # "ACTIVE" (tartışılıyor) | "AWAITING_APPROVAL" (ajanlar öneri çıkardı, yönetici kararı bekleniyor) | "AWAITING_PLAN_CHOICE" (plan seçilmedi, yönetici seçecek)
-        # | "CONSENSUS_REACHED" (NİHAİ: yönetici onayladı) | "SUPERSEDED" (yeni konuya geçilince yarım kaldı)
+        # "ACTIVE" (under discussion) | "AWAITING_APPROVAL" (agents produced a proposal, awaiting the manager's decision) | "AWAITING_PLAN_CHOICE" (no plan chosen, the manager will choose)
+        # | "CONSENSUS_REACHED" (FINAL: manager approved) | "SUPERSEDED" (left unfinished when a new topic started)
         self.status = "ACTIVE"
-        self.round = 1                                # yönetici revize istedikçe artan tur numarası
+        self.round = 1                                # round number that increases each time the manager asks for a revision
         self.rounds: List[Dict[str, Any]] = [{"round": 1, "started_at": datetime.datetime.now().isoformat(), "feedback": None}]
-        self.decision_ref: Optional[str] = None       # onayla kaydedilen resmî karar (DEC-n)
+        self.decision_ref: Optional[str] = None       # official decision recorded on approval (DEC-n)
         self.messages: List[Dict[str, Any]] = []
-        self.proposals: List[Dict[str, Any]] = []   # 2-3 alternatif mimari plan (ARCHITECT turu)
+        self.proposals: List[Dict[str, Any]] = []   # 2-3 alternative architecture plans (ARCHITECT turn)
         self.chosen_plan_id: Optional[str] = None
-        self.approval_token: Optional[str] = None   # plan seçimi bekleme token'ı (ApprovalGate)
+        self.approval_token: Optional[str] = None   # plan-choice wait token (ApprovalGate)
         self.consensus_summary: Optional[Dict[str, Any]] = None
-        self.auto_rounds = False                      # sunucu üretimli (şablon) oturum: yönetici revize isteyince sunucu yeni turu kendisi üretir
+        self.auto_rounds = False                      # server-generated (template) session: when the manager asks for a revision, the server produces the new round itself
         self.created_at = datetime.datetime.now().isoformat()
         self.updated_at = self.created_at
 
@@ -91,18 +91,18 @@ class DeliberationSession:
 
 
 class DeliberationEngine:
-    """Ajanlar arası müzakere ve konsensüs motoru"""
+    """Inter-agent deliberation and consensus engine"""
 
     def __init__(self, telemetry_hub=None):
         self.hub = telemetry_hub
         self.active_session: Optional[DeliberationSession] = None
-        self.meeting_session: Optional[DeliberationSession] = None   # F4: toplantı adımlarının oturumu
+        self.meeting_session: Optional[DeliberationSession] = None   # F4: session of the meeting steps
         self.history: List[Dict[str, Any]] = []
-        self.auto_round_delay = 0.4                  # sunucu üretimli revize turunda konuşmalar arası bekleme (canlı akış hissi)
+        self.auto_round_delay = 0.4                  # wait between messages in a server-generated revision round (live-stream feel)
 
     def _approved_stack(self) -> Dict[str, str]:
-        """Yöneticinin onayladığı teknoloji kararları (TR kalemleri): müzakere bunlara uyar, kendi yığınını dayatmaz.
-        Onaylı karar yoksa eski varsayılan (FastAPI + React) kullanılır."""
+        """The technology decisions approved by the manager (TR items): the deliberation follows them and does not impose its own stack.
+        If there is no approved decision, the old default (FastAPI + React) is used."""
         req = (self.hub.tech_requirements() if self.hub is not None and hasattr(self.hub, "tech_requirements") else None) or {}
         got = {str(i.get("category")): str(i.get("value") or "").strip() for i in req.get("items", []) if i.get("status") == "ONAYLANDI" and i.get("value")}
         be = got.get("backend") or "FastAPI"
@@ -117,7 +117,7 @@ class DeliberationEngine:
         delay_between_messages: float = 0.8
     ) -> Dict[str, Any]:
         """
-        Şartnameyi alır, çoklu ajan müzakeresi koşturur ve konsensüs görevleri çıkarır.
+        Takes the specification, runs a multi-agent deliberation and produces consensus tasks.
         """
         title = spec_data.get("title") or tx("Yeni Proje Müzakeresi")
         notes = spec_data.get("meeting_notes") or ""
@@ -133,7 +133,7 @@ class DeliberationEngine:
         session.auto_rounds = True
         self.active_session = session
 
-        # Müzakere adımları
+        # Deliberation steps
         steps = [
             {
                 "agent_id": "PM",
@@ -191,7 +191,7 @@ class DeliberationEngine:
             }
         ]
 
-        # Tek tek mesajları yayınla
+        # Publish the messages one by one
         for step in steps:
             msg_dict = session.add_message(
                 agent_id=step["agent_id"],
@@ -200,14 +200,14 @@ class DeliberationEngine:
                 sentiment=step["sentiment"]
             )
 
-            # Telemetriye canlı yayın yap
+            # Broadcast live to telemetry
             if self.hub:
                 await self.hub.broadcast({
                     "type": "DELIBERATION_MESSAGE",
                     "session_id": session_id,
                     "message": msg_dict
                 })
-                # Ayrıca ajan konuşma baloncuğu olarak telemetriye yansıt
+                # Also mirror to telemetry as an agent speech bubble
                 if hasattr(self.hub, "record_event"):
                     await self.hub.record_event(
                         trace_id=f"delib-{session_id}",
@@ -231,7 +231,7 @@ class DeliberationEngine:
              "stack": [be, "RabbitMQ/Kafka", cl, "Kubernetes"], "pros": [tx("Bağımsız ölçekleme"), tx("Ekip başına sahiplik")],
              "cons": [tx("Operasyon yükü"), tx("Dağıtık izleme gereksinimi"), tx("MVP süresi uzar")], "risk": "MEDIUM", "recommended": False},
         ]
-        # Ajanlar konsensüs ÖNERİSİ çıkarır; nihai karar yöneticinindir (onay → CONSENSUS_REACHED, revize → yeni tur)
+        # Agents produce a consensus PROPOSAL; the final decision is the manager's (approve -> CONSENSUS_REACHED, revise -> new round)
         session.status = "AWAITING_APPROVAL"
         session.consensus_summary = {
             "chosen_plan": tx("Plan A: Çok Katmanlı Modüler {be} Servisi", be=be),
@@ -254,7 +254,7 @@ class DeliberationEngine:
                 "session": session_dict
             })
 
-        # Dokümanı proje diskine de kaydet
+        # Also save the document to the project disk
         if project_dir and os.path.isdir(project_dir):
             try:
                 docs_rel = hub_docs_path(self.hub, "deliberation", project_dir) if self.hub else docs_path(project_dir, "deliberation")
@@ -277,16 +277,16 @@ class DeliberationEngine:
         return session_dict
 
     # ------------------------------------------------------------------
-    # MCP istemcisi tarafından yürütülen müzakere (turları istemci üretir)
+    # Deliberation run by the MCP client (the client produces the rounds)
     # ------------------------------------------------------------------
     def open(self, spec_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Yeni bir müzakere oturumu açar; mesajları istemci `add_turn` ile ekler."""
+        """Opens a new deliberation session; the client adds messages with `add_turn`."""
         title = spec_data.get("title") or tx("Yeni Proje Müzakeresi")
         notes = spec_data.get("meeting_notes") or ""
         session_id = spec_data.get("session_id") or f"DELIB-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
         taken = {x.get("session_id") for x in self.history} | {getattr(c, "session_id", None) for c in (self.active_session, getattr(self, "meeting_session", None))}
         base, n = session_id, 1
-        while session_id in taken:                       # aynı saniyede açılan oturumlar çakışmasın (geçmişte biri diğerini ezmesin)
+        while session_id in taken:                       # so that sessions opened in the same second do not collide (so one never overwrites another in history)
             n += 1
             session_id = f"{base}-{n}"
         session = DeliberationSession(
@@ -295,12 +295,12 @@ class DeliberationEngine:
             spec_summary=notes[:300] if notes else tx("Şartname ve teknik isterler inceleniyor."),
         )
         if spec_data.get("kind") == "meeting":
-            # Toplantı oturumları (F4) mimari plan müzakeresinin "son oturum" bağlamını ezmesin diye ayrı tutulur
+            # Meeting sessions (F4) are kept separate so they do not override the "last session" context of the architecture plan deliberation
             self.meeting_session = session
         else:
             prev = self.active_session
             if prev is not None and prev.status != "CONSENSUS_REACHED" and not any(h.get("session_id") == prev.session_id for h in self.history):
-                prev.status = "SUPERSEDED"                       # yarım kalan müzakere geçmişte görünür kalır (kaybolmaz)
+                prev.status = "SUPERSEDED"                       # an unfinished deliberation stays visible in history (it does not disappear)
                 self.history.append(prev.to_dict())
             self.active_session = session
         return session.to_dict()
@@ -361,8 +361,8 @@ class DeliberationEngine:
         return msg_dict
 
     async def close(self, session_id: str, consensus: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Ajanlar müzakereyi bir ÖNERİYLE kapatır; nihai karar yöneticidendir. Mimari müzakere her zaman `AWAITING_APPROVAL` olur
-        (öneri `proposed_plan_id`; plan seçilmediyse `AWAITING_PLAN_CHOICE`). Toplantı oturumları (F4) eski davranışı korur."""
+        """Agents close the deliberation with a PROPOSAL; the final decision belongs to the manager. Architecture deliberation is always `AWAITING_APPROVAL`
+        (the proposal is `proposed_plan_id`; `AWAITING_PLAN_CHOICE` if no plan was chosen). Meeting sessions (F4) keep the old behavior."""
         session = self._session(session_id)
         summary = dict(consensus or {})
         chosen = str(summary.get("chosen_plan_id") or "").upper()
@@ -401,7 +401,7 @@ class DeliberationEngine:
         return session.to_dict()
 
     async def approve(self, session_id: str, plan_id: str = "", chosen_by: str = "USER") -> Dict[str, Any]:
-        """NİHAİ karar: yönetici öneriyi (ya da seçtiği başka planı) onaylar. Kayıt resmî karar (DEC-n) olarak da işlenir; bekleyen istemci serbest kalır."""
+        """FINAL decision: the manager approves the proposal (or another plan they chose). The record is also processed as an official decision (DEC-n); the waiting client is released."""
         session = self._session(session_id)
         if session.status not in ("AWAITING_APPROVAL", "AWAITING_PLAN_CHOICE", "ACTIVE", "CONSENSUS_REACHED"):
             raise ValueError(tx("Bu oturum onaylanamaz (durum: {status}).", status=session.status))
@@ -434,11 +434,11 @@ class DeliberationEngine:
         return session_dict
 
     async def choose_plan(self, session_id: str, plan_id: str, chosen_by: str = "USER") -> Dict[str, Any]:
-        """Eski ad: yönetici bir plan seçer = o planı onaylar."""
+        """Old name: the manager choosing a plan = approving that plan."""
         return await self.approve(session_id, plan_id, chosen_by)
 
     async def request_revision(self, session_id: str, feedback: str, by: str = "USER") -> Dict[str, Any]:
-        """Yönetici öneriyi kabul etmez: geri bildirimi oturuma yazılır, tur numarası artar, oturum yeniden `ACTIVE` olur (ajanlar aynı oturumda tartışmaya devam eder)."""
+        """The manager does not accept the proposal: the feedback is written to the session, the round number increases, the session becomes `ACTIVE` again (the agents continue the discussion in the same session)."""
         session = self._session(session_id)
         feedback = str(feedback or "").strip()
         if not feedback:
@@ -453,7 +453,7 @@ class DeliberationEngine:
         session.approval_token = None
         session.consensus_summary = {**(session.consensus_summary or {}), "decision": "REVISION_REQUESTED", "revision_feedback": feedback}
         msg = session.add_message("MANAGER", tx("Yönetici"), feedback, "CRITIQUE")
-        self.history = [h for h in self.history if h.get("session_id") != session_id]       # nihaiyse geri açıldı: geçmişten çıkar (yeniden kapanınca eklenir)
+        self.history = [h for h in self.history if h.get("session_id") != session_id]       # if it was final and got reopened: remove from history (added again when it closes again)
         if self.hub:
             if token:
                 self.hub.gate.resolve(token, "REVISE")
@@ -463,13 +463,13 @@ class DeliberationEngine:
                                         payload={"session_id": session_id, "round": session.round, "feedback": feedback[:600]},
                                         friendly_dialogue=tx("Yönetici revize istedi (tur {round}): {feedback}", round=session.round, feedback=feedback[:120]))
         out = session.to_dict()
-        if session.auto_rounds:                       # sunucu üretimli oturumda yeni turu bekleyen bir Claude oturumu yoktur: sunucu kendisi üretir
+        if session.auto_rounds:                       # in a server-generated session no Claude session is waiting for the new round: the server produces it itself
             asyncio.get_running_loop().create_task(self._auto_revision_round(session_id))
         return out
 
     async def _auto_revision_round(self, session_id: str) -> None:
-        """Yönetici geri bildirimine göre yeni turu sunucu üretir (LLM kullanmaz: kısıtları anahtar sözcüklerden çıkarır, planları buna göre günceller).
-        Şablon turu geri bildirimi yalnızca yansıtır; derin yeniden değerlendirme isteniyorsa bir Claude oturumu `deliberation_turn` ile turu kendisi yazabilir."""
+        """The server produces the new round from the manager's feedback (no LLM: extracts constraints from keywords and updates the plans accordingly).
+        The template round only reflects the feedback; if a deep re-evaluation is wanted, a Claude session can write the round itself via `deliberation_turn`."""
         delay = self.auto_round_delay
         session = self.active_session if self.active_session is not None and self.active_session.session_id == session_id else None
         if session is None or session.status != "ACTIVE":
@@ -482,7 +482,7 @@ class DeliberationEngine:
         def strip_mobile(t: Any) -> str:
             return re.sub(r"\s*\+\s*mobil[^,\]\)]*(\([^)]*\))?", "", str(t), flags=re.I).strip() if web_only else str(t)
 
-        # Planlar geri bildirime göre güncellenir (özet + yığın + artı/eksi)
+        # Plans are updated according to the feedback (summary + stack + pros/cons)
         plans = []
         for p in session.proposals or []:
             q = {**p, "stack": [strip_mobile(x) for x in p.get("stack", [])], "pros": list(p.get("pros", [])), "cons": list(p.get("cons", []))}
@@ -493,7 +493,7 @@ class DeliberationEngine:
             if wants_test_server and p.get("id") == "A":
                 q["summary"] += " " + tx("Tamamlanan API'ler + web arayüzü MVP kapısını geçince test sunucusu yöneticiye sunulur.")
                 q["pros"].append(tx("Yönetici MVP'yi erken test sunucusunda deneyebilir"))
-                # üretilip sonra aranan metin (eşleştirme tuzağı): kontrol her dildeki biçimi kabul eder
+                # text that is generated and then searched for (matching trap): the check accepts the form in every language
                 if not any("test sunucu" in str(x).lower() or matches(str(x), "Test sunucusu (docker compose)") for x in q["stack"]):
                     q["stack"] = [*q["stack"], tx("Test sunucusu (docker compose)")]
             plans.append(q)
@@ -535,7 +535,7 @@ class DeliberationEngine:
             self.hub.mark_dirty()
 
     def _record_decision(self, session: "DeliberationSession", plan: Optional[Dict[str, Any]], by: str) -> Optional[str]:
-        """Onaylanan müzakere kararı resmî karar kaydı (DEC-n, insan onaylı) olur; metindeki kütüphaneler bağımlılık denetiminde onaylı sayılır."""
+        """The approved deliberation decision becomes an official decision record (DEC-n, human-approved); libraries in the text count as approved in the dependency check."""
         if not self.hub:
             return None
         try:
@@ -554,7 +554,7 @@ class DeliberationEngine:
             return None
 
     def set_implementation_task(self, session_id: str, task: Dict[str, Any]) -> None:
-        """Onaylanan kararın uygulama işi (backlog) kayda bağlanır: 'ne zaman uygulamaya geçecek' sorusunun cevabı oturumda görünür."""
+        """The implementation work (backlog) of the approved decision is linked to the record: the answer to 'when will it go into implementation' is visible in the session."""
         s = self.get_session_dict(session_id)
         if s is None:
             return
@@ -566,7 +566,7 @@ class DeliberationEngine:
                 h["consensus_summary"] = {**(h.get("consensus_summary") or {}), "implementation_task": info}
 
     def history_list(self) -> List[Dict[str, Any]]:
-        """Müzakere geçmişi (yeniden eskiye): nihai kararlar, yarım kalanlar ve güncel oturum; mesajlar gövdede gelmez (özet)."""
+        """Deliberation history (newest to oldest): final decisions, unfinished ones and the current session; messages are not included in the body (summary)."""
         rows: Dict[str, Dict[str, Any]] = {}
         for h in self.history:
             rows[h.get("session_id")] = h
@@ -586,15 +586,15 @@ class DeliberationEngine:
         return next((h for h in self.history if h.get("session_id") == session_id), None)
 
     def snapshot(self) -> Dict[str, Any]:
-        """Kalıcılık için: açık oturumlar ve kapanmış oturum geçmişi (son 50)."""
+        """For persistence: open sessions and the closed-session history (last 50)."""
         return {"active": self.active_session.to_dict() if self.active_session else None,
                 "meeting": self.meeting_session.to_dict() if self.meeting_session else None,
                 "history": self.history[-50:]}
 
     def restore(self, data: Optional[Dict[str, Any]]) -> None:
-        """`snapshot()` çıktısını geri yükler (sunucu yeniden başlayınca müzakere odası boş kalmasın)."""
+        """Restores the `snapshot()` output (so the deliberation room is not empty after a server restart)."""
         data = dict(data or {})
-        # Eski sürümde ajanlar kendi aralarında "konsensüs" kapatıp kararı nihai sayıyordu (yönetici onayı yoktu): bunlar artık yönetici kararı bekleyen ÖNERİdir.
+        # In the old version the agents closed a "consensus" among themselves and treated the decision as final (no manager approval): these are now PROPOSALs awaiting the manager's decision.
         def legacy(d: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             if not d or not str(d.get("session_id", "")).startswith("DELIB-") or d.get("status") != "CONSENSUS_REACHED":
                 return d
@@ -607,7 +607,7 @@ class DeliberationEngine:
             d.update({"status": "AWAITING_APPROVAL", "chosen_plan_id": None, "consensus_summary": cs, "approval_token": None})
             return d
         data["active"] = legacy(data.get("active"))
-        data["history"] = [h for h in (data.get("history") or []) if legacy(h) is h]            # geçmişte yalnızca gerçekten nihai (onaylı) kararlar kalır
+        data["history"] = [h for h in (data.get("history") or []) if legacy(h) is h]            # only genuinely final (approved) decisions remain in history
         self.active_session = DeliberationSession.from_dict(data["active"]) if data.get("active") else None
         self.meeting_session = DeliberationSession.from_dict(data["meeting"]) if data.get("meeting") else None
         self.history = list(data.get("history") or [])

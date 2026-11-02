@@ -1,4 +1,4 @@
-"""Jira işini öne alma: "Önce yap" (çalışan sprint koşusunda geçerli adımdan hemen sonra) ve "sıradaki sprintin başı" (planlamada en üst)."""
+"""Expediting Jira work: "Do first" (right after the current step in a running sprint run) and "top of the next sprint" (top of the planning)."""
 import pytest
 
 from server import sprint as SP
@@ -27,32 +27,32 @@ async def _sprint_run(hub, status="ACTIVE"):
     return sp, run
 
 
-async def test_once_yap_calisan_kosuda_hemen_sonraki_adim_olur(hub, tmp_project):
+async def test_do_first_becomes_the_immediate_next_step_in_a_running_run(hub, tmp_project):
     sp, run = await _sprint_run(hub)
     await _issue(hub, "JIRA-90", 90, depends_on=["JIRA-77"])
     res = await SPF.expedite_issue(hub, "JIRA-90", "now")
     assert res["mode"] == "now" and res["sprint"] == 1 and res["order"] == 90 and not res["fallback"]
-    assert [s.order for s in run.steps] == [31, 32, 90, 6, 1013]                   # geçerli adım (32) bitince sıradaki: 90
+    assert [s.order for s in run.steps] == [31, 32, 90, 6, 1013]                   # when the current step (32) finishes, the next one: 90
     assert run.steps[2].kind == "task" and run.steps[2].sprint == 1
     assert "JIRA-90" in sp["committed_issue_ids"] and sp["scope_changes"][-1]["source"] == "expedite" and sp["scope_changes"][-1]["added"] == ["JIRA-90"]
     issue = hub.jira_issues["JIRA-90"]
     assert issue["sprint"] == 1 and issue["expedite"] == "now" and issue["audit_trail"][-1]["action"] == "EXPEDITED"
     assert any("kapasitesi (2) aşıldı" in w for w in res["warnings"]) and any("JIRA-77" in w for w in res["warnings"])
     assert any(e["action"] == "SCOPE_CHANGED" and e["payload"].get("expedite") for e in hub.events)
-    again = await SPF.expedite_issue(hub, "JIRA-90", "now")                         # zaten sıradaki adım: tekrar öne alma hata değil, değişiklik de yapmaz
+    again = await SPF.expedite_issue(hub, "JIRA-90", "now")                         # already the next step: re-expediting is not an error, and it changes nothing
     assert again["moved"] is False and [s.order for s in run.steps] == [31, 32, 90, 6, 1013]
     with pytest.raises(PermissionError):
-        await SPF.expedite_issue(hub, "JIRA-90", "next_sprint")                    # kuyruktaki iş sıradaki sprint için işaretlenemez
+        await SPF.expedite_issue(hub, "JIRA-90", "next_sprint")                    # work in the queue cannot be marked for the next sprint
 
 
-async def test_terk_edilmis_sprint_kosusuna_da_eklenir(hub, tmp_project):
+async def test_is_also_added_to_an_abandoned_sprint_run(hub, tmp_project):
     sp, run = await _sprint_run(hub, status="ABANDONED")
     await _issue(hub, "JIRA-91", 91)
     assert (await SPF.expedite_issue(hub, "JIRA-91", "now"))["mode"] == "now"
     assert 91 in [s.order for s in run.steps]
 
 
-async def test_kosu_yoksa_siradaki_sprintin_basina_duser(hub, tmp_project):
+async def test_without_a_run_it_goes_to_the_top_of_the_next_sprint(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}})
     await _issue(hub, "JIRA-92", 92)
     res = await SPF.expedite_issue(hub, "JIRA-92", "now")
@@ -60,22 +60,22 @@ async def test_kosu_yoksa_siradaki_sprintin_basina_duser(hub, tmp_project):
     assert hub.jira_issues["JIRA-92"]["expedite"] == "next_sprint" and not hub.jira_issues["JIRA-92"].get("sprint")
 
 
-async def test_siradaki_sprintin_basi_planlamada_en_uste_cikar(hub, tmp_project):
+async def test_top_of_next_sprint_rises_to_the_top_in_planning(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}})
-    await _issue(hub, "JIRA-40", 40, priority="P0", work_type="BUG")                # normalde P0 hata önde olurdu
-    await _issue(hub, "JIRA-41", 41, planned_sprint=1)                              # sabitlenmiş iş de önde olurdu
+    await _issue(hub, "JIRA-40", 40, priority="P0", work_type="BUG")                # normally the P0 bug would be first
+    await _issue(hub, "JIRA-41", 41, planned_sprint=1)                              # pinned work would also be first
     await _issue(hub, "JIRA-42", 42)
     await SPF.expedite_issue(hub, "JIRA-42", "next_sprint")
     chosen, _ = SP.select_items(hub, 3, 1)
     assert [i["id"] for i in chosen][:3] == ["JIRA-42", "JIRA-41", "JIRA-40"]
-    await SPF.expedite_issue(hub, "JIRA-42", "")                                     # bayrak kaldırılır
+    await SPF.expedite_issue(hub, "JIRA-42", "")                                     # the flag is cleared
     assert hub.jira_issues["JIRA-42"]["expedite"] is None
     chosen, _ = SP.select_items(hub, 3, 1)
     assert [i["id"] for i in chosen][0] == "JIRA-41"
 
 
-async def test_elle_girilen_is_kind_eksikse_task_olur_ve_gecersizler_reddedilir(hub, tmp_project):
-    await hub.update_jira_issue("JIRA-93", {"order": 93, "title": "Panodan girildi", "issue_type": "TASK", "status": "BACKLOG", "assignee": "BACKEND_DEV"})   # kind yok
+async def test_hand_entered_work_becomes_task_when_kind_is_missing_and_invalid_ones_are_rejected(hub, tmp_project):
+    await hub.update_jira_issue("JIRA-93", {"order": 93, "title": "Panodan girildi", "issue_type": "TASK", "status": "BACKLOG", "assignee": "BACKEND_DEV"})   # no kind
     await SPF.expedite_issue(hub, "JIRA-93", "next_sprint")
     assert hub.jira_issues["JIRA-93"]["kind"] == "task"
     await hub.update_jira_issue("JIRA-94", {"order": 94, "title": "Epik", "issue_type": "EPIC", "status": "BACKLOG"})
@@ -87,7 +87,7 @@ async def test_elle_girilen_is_kind_eksikse_task_olur_ve_gecersizler_reddedilir(
         await SPF.expedite_issue(hub, "JIRA-999", "now")
 
 
-async def test_plan_ucu_expedite_alanini_isler(client, hub, tmp_project):
+async def test_plan_endpoint_handles_the_expedite_field(client, hub, tmp_project):
     await _issue(hub, "JIRA-95", 95)
     r = client.post("/api/jira/issues/JIRA-95/plan", json={"expedite": "next_sprint", "priority": "P0"})
     assert r.status_code == 200 and r.json()["expedite"]["mode"] == "next_sprint" and r.json()["issue"]["priority"] == "P0"
@@ -95,7 +95,7 @@ async def test_plan_ucu_expedite_alanini_isler(client, hub, tmp_project):
     assert client.post("/api/jira/issues/JIRA-999/plan", json={"expedite": "now"}).status_code == 404
 
 
-async def test_surmekte_olan_sprintin_kuyrugundaki_is_silinebilir_baslamis_silinemez(hub, tmp_project):
+async def test_work_in_the_queue_of_a_running_sprint_can_be_deleted_started_work_cannot(hub, tmp_project):
     from server import jira_plus as JP
     sp, run = await _sprint_run(hub)
     await _issue(hub, "JIRA-90", 90)
@@ -106,4 +106,4 @@ async def test_surmekte_olan_sprintin_kuyrugundaki_is_silinebilir_baslamis_silin
     assert sp["scope_changes"][-1]["source"] == "manager_delete" and sp["scope_changes"][-1]["removed"] == ["JIRA-90"]
     await _issue(hub, "JIRA-32", 32, sprint=1)
     with pytest.raises(PermissionError):
-        await JP.delete_issue(hub, "JIRA-32", "MANAGER", "")                       # çalışan adım: kuyrukta değil
+        await JP.delete_issue(hub, "JIRA-32", "MANAGER", "")                       # running step: not in the queue

@@ -1,9 +1,9 @@
-"""Proje dili: sunucu metinleri için mesaj kataloğu ve ajanlara çıktı dili yönergesi.
+"""Project language: the message catalog for server texts and the output-language directive for agents.
 
-Dil proje başınadır (`settings.project_language`: `tr` varsayılan | `en`); pano dili ayrı bir tercihtir (dashboard/src/i18n).
-Kaynak dil Türkçedir: kodda `_("Türkçe cümle")` yazılır, `tr` iken aynen döner, `en` iken katalogda (`server/locales/en_*.py`) karşılığı aranır;
-karşılığı olmayan metin Türkçe kalır ve `missing()` ile raporlanır (test: tests/test_i18n.py).
-Aktif dil: `use_lang()` bağlamı > hub'ın aktif proje ayarı > `AGY_PROMPT_LANG` ortam değişkeni.
+The language is per project (`settings.project_language`: `tr` default | `en`); the dashboard language is a separate preference (dashboard/src/i18n).
+The source language is Turkish: code writes `_("Türkçe cümle")` (a Turkish sentence), which returns unchanged for `tr` and is looked up in the catalog (`server/locales/en_*.py`) for `en`;
+text with no counterpart stays Turkish and is reported through `missing()` (test: tests/test_i18n.py).
+Active language: `use_lang()` context > the hub's active project setting > the `AGY_PROMPT_LANG` environment variable.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def normalize(lang: Any) -> str:
 
 
 def set_resolver(fn: Optional[Callable[[], Optional[str]]]) -> None:
-    """Bağlam kurulu değilken dili veren işlev (hub: aktif projenin `project_language` ayarı)."""
+    """Function that supplies the language when no context is set (hub: the active project's `project_language` setting)."""
     global _resolver
     _resolver = fn
 
@@ -87,8 +87,8 @@ def reload_catalog() -> None:
 
 
 def translate(text: str, lang: Optional[str] = None, /, **kw: Any) -> str:
-    """Türkçe kaynak metni verilen (ya da aktif) dile çevirir; `{ad}` yer tutucularını `kw` ile doldurur."""
-    if lang is None and "lang" in kw and "{lang}" not in text:        # `tx(metin, lang=...)` çağrıları dili anahtar sözcükle verir
+    """Translates the given Turkish source text into the given (or active) language; fills `{ad}` placeholders with `kw`."""
+    if lang is None and "lang" in kw and "{lang}" not in text:        # `tx(text, lang=...)` calls pass the language as a keyword
         lang = kw.pop("lang")
     lg = normalize(lang) if lang else current()
     out = text
@@ -107,26 +107,26 @@ def translate(text: str, lang: Optional[str] = None, /, **kw: Any) -> str:
 
 
 _ = translate
-tx = translate      # kısa ad: modüllerde `from ..i18n import translate as tx, N_` (çıplak `_` döngü değişkenleriyle çakışır, kullanma)
+tx = translate      # short name: in modules `from ..i18n import translate as tx, N_` (a bare `_` clashes with loop variables, do not use it)
 
 
 def N_(text: str) -> str:
-    """Çeviri anahtarı işaretçisi (gettext `N_`): metin şimdi çevrilmez, sabit/liste tanımında anahtar olarak kayda geçer; kullanım yerinde `_(değişken)` ile çevrilir."""
+    """Translation key marker (gettext `N_`): the text is not translated now, it is registered as a key in a constant/list definition; translated at the use site with `_(variable)`."""
     return text
 
 
 def variants(text: str, **kw: Any) -> List[str]:
-    """Metnin tüm dillerdeki biçimleri (eşleştirme için): içinde Türkçe kaynak metni arayan/karşılaştıran kod her dildeki biçimi kabul etmelidir."""
+    """The forms of the text in all languages (for matching): code that looks for/compares the Turkish source text inside something must accept the form in every language."""
     return list(dict.fromkeys(translate(text, lg, **kw) for lg in SUPPORTED))
 
 
 def matches(value: str, text: str, **kw: Any) -> bool:
-    """`value`, `text`'in herhangi bir dildeki biçimiyle aynı mı?"""
+    """Is `value` the same as `text` in any language form?"""
     return str(value) in variants(text, **kw)
 
 
 def missing() -> List[str]:
-    """Bu süreçte `en` istenip katalogda bulunamayan Türkçe kaynak metinler (kalan çeviri işi)."""
+    """Turkish source texts for which `en` was requested in this process but not found in the catalog (remaining translation work)."""
     return sorted(_seen_missing)
 
 

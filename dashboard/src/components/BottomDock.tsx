@@ -21,7 +21,7 @@ const COLS: { id: string; label: string }[] = [
   { id: 'QA_TESTING', label: 'QA' }, { id: 'DEVOPS_DEPLOY', label: 'DevOps' }, { id: 'RELEASED', label: 'Live' },
 ];
 
-/** Alta sabit çubuk: solda Timeline düğmesi, yanında Canlı Sprint & Kanban. İkisi de kapalı başlar; açılınca çubuğun üstünde panel olarak görünür (sayfa düzenini itmez). */
+/** Bottom-pinned bar: Timeline button on the left, Live Sprint & Kanban next to it. Both start closed; when opened they appear as a panel above the bar (does not push the page layout). */
 export const BottomDock: React.FC<BottomDockProps> = ({ tasks, issues, onAddAuditNote, events, isReplayMode, replayIndex, onToggleReplayMode, onSeek }) => {
   const { t: tr } = useI18n();
   const [kanbanOpen, setKanbanOpen] = useState(false);

@@ -1,4 +1,4 @@
-"""C3: projeler arası ekip mesajı (Web ↔ Mobil)."""
+"""C3: cross-project team message (Web <-> Mobile)."""
 
 import json
 
@@ -25,7 +25,7 @@ def test_message_to_other_project_is_queued_there(client, hub, tmp_path):
     ev = r.json()["event"]
     assert ev["to_project"] == "mobile_app" and ev["from_project"] == src
     assert hub.projects["mobile_app"]["events"][-1]["action"] == "CROSS_PROJECT_MESSAGE"
-    assert all(e["id"] != ev["id"] for e in hub.events)  # aktif projenin canlı kuyruğuna girmez
+    assert all(e["id"] != ev["id"] for e in hub.events)  # does not enter the active project's live queue
     assert client.post("/api/projects/nope/message", json={"message": "x"}).status_code == 404
 
 

@@ -82,10 +82,10 @@ export const TaskAuditModal: React.FC<TaskAuditModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Body: Kabul Kriterleri & Denetim Tarihçesi */}
+        {/* Modal Body: Acceptance Criteria & Audit History */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-bg">
           
-          {/* Kabul Kriterleri */}
+          {/* Acceptance Criteria */}
           {issue.acceptance_criteria && issue.acceptance_criteria.length > 0 && (
             <div className="p-3.5 rounded-card bg-panel border border-line">
               <h4 className="text-[11px] font-bold font-mono text-ink uppercase tracking-wide mb-2 flex items-center gap-1.5">
@@ -103,7 +103,7 @@ export const TaskAuditModal: React.FC<TaskAuditModalProps> = ({
             </div>
           )}
 
-          {/* Görev Denetim Tarihçesi (Audit Trail) */}
+          {/* Task Audit History (Audit Trail) */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h4 className="text-[11px] font-bold font-mono text-ink uppercase tracking-wide flex items-center gap-1.5">
@@ -124,7 +124,7 @@ export const TaskAuditModal: React.FC<TaskAuditModalProps> = ({
               <div className="space-y-2 relative before:absolute before:left-3 before:top-2 before:bottom-2 before:w-0.5 before:bg-line">
                 {auditList.map((entry, idx) => (
                   <div key={idx} className="relative pl-7 group">
-                    {/* Checkpoint Noktası */}
+                    {/* Checkpoint */}
                     <div className="absolute left-1.5 top-2 w-3.5 h-3.5 rounded-full bg-panel border-2 border-ac transform -translate-x-1/2 flex items-center justify-center">
                       <div className="w-1.5 h-1.5 rounded-full bg-ac" />
                     </div>
@@ -164,7 +164,7 @@ export const TaskAuditModal: React.FC<TaskAuditModalProps> = ({
 
         </div>
 
-        {/* Modal Alt Bar: Denetim Notu Ekle */}
+        {/* Modal Bottom Bar: Add Audit Note */}
         <div className="p-3.5 border-t border-line bg-panel2 shrink-0 flex items-center gap-2">
           <input
             type="text"

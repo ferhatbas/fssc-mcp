@@ -8,17 +8,17 @@ interface AgentOfficeProps {
   agents: Agent[];
   activeEdgeId?: string | null;
   edgeStatus?: 'SUCCESS' | 'FAILED';
-  /** Avatara tıklayınca ajan zaman çizelgesi (D1) */
+  /** Clicking the avatar opens the agent timeline (D1) */
   onSelectAgent?: (agentId: string) => void;
   selectedAgentId?: string | null;
-  /** C1: toplantı masasına toplanma (müzakere / onay) */
+  /** C1: gather at the meeting table (deliberation / approval) */
   gathering?: Gathering;
 }
 
 /* ------------------------------------------------------------------------------------------------
- * Yerleşim: departman odaları raflar (satırlar) hâlinde dizilir, odalar içinde masalar 4'erli sıralarla
- * sarılır, toplantı odası ayrı bir odadır. Temel tuval BASE_W genişliğinde tasarlanır ve kapsayıcıya
- * sığacak şekilde ölçeklenir (taşma/yatay kaydırma yok).
+ * Layout: department rooms are arranged in shelves (rows), desks within rooms wrap in groups of 4,
+ * and the meeting room is a separate room. The base canvas is designed at BASE_W width and scaled to fit
+ * the container (no overflow/horizontal scroll).
  * ---------------------------------------------------------------------------------------------- */
 const BASE_W = 1320;
 const WALL_H = 74;
@@ -26,11 +26,11 @@ const MARGIN = 24;
 const ROOM_GAP = 28;
 const SHELF_GAP = 26;
 const DESK_W = 132;
-const SLOT_W = 190;      // masa aralığı (masa 132 + boşluk)
-const ROW_PITCH = 150;   // aynı odada ikinci masa sırası
+const SLOT_W = 190;      // desk spacing (desk 132 + gap)
+const ROW_PITCH = 150;   // second desk row in the same room
 const ROOM_PAD_X = 16;
-const ROOM_TOP = 82;     // oda üst kenarı → masa üstü (etiket + baloncuk + karakter)
-const ROOM_BOTTOM = 76;  // masa üstü → oda alt kenarı (masa + isim rozeti)
+const ROOM_TOP = 82;     // room top edge -> desk top (label + bubble + character)
+const ROOM_BOTTOM = 76;  // desk top -> room bottom edge (desk + name badge)
 const MAX_PER_ROW = 4;
 const MEETING_ROOM = { w: 200, h: 200, r: 34 };
 const ROOM_ORDER: (DepartmentDef['id'] | 'MEETING')[] = ['ANALIZ', 'TEST', 'MEETING', 'YAZILIM', 'DESTEK'];
@@ -75,7 +75,7 @@ function computeLayout(entries: { key: string; deptId: DepartmentDef['id'] }[]):
     return { id, label: dept.label, color: dept.color, kind: 'dept' as const, keys, w: cols * SLOT_W - (SLOT_W - DESK_W) + ROOM_PAD_X * 2, h: ROOM_TOP + (rows - 1) * ROW_PITCH + ROOM_BOTTOM };
   }).filter((s): s is NonNullable<typeof s> => !!s);
 
-  // Raf paketleme: sığmayan oda bir sonraki rafa geçer
+  // Shelf packing: a room that does not fit moves to the next shelf
   const rooms: Room[] = [];
   const slots = new Map<string, DeskSlot>();
   const shelves: { top: number; bottom: number }[] = [];
@@ -109,7 +109,7 @@ function computeLayout(entries: { key: string; deptId: DepartmentDef['id'] }[]):
   return { rooms, slots, meeting, shelves, width: BASE_W, height };
 }
 
-/** Sabit akış hatları (10 adımlı pipeline'ın ana yolu) */
+/** Fixed flow lines (main path of the 10-step pipeline) */
 const FLOWS: [string, string, string][] = [
   ['PM', 'ARCHITECT', 'ac'],
   ['ARCHITECT', 'BACKEND_DEV', 'ac'],
@@ -123,7 +123,7 @@ const FLOWS: [string, string, string][] = [
   ['PO', 'DOCUMENTOR', 'info'],
 ];
 
-/** Masa altından koridora inen, koridor boyunca giden, hedefe çıkan dirsekli hat */
+/** Elbowed line going down from under the desk to the corridor, along the corridor, and up to the target */
 function connectorPath(a: DeskSlot, b: DeskSlot, layout: OfficeLayout): string {
   const ax = a.desk[0] + DESK_W / 2, bx = b.desk[0] + DESK_W / 2;
   const bottomOf = (s: DeskSlot) => s.desk[1] + 40;
@@ -147,7 +147,7 @@ function hashCode(str: string): number {
   return Math.abs(h);
 }
 
-/** Kayıtlı olmayan ajan için görünüm üretir (renk kimlikten türetilir) */
+/** Builds an appearance for an unregistered agent (color derived from the id) */
 function customConf(agent: Agent): RoleLook {
   const color = CUSTOM_PALETTE[hashCode(agent.id) % CUSTOM_PALETTE.length];
   return {
@@ -213,10 +213,10 @@ function Person({ x, y, look, opacity = 1 }: { x: number; y: number; look: Look;
   const { skin, hair, shirt, shirt2, pants, acc } = look;
   return (
     <div style={{ position: 'absolute', left: x, top: y, width: 36, height: 51, opacity, transition: 'opacity 0.3s, left 0.7s ease-in-out, top 0.7s ease-in-out' }}>
-      {/* Gölge */}
+      {/* Shadow */}
       <div style={{ position: 'absolute', left: 1, top: 45, width: 28, height: 6, borderRadius: '50%', background: 'rgba(0,0,0,.18)' }} />
 
-      {/* Şapka veya Saç */}
+      {/* Hat or Hair */}
       {acc === 'hat' ? (
         <>
           {P(4, 0, 22, 7, '#e0b34d')}
@@ -230,28 +230,28 @@ function Person({ x, y, look, opacity = 1 }: { x: number; y: number; look: Look;
         </>
       )}
 
-      {/* Yüz ve Gözler */}
+      {/* Face and Eyes */}
       {P(7, 9, 16, 10, skin)}
       {P(10, 13, 3, 3, '#242830')}
       {P(17, 13, 3, 3, '#242830')}
 
-      {/* Gövde ve Giysi */}
+      {/* Body and Clothing */}
       {P(5, 19, 20, 14, shirt)}
       {P(11, 19, 8, 5, shirt2)}
 
-      {/* Kollar ve Eller */}
+      {/* Arms and Hands */}
       {P(1, 20, 4, 12, shirt)}
       {P(25, 20, 4, 12, shirt)}
       {P(1, 31, 4, 4, skin)}
       {P(25, 31, 4, 4, skin)}
 
-      {/* Pantolon ve Ayakkabılar */}
+      {/* Trousers and Shoes */}
       {P(7, 33, 7, 9, pants)}
       {P(16, 33, 7, 9, pants)}
       {P(6, 42, 8, 3, '#20242c')}
       {P(16, 42, 8, 3, '#20242c')}
 
-      {/* Özel Aksesuarlar */}
+      {/* Special Accessories */}
       {acc === 'hood' && P(4, 16, 22, 5, shirt2)}
       {acc === 'glasses' && (
         <>
@@ -298,19 +298,19 @@ function Person({ x, y, look, opacity = 1 }: { x: number; y: number; look: Look;
 function Desk({ x, y, bars }: { x: number; y: number; bars: [number, string][] }) {
   return (
     <div style={{ position: 'absolute', left: x, top: y, width: DESK_W, height: 40 }}>
-      {/* Koltuk Arkalığı */}
+      {/* Chair Back */}
       {P(50, -16, 40, 22, 'var(--chair)', { borderRadius: '7px 7px 0 0' })}
-      {/* Masa Yüzeyi ve Kenarı */}
+      {/* Desk Surface and Edge */}
       {P(0, 26, DESK_W, 12, 'var(--desk2)')}
       {P(0, 18, DESK_W, 9, 'var(--desk)')}
       {P(0, 18, DESK_W, 2, 'rgba(255,255,255,.22)')}
-      {/* Monitör ve Ekran */}
+      {/* Monitor and Screen */}
       {P(0, -2, 46, 17, 'var(--bez)', { borderRadius: 3 })}
       {P(3, 1, 40, 11, 'var(--scr)')}
       {bars.map(([w, c], i) => (
         <React.Fragment key={i}>{P(5, 3 + i * 3, w, 2, c)}</React.Fragment>
       ))}
-      {/* Monitör Ayağı, Klavye ve Kahve Kupası */}
+      {/* Monitor Stand, Keyboard and Coffee Mug */}
       {P(19, 15, 8, 3, 'var(--bez)')}
       {P(54, 20, 34, 5, 'var(--kbd)', { borderRadius: 2 })}
       {P(100, 17, 9, 8, '#8f9aa8')}
@@ -319,7 +319,7 @@ function Desk({ x, y, bars }: { x: number; y: number; bars: [number, string][] }
   );
 }
 
-/** PM'in yuvarlak köşeli toplantı tipi masası */
+/** PM's round-cornered meeting-style desk */
 function PmDesk({ x, y }: { x: number; y: number }) {
   return (
     <div style={{ position: 'absolute', left: x, top: y, width: DESK_W, height: 40 }}>
@@ -408,7 +408,7 @@ const ROLE_LOOKS: Record<string, RoleLook> = {
   },
 };
 
-/** Kapsayıcıya sığdırmak için ölçek (genişlik ve yükseklik) */
+/** Scale to fit the container (width and height) */
 function useFitScale(baseW: number, baseH: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -430,7 +430,7 @@ function useFitScale(baseW: number, baseH: number) {
 
 export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent, selectedAgentId, gathering }) => {
   const { t } = useI18n();
-  // Kayıtlı roller (sabit sırada) + özel ajanlar; her biri departmanına göre odaya yerleşir
+  // Registered roles (in fixed order) + custom agents; each is placed in its department's room
   const entries = useMemo(() => {
     const known = Object.keys(ROLE_LOOKS);
     const knownSet = new Set(known);
@@ -443,7 +443,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
   }, [agents]);
 
   const layout = useMemo(() => computeLayout(entries.map(e => ({ key: e.key, deptId: e.deptId }))), [entries]);
-  // Tıklanan baloncuk kapanır; aynı ajan yeni bir şey söyleyince yeniden görünür
+  // A clicked bubble closes; it reappears when the same agent says something new
   const [dismissed, setDismissed] = useState<Record<string, string>>({});
   const { ref, scale } = useFitScale(layout.width, layout.height);
 
@@ -476,12 +476,12 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
           background: 'repeating-linear-gradient(45deg, var(--flr) 0, var(--flr) 46px, var(--flr2) 46px, var(--flr2) 48px)',
         }}
       >
-        {/* Üst Duvar (Wall) */}
+        {/* Top Wall */}
         <div
           className="absolute left-0 top-0 w-full border-b border-line2 flex items-center px-4"
           style={{ height: WALL_H, background: 'var(--wall)' }}
         >
-          {/* Beyaz Tahta (Whiteboard) */}
+          {/* Whiteboard */}
           <div
             className="absolute top-3 rounded-sm border shadow-sm flex flex-col justify-between p-2"
             style={{ left: 36, width: 140, height: 50, background: 'var(--board)', borderColor: 'var(--frame)' }}
@@ -497,7 +497,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
             </div>
           </div>
 
-          {/* Ofis Penceresi (Window) */}
+          {/* Office Window */}
           <div
             className="absolute top-2 rounded-md border-2 border-line2 shadow-inner overflow-hidden flex"
             style={{ left: 240, width: 100, height: 54, background: '#84c5f4' }}
@@ -510,7 +510,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
             </div>
           </div>
 
-          {/* Büyük Kod Ekranı (Big Code Screen) */}
+          {/* Big Code Screen */}
           <div
             className="absolute top-3 rounded border border-line2 shadow-md p-2 flex flex-col justify-between font-mono text-[8px]"
             style={{ left: 420, width: 130, height: 48, background: '#12161f' }}
@@ -525,7 +525,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
             </div>
           </div>
 
-          {/* Ofis Saati (Clock) */}
+          {/* Office Clock */}
           <div
             className="absolute top-4 w-9 h-9 rounded-full border-2 border-line2 flex items-center justify-center shadow-sm"
             style={{ left: 630, background: 'var(--board)' }}
@@ -535,7 +535,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
             <div className="w-1.5 h-1.5 rounded-full bg-err absolute" />
           </div>
 
-          {/* Sunucu Kabini (Server Rack) */}
+          {/* Server Rack */}
           <div
             className="absolute top-2 rounded border border-line2 shadow-md p-1.5 flex flex-col justify-between"
             style={{ left: 740, width: 90, height: 54, background: '#171c26' }}
@@ -562,16 +562,16 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
             <div className="w-6 h-6 rounded-sm bg-okd dark:bg-okd/60 border border-ok/50 shadow-xs" />
           </div>
 
-          {/* Kat planı rozeti */}
+          {/* Floor plan badge */}
           <div className="absolute top-5 right-4 text-[9px] font-mono px-2 py-1 rounded bg-panel border border-line text-ink3">
             {t('agents.office.rooms', { n: layout.rooms.filter(r => r.kind === 'dept').length }, '{n} oda')} • {t('agents.office.desks', { n: layout.slots.size }, '{n} masa')}
           </div>
         </div>
 
-        {/* Departman odaları ve toplantı odası */}
+        {/* Department rooms and meeting room */}
         {layout.rooms.map(room => <RoomBox key={room.id} room={room} />)}
 
-        {/* Canlı Akış Çizgileri (SVG Flow Connectors) — masa konumlarından türetilir */}
+        {/* Live Flow Lines (SVG Flow Connectors) — derived from desk positions */}
         <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ zIndex: 10 }}>
           <defs>
             <style>
@@ -588,10 +588,10 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
           })}
         </svg>
 
-        {/* Yuvarlak toplantı masası */}
+        {/* Round meeting table */}
         <MeetingTable x={layout.meeting.x} y={layout.meeting.y} r={layout.meeting.r} active={!!gathering?.active} reason={gathering?.reason} count={participants.length} />
 
-        {/* Masalar ve Karakterler */}
+        {/* Desks and Characters */}
         {entries.map(({ key: roleKey, conf }) => {
           const slot = layout.slots.get(roleKey);
           if (!slot) return null;
@@ -628,7 +628,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
             <div key={roleKey} className="absolute" style={{ left: 0, top: 0, zIndex: 20 }}>
               {roleKey === 'PM' ? <PmDesk x={slot.desk[0]} y={slot.desk[1]} /> : <Desk x={slot.desk[0]} y={slot.desk[1]} bars={conf.bars} />}
 
-              {/* Karakter (tıkla → zaman çizelgesi); toplantıda masaya yürür */}
+              {/* Character (click -> timeline); walks to the table during a meeting */}
               <div
                 role="button"
                 title={`${conf.label}: ${t('agents.office.openTimeline', undefined, 'zaman çizelgesini aç')}`}
@@ -641,7 +641,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
               />
               <Person x={pos[0]} y={pos[1]} look={conf.look} opacity={isIdle && !seat ? 0.82 : 1} />
 
-              {/* Ajan İsim Rozeti (masanın altında, ortalı) */}
+              {/* Agent Name Badge (under the desk, centered) */}
               <div
                 style={{ position: 'absolute', left: slot.desk[0] + DESK_W / 2, top: slot.desk[1] + 44, transform: 'translateX(-50%)' }}
                 className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#1c222c] border border-line2 shadow-sm font-mono text-[9.5px] text-[#f3f5f8] whitespace-nowrap z-30"
@@ -652,7 +652,7 @@ export const AgentOffice: React.FC<AgentOfficeProps> = ({ agents, onSelectAgent,
                 {isBugFix && <span className="w-1.5 h-1.5 rounded-full bg-err animate-ping shrink-0" />}
               </div>
 
-              {/* Canlı Konuşma / Dosya Baloncuğu — karakterin üstünde ortalı, masa hücresini aşmaz */}
+              {/* Live Speech / File Bubble — centered above the character, does not exceed the desk cell */}
               {(isWorking || isBugFix || isError || agent.active_file) && dismissed[roleKey] !== bubbleText && (
                 <div
                   role="button"

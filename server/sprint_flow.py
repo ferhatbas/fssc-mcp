@@ -1,7 +1,7 @@
-"""Sprint kipi akış adımları (F3): sprint planı/taahhüdü, kapanış (review-retro), yeniden kapsamlama ve koşu kurulumu.
+"""Sprint-mode flow steps (F3): sprint plan/commitment, closing (review-retro), re-scoping and run setup.
 
-`pipeline.run_server_step` plan ve kapanış kayıtlarını buraya yönlendirir. Bu adımların Jira maddesi yoktur (`issue_id=SPRINT-n`);
-durumları `hub.sprint_state` (kalıcı: `.fs-workspace/sprint_state.json`) ve `FS-docs/sprints/sprint-n.json` içindedir.
+`pipeline.run_server_step` routes the plan and closing records here. These steps have no Jira item (`issue_id=SPRINT-n`);
+their state lives in `hub.sprint_state` (persistent: `.fs-workspace/sprint_state.json`) and `FS-docs/sprints/sprint-n.json`.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from .steps import SERVER_SIDE_ORDERS
 
 log = logging.getLogger("fssc.sprint_flow")
 
-REVIEW_GATES = (5, 6, 7, 9)   # sözleşme uyumu, QA, E2E, PO kabulü (§7.3); ARCHITECT gözden geçirmesi F6'da eklenir
+REVIEW_GATES = (5, 6, 7, 9)   # contract conformance, QA, E2E, PO acceptance (§7.3); the ARCHITECT review is added in F6
 
 
 def _iso() -> str:
@@ -50,7 +50,7 @@ def new_review_record(n: int) -> StepRecord:
 
 
 def _queued_step(hub, issue_id: str, statuses=("PENDING",)):
-    """İşin etkin (ya da sürdürülebilir) koşuda BAŞLAMAMIŞ görev adımı varsa (run, step); yoksa None."""
+    """The (run, step) of a task step for the work that has NOT started in the active (or resumable) run; None if there is none."""
     from . import driver as DRV
     pid = hub.active_project_id
     run = hub.active_run_for(pid) or next(iter(DRV.abandoned_runs(hub, pid)), None)
@@ -61,7 +61,7 @@ def _queued_step(hub, issue_id: str, statuses=("PENDING",)):
 
 
 async def _move_queued_step(hub, issue: Dict[str, Any], run: PipelineRun, step: StepRecord) -> Dict[str, Any]:
-    """Planlanmış sprintin kuyruğundaki işi geçerli adımın hemen arkasına taşır ("Önce yap"): kapsam değişmez, yalnızca sıra değişir."""
+    """Moves the planned sprint's queued work right after the current step ("Do first"): scope does not change, only the order."""
     idx = run.steps.index(step)
     cur = run.cursor
     if idx <= cur + 1:
@@ -81,12 +81,12 @@ async def _move_queued_step(hub, issue: Dict[str, Any], run: PipelineRun, step: 
 
 
 async def expedite_issue(hub, issue_id: str, mode: Optional[str]) -> Dict[str, Any]:
-    """Yöneticinin işi öne alması. `mode`:
-    - `next_sprint`: sıradaki sprintin başına (planlamada her şeyden önce seçilir; kapasite sınırı yine geçerlidir);
-    - `now` ("önce yap"): çalışan (ya da sürdürülebilir) sprint koşusunda geçerli adımdan HEMEN sonra bu iş yapılır; sprint kapsamına eklenir ve `scope_changes`e yazılır
-      (kapasiteyi aşarsa uyarı döner, engellemez: yönetici kararıdır). Çalışan sprint koşusu yoksa `next_sprint`e düşer (`fallback`);
-    - boş/`none`: bayrak kaldırılır.
-    Yalnızca backlog'daki, henüz bir sprinte alınmamış iş öne alınabilir. Gerçek eşzamanlı (paralel) koşu yoktur: tek koşu sırayla yürür."""
+    """Manager pulling work forward. `mode`:
+        - `next_sprint`: to the head of the next sprint (picked before anything else in planning; the capacity limit still applies);
+        - `now` ("do first"): in the running (or resumable) sprint run this work is done RIGHT AFTER the current step; it is added to the sprint scope and written to `scope_changes`
+          (if it exceeds capacity a warning is returned, it does not block: it is the manager's decision). If there is no running sprint run it falls back to `next_sprint` (`fallback`);
+        - empty/`none`: the flag is cleared.
+        Only backlog work not yet taken into a sprint can be pulled forward. There is no truly concurrent (parallel) run: a single run proceeds in order."""
     issue = hub.jira_issues.get(issue_id)
     if issue is None:
         raise KeyError(issue_id)
@@ -104,7 +104,7 @@ async def expedite_issue(hub, issue_id: str, mode: Optional[str]) -> Dict[str, A
 
     if str(issue.get("kind", "")).lower() != "task":
         if issue.get("issue_type") in ("TASK", "BUG"):
-            await hub.update_jira_issue(issue_id, {"kind": "task", **({} if issue.get("work_type") else {"work_type": SP.default_work_type(issue)})})       # panodan elle girilen iş de sprint adımı olabilsin
+            await hub.update_jira_issue(issue_id, {"kind": "task", **({} if issue.get("work_type") else {"work_type": SP.default_work_type(issue)})})       # work entered manually from the dashboard can also be a sprint step
         else:
             raise ValueError(tx("Yalnızca görev (task) ve hata (bug) işleri öne alınabilir; epik/hikâye değil."))
     if mode is None:
@@ -159,7 +159,7 @@ _ROLE_HINTS = (
     ("FRONTEND_DEV", r"arayüz|\bui\b|ekran|react|frontend|tasarım|responsive"),
     ("DOCUMENTOR", r"belge|döküman|dokuman|kılavuz|readme"),
 )
-INTAKE_TASK_MAX_CHARS = 600        # bundan uzun yönetici girdisi şartname sayılır (PM değerlendirir); kısası doğrudan iş olur
+INTAKE_TASK_MAX_CHARS = 600        # a manager input longer than this is treated as a spec (the PM assesses it); a shorter one becomes a task directly
 
 
 def _guess_role(text: str) -> str:
@@ -173,9 +173,9 @@ def _guess_role(text: str) -> str:
 
 async def create_manager_task(hub, text: str, spec_id: Optional[str] = None, urgent: bool = False, *, role: Optional[str] = None, work_type: Optional[str] = None,
                               title: Optional[str] = None, description: Optional[str] = None, criteria: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
-    """Kısa bir yönetici girdisinden doğrudan backlog işi açar (kind=task, origin=MANAGER) ve panoda hemen görünür olur.
-    Rol metinden tahmin edilir; açıklama ve kabul kriteri `adopt_manual_tasks` ile taslak olarak doldurulur (needs_grooming). `urgent` ise iş
-    çalışan sprint koşusunda geçerli adımdan hemen sonra yapılacak şekilde öne alınır (yoksa sıradaki sprintin başına). Zaten benzer açık iş varsa yenisi açılmaz."""
+    """Opens a backlog item (kind=task, origin=MANAGER) directly from a short manager input and it is immediately visible on the dashboard.
+        The role is guessed from the text; description and acceptance criteria are filled in as a draft by `adopt_manual_tasks` (needs_grooming). If `urgent`, the item
+        is pulled forward to be done right after the current step in the running sprint run (otherwise to the head of the next sprint). If a similar open item already exists, no new one is opened."""
     import re
     text = " ".join(str(text or "").split())
     if not text or len(text) > INTAKE_TASK_MAX_CHARS or not SP.enabled(hub):
@@ -205,8 +205,8 @@ async def create_manager_task(hub, text: str, spec_id: Optional[str] = None, urg
 
 
 async def plan_review_for_blocked(hub, n: int) -> Dict[str, Any]:
-    """PRECONDITION_LOST (mimar gözden geçirmesi yok) ile BLOCKED sprint için ARCHITECT gözden geçirmesini bir koşuya ekler: etkin koşu ya da en ilerlemiş
-    terk edilmiş MCP koşusu (imleçten sonra). Adım bitince sprint kendiliğinden kapanır (quality.settle_blocked_sprint)."""
+    """Adds the ARCHITECT review to a run for a sprint that is BLOCKED with PRECONDITION_LOST (no architect review): the active run or the most advanced
+        abandoned MCP run (after the cursor). When the step finishes the sprint closes by itself (quality.settle_blocked_sprint)."""
     sp = SP.get_sprint(hub, n)
     if sp is None or sp.get("status") != "BLOCKED" or (sp.get("blocked") or {}).get("reason") != "PRECONDITION_LOST":
         raise ValueError(tx("Sprint {n} mimar gözden geçirmesi yüzünden engelli değil.", n=n))
@@ -215,13 +215,13 @@ async def plan_review_for_blocked(hub, n: int) -> Dict[str, Any]:
     from . import driver as DRV
     pid = hub.active_project_id
     run = hub.active_run_for(pid) or next(iter(DRV.abandoned_runs(hub, pid)), None)
-    if run is None or (run.is_terminal and run.status != "ABANDONED"):      # terk edilmiş koşu sürdürülünce eklenen adımı çalıştırır
+    if run is None or (run.is_terminal and run.status != "ABANDONED"):      # runs the step added when an abandoned run is resumed
         raise ValueError(tx("Gözden geçirmeyi ekleyecek koşu yok: önce koşuyu başlatın ya da sürdürün, sonra tekrar deneyin."))
     existing = next((s for s in run.steps if s.kind == "review" and s.sprint == n), None)
     if existing is not None and existing.status in ("PENDING", "ACTIVE", "WAITING_APPROVAL"):
         return {"run_id": run.run_id, "order": existing.order, "already_planned": True}
     rec = new_review_record(n)
-    if existing is not None:                          # aynı koşuda bu sprintin gözden geçirmesi zaten çalışmış ama sprint hâlâ engelli: yeni koşu gerekir
+    if existing is not None:                          # this sprint's review already ran in the same run but the sprint is still blocked: a new run is needed
         raise ValueError(tx("Bu koşuda sprint {n} gözden geçirmesi zaten çalıştı ({status}); sonuç sprinti kapatmadı. Yeni bir koşu başlatıp tekrar deneyin.", n=n, status=existing.status))
     run.insert_after_cursor([rec])
     sp["blocked"]["review_planned"] = {"run_id": run.run_id, "order": rec.order, "at": _iso()}
@@ -245,12 +245,12 @@ def new_meeting_record(n: int, mtype: str) -> StepRecord:
 
 
 def planning_meeting_type(hub) -> str:
-    """Sprint 1 öncesi `kickoff`, sonrası `planning` (§8.1)."""
+    """`kickoff` before sprint 1, `planning` after (§8.1)."""
     return "kickoff" if not any(s["status"] in ("CLOSED", "BLOCKED") for s in SP.ensure_state(hub)["sprints"]) else "planning"
 
 
 def rescope_records(hub) -> List[StepRecord]:
-    """FIX_LIMIT / TOKEN_LIMIT ile taşınan işler için ARCHITECT yeniden kapsamlama adımları (taahhütten önce zorunlu)."""
+    """ARCHITECT re-scoping steps for work carried over by FIX_LIMIT / TOKEN_LIMIT (mandatory before commitment)."""
     out = []
     for i in sorted(hub.jira_issues.values(), key=lambda x: int(x.get("order", 0) or 0)):
         if str(i.get("kind", "")).lower() == "task" and i.get("needs_rescope") and i.get("status") == "BACKLOG":
@@ -260,14 +260,14 @@ def rescope_records(hub) -> List[StepRecord]:
 
 
 def sprint_step_records(hub, n: int, items: List[Dict[str, Any]]) -> List[StepRecord]:
-    """Bir sprintin görev adımları + inceleme kapıları + review-retro toplantısı + kapanış (taahhütte ve sürdürmede aynı liste)."""
+    """A sprint's task steps + review gates + review-retro meeting + closing (the same list at commitment and at resume)."""
     records: List[StepRecord] = []
     for i in items:
         records.append(StepRecord(order=int(i["order"]), issue_id=i["id"], role=i.get("assignee") or "BACKEND_DEV", kind="task",
                                   title=i.get("title", ""), round=n, work_type=i.get("work_type") or "", sprint=n))
     for order in REVIEW_GATES:
         if order == 9 and Q.strict(hub):
-            records.append(new_review_record(n))     # sıkı DoD: ARCHITECT gözden geçirmesi PO kabulünden önce (§7.3, §7.7)
+            records.append(new_review_record(n))     # strict DoD: ARCHITECT review before PO acceptance (§7.3, §7.7)
         gate_issue = hub.jira_issues.get(f"JIRA-{order}")
         if gate_issue:
             records.append(StepRecord(order=order, issue_id=gate_issue["id"], role=gate_issue.get("assignee", "QA"), kind="phase",
@@ -278,13 +278,13 @@ def sprint_step_records(hub, n: int, items: List[Dict[str, Any]]) -> List[StepRe
 
 
 def open_sprint(hub) -> Optional[Dict[str, Any]]:
-    """Taahhüt edilmiş ama kapanmamış sprint: koşusu kalmadıysa (iptal/yitik) yenisi planlanmaz, bu sprint sürdürülür."""
+    """A sprint that was committed but not closed: if its run is gone (cancelled/lost) a new one is not planned, this sprint is resumed."""
     open_ones = [s for s in SP.ensure_state(hub)["sprints"] if s["status"] in ("COMMITTED", "IN_PROGRESS", "REVIEW")]
     return max(open_ones, key=lambda s: s["sprint_number"]) if open_ones else None
 
 
 def resume_records(hub, sp: Dict[str, Any]) -> List[StepRecord]:
-    """Açık sprintin kalan adımları: taahhüt edilen işlerden bitmemiş olanlar + kapılar + retro + kapanış (kickoff/plan tekrarlanmaz)."""
+    """Remaining steps of the open sprint: unfinished committed work + gates + retro + closing (kickoff/plan is not repeated)."""
     items = []
     for iid in sp.get("committed_issue_ids") or []:
         issue = hub.jira_issues.get(iid)
@@ -295,8 +295,8 @@ def resume_records(hub, sp: Dict[str, Any]) -> List[StepRecord]:
 
 def build_sprint_run(hub, project_id: str, project_dir: str, engine: str, step_by_step: bool, with_intake: bool = True,
                      spec_ids: Optional[List[str]] = None, custom_prompt: str = "") -> PipelineRun:
-    """Yükleme sonrası değerlendirmeyle başlayan dinamik koşu: PM → ARCHITECT → (yeniden kapsamlama) → sprint planı.
-    Açık (taahhütlü, kapanmamış) sprint varsa plan yerine o sprintin kalan adımları gelir: iş baştan başlamaz, sprint N+1 planlanmaz."""
+    """Dynamic run starting with the post-upload assessment: PM → ARCHITECT → (re-scoping) → sprint plan.
+        If an open (committed, unclosed) sprint exists, that sprint's remaining steps come instead of the plan: work does not restart, sprint N+1 is not planned."""
     steps: List[StepRecord] = []
     if with_intake:
         steps.append(StepRecord(order=1, issue_id="JIRA-1", role="PM", kind="phase", title=(hub.jira_issues.get("JIRA-1") or {}).get("title", tx("Değerlendirme"))))
@@ -317,7 +317,7 @@ def build_sprint_run(hub, project_id: str, project_dir: str, engine: str, step_b
 
 
 # ---------------------------------------------------------------------------
-# Sprint planı / taahhüt
+# Sprint plan / commitment
 # ---------------------------------------------------------------------------
 async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOutcome":
     project_dir = P.project_dir_for(hub, run)
@@ -334,8 +334,8 @@ async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOut
     run.status = "ACTIVE"
     hub.active_run_id = run.run_id
 
-    await M.expire_questions(hub)    # süresi dolan teknoloji dışı sorular önerilen cevapla DEFAULTED olur (§3.3)
-    await ensure_design_task(hub)    # arayüz işi var ama tasarım yoksa: frontend'den ÖNCE tasarım görevi (yönetici onaylı)
+    await M.expire_questions(hub)    # expired non-technology questions become DEFAULTED with the recommended answer (§3.3)
+    await ensure_design_task(hub)    # there is UI work but no design: a design task BEFORE the frontend (manager-approved)
 
     if sp is None:
         cap, basis = SP.capacity(hub)
@@ -344,7 +344,7 @@ async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOut
             return await _no_work(hub, run, record, n)
         for old in SP.ensure_state(hub)["sprints"]:
             if old["status"] == "PLANNING":
-                old["status"] = "CANCELLED"     # yarım kalmış önceki planlama
+                old["status"] = "CANCELLED"     # half-finished earlier planning
         goal = (SP.ensure_state(hub)["meeting_commitments"].get(str(n)) or {}).get("goal") or SP.goal_for(hub, items, n)
         sp = SP.new_sprint(hub, n, str(goal)[:300])
         sp["meetings"]["planning"] = next((m["file"] for m in reversed(SP.ensure_state(hub)["meetings"])
@@ -363,7 +363,7 @@ async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOut
     elif run.run_id not in sp["run_ids"]:
         sp["run_ids"].append(run.run_id)
 
-    # Engelleyici soru açıksa sprint BLOCKED (BLOCKING_QUESTION); yönetici cevaplayana kadar hiçbir adım ilerlemez (§3.4)
+    # If a blocking question is open the sprint is BLOCKED (BLOCKING_QUESTION); no step advances until the manager answers (§3.4)
     blockers = M.open_blocking(hub)
     if blockers:
         SP.set_sprint_status(hub, sp, "BLOCKED", blocked={"reason": "BLOCKING_QUESTION", "since": now, "previous_status": "PLANNING",
@@ -383,11 +383,11 @@ async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOut
         SP.set_sprint_status(hub, sp, sp["blocked"].get("previous_status") or "PLANNING", blocked=None)
         await hub.broadcast({"type": "SPRINT_UNBLOCKED", "sprint": n})
 
-    # Taahhüt onayı: manual yönetici onayı bekler; timeout_default süre dolunca (autonomy.question_timeout_s) sunucu taahhüt eder (by: TIMEOUT), süre 0 ise anında (G3)
+    # Commitment approval: manual waits for manager approval; timeout_default makes the server commit when the time runs out (autonomy.question_timeout_s) (by: TIMEOUT), immediately if the time is 0 (G3)
     commit_timeout = M.autonomy(hub)["question_timeout_s"] if c["commit_approval"] == "timeout_default" else None
     waits_manager = c["commit_approval"] == "manual" or (c["commit_approval"] == "timeout_default" and commit_timeout != 0)
     if c["commit_approval"] == "timeout_default" and commit_timeout == 0 and not sp.get("commit_approved"):
-        sp["commit_approval"] = {**(sp.get("commit_approval") or {}), "by": "TIMEOUT"}     # süre 0: beklemeden kesinleşir (L3)
+        sp["commit_approval"] = {**(sp.get("commit_approval") or {}), "by": "TIMEOUT"}     # time is 0: finalizes without waiting (L3)
     if waits_manager and not sp.get("commit_approved"):
         info = {
             "kind": "sprint_commit", "run_id": run.run_id, "order": record.order, "issue_id": record.issue_id,
@@ -405,12 +405,12 @@ async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOut
         await hub.broadcast({"type": "STEP_WAITING_APPROVAL", "step_info": hub.pending_step_approval})
         await P.publish_run(hub, run)
         if c["commit_approval"] == "timeout_default" and commit_timeout:
-            sp["commit_deadline"] = _deadline(float(commit_timeout))          # G5: panoda geri sayım
+            sp["commit_deadline"] = _deadline(float(commit_timeout))          # G5: countdown on the dashboard
             asyncio.create_task(_commit_timeout(hub, run, sp, token, float(commit_timeout)), name=f"sprint-commit-timeout-{n}")
         return P.StepOutcome(status="WAITING_APPROVAL", approval_token=token, message=tx("Sprint {n} taahhüdü yönetici onayı bekliyor", n=n)
                              + (" " + tx("(süre: {sec} sn; dolunca kendiliğinden kesinleşir).", sec=int(commit_timeout)) if commit_timeout else "."))
 
-    # Taahhüt
+    # Commitment
     items = [hub.jira_issues[i] for i in sp["proposed_issue_ids"] if i in hub.jira_issues and SP._eligible(hub, hub.jira_issues[i])]
     if not items:
         return await _no_work(hub, run, record, n)
@@ -444,7 +444,7 @@ async def run_plan_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOut
 
 
 async def _no_work(hub, run: PipelineRun, record: StepRecord, n: int) -> "P.StepOutcome":
-    """Taahhüt edilecek iş yok: ürün bitmişse proje DONE, değilse koşu sonlanır (yeni yükleme bekler)."""
+    """No work to commit: if the product is finished the project is DONE, otherwise the run ends (waits for a new upload)."""
     st = SP.ensure_state(hub)
     open_tasks = [i for i in hub.jira_issues.values() if str(i.get("kind", "")).lower() == "task" and i.get("status") != "DONE" and not i.get("deleted")]
     if not open_tasks and SP.existing_stories(hub):
@@ -460,7 +460,7 @@ async def _no_work(hub, run: PipelineRun, record: StepRecord, n: int) -> "P.Step
 
 
 # ---------------------------------------------------------------------------
-# Sprint kapanışı: taşıma, metrik, review-retro, etiket
+# Sprint closing: carry-over, metrics, review-retro, label
 # ---------------------------------------------------------------------------
 async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOutcome":
     project_dir = P.project_dir_for(hub, run)
@@ -476,8 +476,8 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         await P.advance_run(hub, run)
         return P.StepOutcome(status="RUN_COMPLETE" if run.is_terminal else "NEXT", message=tx("Sprint kaydı yok."))
     if Q.strict(hub) and not (sp.get("arch_review") or {}).get("done") and not any(s.kind == "review" and s.sprint == n for s in run.steps):
-        # Sıkı DoD kapanışı mimar gözden geçirmesi ister ama bu koşuda planlanmamış (eski koşu / eksik plan): sprinti BLOCKED'a düşürmek yerine
-        # gözden geçirmeyi kapanıştan hemen önce ekle; kapanış, gözden geçirme bitince yeniden denenir.
+        # Strict-DoD closing requires an architect review but it was not planned in this run (old run / incomplete plan): instead of dropping the sprint to BLOCKED,
+        # add the review right before closing; closing is retried when the review finishes.
         record.status, record.started_at = "PENDING", None
         run.steps.insert(run.cursor, new_review_record(n))
         await hub.record_event(trace_id=run.run_id, from_agent="SCRUM_MASTER", to_agent="ARCHITECT", action="ARCH_REVIEW_PLANNED", status="IN_PROGRESS",
@@ -509,7 +509,7 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
     metrics = summary["metrics"]
     sp.update({"completed_issue_ids": completed, "carried_over": carried, "metrics": metrics, "closed_at": now})
 
-    # Öğrenme döngüsü (§8.5): önce önceki sprintte yazılan prompt değişikliklerini bu sprintin ölçümüyle sına (düşüş → geri al), sonra bu retronun aksiyonlarını uygula
+    # Learning loop (§8.5): first test the prompt changes written in the previous sprint against this sprint's measurement (drop → revert), then apply this retro's actions
     await L.evaluate_prompt_changes(hub, run, sp)
 
     async def _create_retro(tasks):
@@ -517,7 +517,7 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         await P._create_task_issues(hub, run, P.backlog_for(hub, tasks, 20), parent_id=record.issue_id, origin="RETRO", issue_type="TASK")
     await L.apply_retro_actions(hub, run, sp, project_dir, _create_retro)
 
-    blocked = [x for x in carried if x["count"] >= c["carry_over_limit"]]   # §3.4: aynı iş carry_over_limit kez taşındı → BLOCKED
+    blocked = [x for x in carried if x["count"] >= c["carry_over_limit"]]   # §3.4: the same work was carried over carry_over_limit times → BLOCKED
     precondition = None
     if Q.strict(hub):
         async def _create(tasks):
@@ -535,21 +535,21 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         blocked = [{"issue_id": "DoD", "count": 0}]
         SP.set_sprint_status(hub, sp, "BLOCKED")
     else:
-        SP.set_sprint_status(hub, sp, "CLOSED", blocked=None)      # eski BLOCKED kaydı kapanmış sprintte "engellendi" göstermesin
+        SP.set_sprint_status(hub, sp, "CLOSED", blocked=None)      # the old BLOCKED record should not show "blocked" in a closed sprint
 
     docs_rel = hub_docs_path(hub, "", project_dir)
     date = now[:10]
     retro_meeting = next((m for m in reversed(SP.ensure_state(hub)["meetings"]) if m["sprint"] == n and m["type"] == "review-retro"), None)
     if retro_meeting is not None:
-        await M.write_minutes(hub, retro_meeting)       # metrikler artık sprint kaydında: tutanak kesin rakamlarla yeniden üretilir
+        await M.write_minutes(hub, retro_meeting)       # metrics are now in the sprint record: the minutes are regenerated with the final figures
         sp["meetings"]["review_retro"] = retro_meeting["file"]
     else:
         retro_rel = f"{docs_rel}/meetings/{date}_sprint-{n}-review-retro.md"
         sp["meetings"]["review_retro"] = SP._write(project_dir, retro_rel, SP.retro_markdown(sp, hub.jira_issues))
     try:
         from . import preview as PV
-        await PV.refresh_after_sprint(hub)          # demo kapısı: önizleme ortamı sprintin son değişiklikleriyle yeniden derlenir (arka planda)
-    except Exception:                               # önizleme hatası sprint kapanışını bozmasın
+        await PV.refresh_after_sprint(hub)          # demo gate: the preview environment is rebuilt with the sprint's latest changes (in the background)
+    except Exception:                               # a preview failure must not break sprint closing
         log.warning("preview refresh failed", exc_info=True)
     if hub.get_settings().get("auto_commit", True):
         await SCM.commit_all(project_dir, tx("chore(sprint-{n}): sprint {n} kapanışı ve review-retro", n=n))
@@ -574,19 +574,19 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
     if blocked:
         await P.finalize_run(hub, run, status="FAILED", reason="sprint_blocked:" + str((sp.get("blocked") or {}).get("reason") or "CARRY_OVER_LIMIT"))
         return P.StepOutcome(status="RUN_COMPLETE", message=record.summary)
-    all_ac_accepted = all(a.get("status") == "ACCEPTED" for a in st["acs"].values()) if Q.strict(hub) else True   # §7.9: PRD'deki her kriter PO tarafından kabul
+    all_ac_accepted = all(a.get("status") == "ACCEPTED" for a in st["acs"].values()) if Q.strict(hub) else True   # §7.9: every criterion in the PRD accepted by the PO
     if not open_tasks and not carried and metrics["uat_rejections"] == 0 and all_ac_accepted:
         st["project_status"] = "DONE"
         await hub.broadcast({"type": "PROJECT_DONE"})
         await P.advance_run(hub, run)
         return P.StepOutcome(status="RUN_COMPLETE" if run.is_terminal else "NEXT", message=record.summary + " " + tx("Ürün tamamlandı."))
     repeat = SP.repeat_check(hub, n)
-    if repeat:                                       # devre kesici: aynı iş sprint sprint tekrarlanıyor; zincir durur, yönetici nedeni çözüp devam eder
+    if repeat:                                       # circuit breaker: the same work repeats sprint after sprint; the chain stops, the manager resolves the cause and continues
         st["project_status"] = "PAUSED"
         st["pause_reason"] = {"code": "REPEATING_SPRINTS", "detail": repeat, "since": _iso()}
         await hub.broadcast({"type": "SPRINTS_REPEATING", "detail": repeat})
         from . import conflict as CF
-        await CF.raise_circuit_break(hub, run, repeat, n)          # çakışma kuralı: sessizce durma; neden + öneriyi sun, cevapla sonraki sprint kendiliğinden başlasın
+        await CF.raise_circuit_break(hub, run, repeat, n)          # conflict rule: do not stop silently; present the cause + recommendation, and the next sprint starts by itself once answered
     elif len(st["sprints"]) >= min(c["max_sprints"], M.autonomy(hub)["budget"]["max_sprints"]):
         st["project_status"] = "PAUSED"
         await hub.broadcast({"type": "BUDGET_EXCEEDED", "limit": "max_sprints"})
@@ -598,13 +598,13 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
 
 
 async def resume_if_budget_allows(hub, acknowledge: bool = False) -> bool:
-    """Proje `max_sprints` bütçesi yüzünden PAUSED idiyse ve bütçe artık yeni sprinte izin veriyorsa ACTIVE'e döner (yönetici bütçeyi artırdığında ya da yeni koşu başlattığında)."""
+    """If the project was PAUSED because of the `max_sprints` budget and the budget now allows a new sprint, it returns to ACTIVE (when the manager raises the budget or starts a new run)."""
     st = SP.ensure_state(hub)
     if st.get("project_status") != "PAUSED":
         return False
     if len(st["sprints"]) >= min(SP.cfg(hub)["max_sprints"], M.autonomy(hub)["budget"]["max_sprints"]):
         return False
-    if st.get("pause_reason") and not acknowledge:      # devre kesici: yönetici nedeni gördüğünü onaylamadan sürmez
+    if st.get("pause_reason") and not acknowledge:      # circuit breaker: does not continue until the manager confirms having seen the cause
         return False
     st["pause_reason"] = None
     st["project_status"] = "ACTIVE"
@@ -614,7 +614,7 @@ async def resume_if_budget_allows(hub, acknowledge: bool = False) -> bool:
 
 
 async def _roll_up_parents(hub, completed: List[str], n: int) -> None:
-    """Bütün görevleri biten hikâye (ve bütün hikâyeleri biten epik) DONE olur; kapanan sprintle dondurulur."""
+    """A story whose tasks are all done (and an epic whose stories are all done) becomes DONE; frozen with the closing sprint."""
     parents = {(hub.jira_issues.get(i) or {}).get("parent_id") for i in completed}
     for pid in [p for p in parents if p and p in hub.jira_issues]:
         story = hub.jira_issues[pid]
@@ -631,7 +631,7 @@ async def _roll_up_parents(hub, completed: List[str], n: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Yeniden kapsamlama
+# Re-scoping
 # ---------------------------------------------------------------------------
 async def apply_rescope(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> None:
     from .steps.tasks import normalize_backlog
@@ -651,14 +651,14 @@ async def apply_rescope(hub, run: PipelineRun, record: StepRecord, payload: Dict
         created = await P._create_task_issues(hub, run, split, parent_id=issue.get("parent_id") or record.issue_id, origin="ARCHITECT")
     ctx = issue.get("rescope_context") or {}
     if ctx.get("immediate"):
-        # Yönetici takılan işin yeniden kapsamlanmasını seçti: yeniden tanımlanan iş ve bölünen alt işler hemen çalışan sprinte/koşuya eklenir
+        # The manager chose to re-scope the stuck work: the redefined work and the split sub-items are added immediately to the running sprint/run
         await hub.update_jira_issue(record.issue_id, {"rescope_context": None})
         await schedule_now(hub, run, record, [record.issue_id] + [r.issue_id for r in created])
     await hub.broadcast({"type": "TASK_RESCOPED", "issue_id": record.issue_id, "split": len(split)})
 
 
 async def schedule_now(hub, run: PipelineRun, record: StepRecord, issue_ids: List[str]) -> None:
-    """İşleri geçerli adımdan hemen sonra görev adımı olarak ekler; sprint kipinde sprint kapsamına yazar (`scope_changes`)."""
+    """Adds the work as task steps right after the current step; in sprint mode writes it into the sprint scope (`scope_changes`)."""
     n = int(record.sprint or 0)
     sp = SP.get_sprint(hub, n) if (run.mode == "sprint" and n) else None
     recs: List[StepRecord] = []
@@ -686,7 +686,7 @@ async def schedule_now(hub, run: PipelineRun, record: StepRecord, issue_ids: Lis
 
 
 def design_exists(hub) -> bool:
-    """Onaylanmış ya da teslim edilmiş tasarım sistemi dosyası projede var mı?"""
+    """Is there an approved or delivered design-system file in the project?"""
     import os
     from .paths import hub_docs_path
     pdir = (hub.projects.get(hub.active_project_id) or {}).get("path") or ""
@@ -695,8 +695,8 @@ def design_exists(hub) -> bool:
 
 
 async def ensure_design_task(hub, force: bool = False, brief: str = "") -> Optional[Dict[str, Any]]:
-    """DESIGNER çekirdek ajandır: bekleyen frontend işi varken tasarım sistemi + ilk ekranlar yoksa tek bir DESIGN görevi açılır (P0) ve açık frontend işleri
-    ona bağlanır (frontend, onaylı tasarımdan önce başlamaz). Zaten bir DESIGN işi (bitmiş dahil) ya da tasarım dosyası varsa hiçbir şey yapmaz."""
+    """DESIGNER is a core agent: when frontend work is pending and there is no design system + first screens, a single DESIGN task is opened (P0) and the open frontend items
+        are linked to it (frontend does not start before the approved design). If a DESIGN item (even a finished one) or a design file already exists, it does nothing."""
     if not SP.enabled(hub) or (not force and not hub.get_settings().get("design_first", True)):
         return None
     agent = (getattr(hub, "agents", None) or {}).get("DESIGNER")
@@ -707,7 +707,7 @@ async def ensure_design_task(hub, force: bool = False, brief: str = "") -> Optio
     existing = next((i for i in designs if i.get("status") != "DONE"), None) or (designs[0] if designs else None)
     if existing is not None and existing.get("status") != "DONE":
         return {"issue_id": existing["id"], "key": existing.get("key"), "existing": True, "status": existing.get("status")} if force else None
-    redesign = existing is not None and force            # yönetici tasarım istedi ama tasarım zaten tamamlanmış: yenileme turu (v2, v3...) açılır
+    redesign = existing is not None and force            # the manager asked for design but design is already complete: a refresh round (v2, v3...) is opened
     if design_exists(hub) and not force:
         return None
     open_fe = [i for i in issues if i.get("assignee") == "FRONTEND_DEV" and i.get("status") != "DONE" and not i.get("sprint")]
@@ -744,7 +744,7 @@ async def ensure_design_task(hub, force: bool = False, brief: str = "") -> Optio
 
 
 async def start_design_now(hub, brief: str = "") -> Dict[str, Any]:
-    """Yönetici: tasarım (DESIGNER) çalışması hemen başlasın — tasarım görevi açılır (varsa kullanılır) ve geçerli adımdan hemen sonra çalışacak şekilde öne alınır."""
+    """Manager: design (DESIGNER) work should start right away — a design task is opened (or reused if present) and pulled forward to run right after the current step."""
     out = await ensure_design_task(hub, force=True, brief=brief)
     if out is None:
         raise ValueError(tx("Tasarım görevi açılamadı: tasarım zaten tamamlanmış ya da DESIGNER ajanı/sprint kipi kapalı."))
@@ -754,9 +754,9 @@ async def start_design_now(hub, brief: str = "") -> Dict[str, Any]:
 
 
 def _proposal(hub, n: int, cap: int):
-    """Taahhüt önerisi: toplantının `commitment` çıktısı geçerliyse o (uygun, bağımlılığı sağlanan, kapasiteyi aşmayan işlerle), değilse sunucu seçimi."""
-    SP.adopt_manual_tasks(hub)                     # elle girilen işler planlayıcıya görünür olur (kind yoksa hiç seçilmezdi)
-    SP.merge_duplicates(hub)                       # aynı bulgudan çıkan kopya maddeler taahhütten önce tek maddede birleşir
+    """Commitment proposal: the meeting's `commitment` output if valid (with eligible, dependency-satisfied work that does not exceed capacity), otherwise the server's selection."""
+    SP.adopt_manual_tasks(hub)                     # manually entered work becomes visible to the planner (without a kind it would never be selected)
+    SP.merge_duplicates(hub)                       # duplicate items from the same finding are merged into one before commitment
     mc = SP.ensure_state(hub)["meeting_commitments"].get(str(n))
     if mc:
         eligible = {i["id"]: i for i in SP.candidates(hub, n)}
@@ -773,10 +773,10 @@ def _proposal(hub, n: int, cap: int):
                 chosen.append(issue)
             else:
                 out.append({"issue_id": iid, "reason": "BAĞIMLILIK"})
-        chosen = SP.execution_order(chosen) if chosen else chosen          # yürütme sırası toplantı listesine değil yönetici önceliğine göre
+        chosen = SP.execution_order(chosen) if chosen else chosen          # execution order follows the manager's priority, not the meeting's list
         if chosen and sum(1 for c in chosen if SP.is_test_work(c)) <= SP.test_cap(hub, cap) and sum(1 for c in chosen if SP.is_quality_work(c)) <= SP.quality_limit(hub, cap):
-            if len(chosen) < min(cap, max(1, cap // 2, SP.cfg(hub)["min_tasks"])) and not hub.get_settings().get("product_first"):      # ürün önce: toplantının dar taahhüdü başka işlerle doldurulmaz
-                # Toplantı kapasitenin yarısından azını taahhüt etti: sunucunun dengeli seçimiyle (bağımlılığı sağlanan) işlerle tamamlanır (sprint tek işle kalmasın)
+            if len(chosen) < min(cap, max(1, cap // 2, SP.cfg(hub)["min_tasks"])) and not hub.get_settings().get("product_first"):      # product first: the meeting's narrow commitment is not padded with other work
+                # The meeting committed to less than half the capacity: it is topped up with work chosen by the server's balanced selection (dependency-satisfied) (so the sprint doesn't end up with a single item)
                 have = {c["id"] for c in chosen}
                 done = {k for k, v in hub.jira_issues.items() if v.get("status") == "DONE"}
                 for extra in SP.select_items(hub, cap, n)[0]:
@@ -786,11 +786,11 @@ def _proposal(hub, n: int, cap: int):
                         chosen.append(extra)
                         have.add(extra["id"])
             return chosen, out
-        # test/kalite payı aşıldıysa sunucunun dengeli seçimine düşülür (özellik hikâyeleri test ve refactor işlerinin arkasında kalmasın)
+        # if the test/quality share is exceeded, falls back to the server's balanced selection (feature stories should not be left behind test and refactor work)
     return SP.select_items(hub, cap, n)
 
 # ---------------------------------------------------------------------------
-# G3: zaman aşımıyla taahhüt (§7.5) ve acil girdi toplantısı (§8.4)
+# G3: commitment by timeout (§7.5) and urgent-input meeting (§8.4)
 # ---------------------------------------------------------------------------
 def _deadline(seconds: float) -> str:
     from datetime import datetime, timedelta, timezone
@@ -798,7 +798,7 @@ def _deadline(seconds: float) -> str:
 
 
 async def _commit_timeout(hub, run: PipelineRun, sp: Dict[str, Any], token: str, timeout_s: float) -> None:
-    """`commit_approval=timeout_default`: yönetici süre içinde cevaplamazsa taahhüt kendiliğinden kesinleşir (`by: TIMEOUT`)."""
+    """`commit_approval=timeout_default`: if the manager does not answer in time the commitment finalizes by itself (`by: TIMEOUT`)."""
     try:
         await asyncio.sleep(timeout_s)
     except asyncio.CancelledError:
@@ -814,8 +814,8 @@ async def _commit_timeout(hub, run: PipelineRun, sp: Dict[str, Any], token: str,
 
 
 async def schedule_adhoc(hub, text: str, spec_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Acil yönetici girdisi (§8.4): süren sprint koşusuna, geçerli adımdan hemen sonra bir `adhoc` toplantı adımı ekler ve notu geçerli
-    adımın bağlamına yazar. Toplantı, başlamamış taahhüt işlerini yer değiştirebilir (`apply_adhoc`). Sprint koşusu yoksa None."""
+    """Urgent manager input (§8.4): adds an `adhoc` meeting step to the running sprint run right after the current step and writes the note into the current
+        step's context. The meeting may displace not-yet-started committed work (`apply_adhoc`). None if there is no sprint run."""
     run = hub.active_run_for(hub.active_project_id)
     if run is None or run.is_terminal or run.mode != "sprint":
         return None
@@ -845,8 +845,8 @@ def started_issue_ids(run: PipelineRun, n: int) -> Set[str]:
 
 
 async def apply_adhoc(hub, run: PipelineRun, record: StepRecord, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Adhoc toplantının `commitment` çıktısını uygular: `out_of_scope` ile BAŞLAMAMIŞ taahhüt işleri kapsam dışına (backlog, NOT_STARTED),
-    `items` ile boşalan sayı kadar uygun backlog işi taahhüde alınır (kapasite aşılmaz). Her değişiklik `scope_changes` ve denetim izine yazılır."""
+    """Applies the `commitment` output of the adhoc meeting: via `out_of_scope` NOT-STARTED committed work moves out of scope (backlog, NOT_STARTED),
+        via `items` as many eligible backlog items as the freed count are taken into the commitment (capacity is not exceeded). Every change is written to `scope_changes` and the audit trail."""
     n = int(record.sprint or 0)
     sp = SP.get_sprint(hub, n) if n else None
     out: Dict[str, Any] = {"removed": [], "added": []}

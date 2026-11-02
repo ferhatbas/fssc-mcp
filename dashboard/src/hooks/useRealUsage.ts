@@ -15,7 +15,7 @@ export interface RealUsage {
   last?: string;
 }
 
-/** Gerçek token kullanımı (Claude transkriptlerinden): sunucudaki tahmin sayaçları yerine gerçek değeri göstermek için. */
+/** Real token usage (from Claude transcripts): to show the real value instead of the server's estimate counters. */
 export function useRealUsage(pollMs = 30000, refreshKey: unknown = null): RealUsage | null {
   const [usage, setUsage] = useState<RealUsage | null>(null);
   useEffect(() => {
@@ -24,7 +24,7 @@ export function useRealUsage(pollMs = 30000, refreshKey: unknown = null): RealUs
       try {
         const r = await fetch('/api/usage/tokens');
         if (r.ok && alive) setUsage(await r.json());
-      } catch { /* sunucu yoksa tahmine düş */ }
+      } catch { /* fall back to the estimate if there is no server */ }
     };
     load();
     const t = setInterval(load, pollMs);

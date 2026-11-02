@@ -1,4 +1,4 @@
-"""Claude iletişim günlüğü: iş döngüsü dışındaki tüm MCP araç çağrıları (list_runs, start_pipeline_run...) kaydedilir."""
+"""Claude communication log: all MCP tool calls outside the work loop (list_runs, start_pipeline_run...) are recorded."""
 
 import pytest
 
@@ -38,7 +38,7 @@ def test_rest_log_endpoint_records_proxy_calls_and_marks_client(client, hub):
 
 
 async def test_stdio_proxy_mode_posts_the_call_to_the_web_server(patched_main, hub, monkeypatch):
-    """stdio (proxy) sürecinde kayıt yerel hub'a değil, web sunucusunun /api/mcp/log ucuna gider."""
+    """In the stdio (proxy) process the record goes not to the local hub but to the web server's /api/mcp/log endpoint."""
     class StubApi:
         def __init__(self):
             self.posts = []
@@ -56,7 +56,7 @@ async def test_stdio_proxy_mode_posts_the_call_to_the_web_server(patched_main, h
     await patched_main.list_runs(project_id="p")
     assert stub.posts and stub.posts[0][0] == "POST" and stub.posts[0][1] == "/api/mcp/log"
     assert stub.posts[0][2]["tool"] == "list_runs" and stub.posts[0][2]["result"] == "OK"
-    assert _calls(hub) == []     # yerel hub'a yazılmadı
+    assert _calls(hub) == []     # not written to the local hub
 
 
 async def test_logging_failure_never_breaks_the_tool(patched_main, hub, monkeypatch):

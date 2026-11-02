@@ -1,13 +1,13 @@
-"""Kabul kriterine bağlı E2E senaryoları (F6, belge §6.3 QA/E2E_TESTER, §7.7).
+"""E2E scenarios tied to acceptance criteria (F6, doc §6.3 QA/E2E_TESTER, §7.7).
 
-QA, kabul kriterlerinden bildirimsel senaryo dosyaları yazar (`e2e/scenarios/*.json`); E2E_TESTER (sunucu) bunları çalışan uygulamaya karşı koşar ve sonucu
-kabul kriteri bazında raporlar. Senaryo kod değildir: yalnızca sıralı adımlardır, bu yüzden E2E_TESTER "kod yazmaz, senaryo yazmaz, yorumlamaz" kuralı korunur.
+QA writes declarative scenario files from the acceptance criteria (`e2e/scenarios/*.json`); E2E_TESTER (server) runs them against the running application and reports the result
+per acceptance criterion. A scenario is not code: it is only ordered steps, so the E2E_TESTER rule "does not write code, does not write scenarios, does not interpret" is preserved.
 
 ```json
-{"id": "E2E-AC13-giris", "title": "Giriş", "ac_refs": ["AC-13"],
- "steps": [{"goto": "/"}, {"fill": ["#user", "ali"]}, {"click": "#login"}, {"expect_text": "Hoş geldin"}, {"expect_selector": "#profile"}]}
+{"id": "E2E-AC13-login", "title": "Login", "ac_refs": ["AC-13"],
+ "steps": [{"goto": "/"}, {"fill": ["#user", "ali"]}, {"click": "#login"}, {"expect_text": "Welcome"}, {"expect_selector": "#profile"}]}
 ```
-Adımlar: `goto` (yol ya da tam adres), `click`, `fill` [seçici, değer], `expect_text`, `expect_selector`, `expect_url_contains`.
+Steps: `goto` (path or full URL), `click`, `fill` [selector, value], `expect_text`, `expect_selector`, `expect_url_contains`.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ STEP_KEYS = ("goto", "click", "fill", "expect_text", "expect_selector", "expect_
 
 
 def load_scenarios(project_dir: str) -> List[Dict[str, Any]]:
-    """Geçerli senaryoları döner; bozuk dosya `invalid` olarak raporlanır (sessizce atlanmaz)."""
+    """Returns the valid scenarios; a broken file is reported as `invalid` (not silently skipped)."""
     out: List[Dict[str, Any]] = []
     for path in sorted(glob.glob(os.path.join(project_dir, SCENARIO_GLOB))):
         rel = os.path.relpath(path, project_dir).replace("\\", "/")
@@ -39,12 +39,12 @@ def load_scenarios(project_dir: str) -> List[Dict[str, Any]]:
                         "ac_refs": [str(a).upper().replace("_", "-") for a in (data.get("ac_refs") or [])], "steps": steps})
         except Exception as e:  # noqa: BLE001
             out.append({"id": os.path.basename(path), "file": rel, "ac_refs": [], "steps": [], "invalid": str(e)})
-    from .ui_screens import to_scenarios          # Frontend'in bildirdiği ekranlar (e2e/screens/*.json) da senaryo olur
+    from .ui_screens import to_scenarios          # The screens reported by the Frontend (e2e/screens/*.json) also become scenarios
     return out + to_scenarios(project_dir)
 
 
 async def run_scenario(driver: Any, base_url: str, sc: Dict[str, Any]) -> Dict[str, Any]:
-    """Tek senaryoyu `driver` (goto/click/fill/text/has/url) üzerinde koşar."""
+    """Runs a single scenario on a `driver` (goto/click/fill/text/has/url)."""
     if sc.get("invalid"):
         return {"id": sc["id"], "file": sc["file"], "ac_refs": [], "status": "FAILED", "failed_step": 0, "log": [tx("geçersiz senaryo: {error}", error=sc['invalid'])]}
     log: List[str] = []
@@ -82,7 +82,7 @@ async def run_scenario(driver: Any, base_url: str, sc: Dict[str, Any]) -> Dict[s
                 log.append(f"{i}. expect_url_contains ✓")
         except Exception as e:  # noqa: BLE001
             log.append(f"{i}. ✗ {type(e).__name__}: {str(e)[:200]}")
-            if hasattr(driver, "screenshot"):          # başarısız durumun görüntüsü de kanıttır
+            if hasattr(driver, "screenshot"):          # the screenshot of the failed state is evidence too
                 try:
                     bad = await driver.screenshot(f"{sc['id']}--FAILED")
                     if bad:
@@ -107,7 +107,7 @@ class _PlaywrightDriver:
     hash_router = False
 
     async def goto(self, url: str):
-        if self.hash_router:                      # karma (#) yönlendirici: /giris yerine /#/giris açılır (yol adresi hep ana sayfayı gösterir)
+        if self.hash_router:                      # hash (#) router: /#/login is opened instead of /login (a path URL always shows the home page)
             from urllib.parse import urlsplit
             u = urlsplit(url)
             if u.path not in ("", "/") and not u.fragment:
@@ -118,7 +118,7 @@ class _PlaywrightDriver:
         await self.page.click(sel, timeout=8000)
 
     async def fill(self, sel: str, val: str):
-        # <select> alanları fill ile doldurulamaz: seçenek seçilir (değer ya da görünen metin)
+        # <select> fields cannot be filled with fill: an option is selected (by value or visible text)
         tag = await self.page.locator(sel).first.evaluate("e => e.tagName.toLowerCase()", timeout=8000)
         if tag == "select":
             try:
@@ -139,7 +139,7 @@ class _PlaywrightDriver:
 
 
 async def _detect_hash_router(browser: Any, base_url: str) -> bool:
-    """Uygulama karma (#) yönlendirici kullanıyor mu? Ana sayfada `#/...` bağlantısı varsa evet (yol adresleri bu uygulamalarda hep ana sayfayı gösterir)."""
+    """Does the application use a hash (#) router? Yes if the home page has a `#/...` link (path URLs always show the home page in these applications)."""
     try:
         ctx = await browser.new_context()
         page = await ctx.new_page()
@@ -154,8 +154,8 @@ async def _detect_hash_router(browser: Any, base_url: str) -> bool:
 
 
 async def run_scenarios(project_dir: str, base_url: str, driver_factory: Optional[Callable[[], Any]] = None, project_id: Optional[str] = None) -> Dict[str, Any]:
-    """Projenin tüm senaryolarını koşar. `driver_factory`: testler için sahte sürücü; yoksa Playwright (Chromium) kullanılır.
-    Dönüş: {status, scenarios[], ac_evidence{AC-n: {passed[], failed[]}}, executed_at}. Senaryo yoksa status `NONE`."""
+    """Runs all scenarios of the project. `driver_factory`: a fake driver for tests; otherwise Playwright (Chromium) is used.
+    Returns: {status, scenarios[], ac_evidence{AC-n: {passed[], failed[]}}, executed_at}. `NONE` status if there are no scenarios."""
     scenarios = load_scenarios(project_dir)
     res: Dict[str, Any] = {"status": "NONE", "scenarios": [], "ac_evidence": {}, "executed_at": datetime.now(timezone.utc).isoformat()}
     if not scenarios:

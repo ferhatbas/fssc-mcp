@@ -1,4 +1,4 @@
-"""Teknoloji kararları kapısı: tasarım adımından önce kullanıcıya sorulur, cevaplar bağlama enjekte edilir."""
+"""Technology decisions gate: asked to the user before the design step, answers are injected into the context."""
 
 import json
 
@@ -20,7 +20,7 @@ def test_merge_and_context():
 
 
 def test_decisions_gate_blocks_design_step_until_answered(client, hub):
-    hub.step_by_step_mode = False  # onay modu değil, karar kapısı test ediliyor
+    hub.step_by_step_mode = False  # testing the decision gate, not the approval mode
     client.delete("/api/pipeline/decisions")
     run = client.post("/api/runs", json={"steps": [2], "engine": "mcp_client", "client": {"name": "curl", "version": "1"}}).json()["run"]
     rid = run["run_id"]
@@ -29,13 +29,13 @@ def test_decisions_gate_blocks_design_step_until_answered(client, hub):
     pend = client.get("/api/pipeline/decisions").json()
     assert pend["pending"] is True and len(pend["questions"]) >= len(DEFAULT_TECH_QUESTIONS)
     assert client.get("/api/pipeline/pending-step").json()["pending_step"]["kind"] == "decisions"
-    # istemci bekler
+    # client waits
     assert client.post(f"/api/runs/{rid}/approval", json={"timeout_s": 1}).json()["status"] == "STILL_WAITING"
-    # F2: kısmi cevap kapıyı AÇIK tutar (tüm kalemler onaylanmadan geçilmez)
+    # F2: a partial answer keeps the gate OPEN (does not pass until all items are approved)
     partial = client.post("/api/pipeline/decisions", json={"answers": {"backend": "PHP 8 / Symfony"}, "notes": "Docker zorunlu"}).json()
     assert partial["status"] == "SAVED" and partial["approved"] is False
     assert client.post(f"/api/runs/{rid}/approval", json={"timeout_s": 1}).json()["status"] == "STILL_WAITING"
-    # yönetici hepsini cevaplar → kapı çözülür, adım ilerlemez (adım 2 hâlâ sırada)
+    # the manager answers everything → the gate resolves, the step does not advance (step 2 is still next)
     full = {q["id"]: q["recommended"] for q in DEFAULT_TECH_QUESTIONS}
     full.update({"backend": "PHP 8 / Symfony", "database": "MySQL / MariaDB"})
     saved = client.post("/api/pipeline/decisions", json={"answers": full, "notes": "Docker zorunlu"}).json()
@@ -51,7 +51,7 @@ def test_decisions_gate_blocks_design_step_until_answered(client, hub):
 
 
 def test_auto_mode_no_longer_skips_the_technology_gate(client, hub):
-    """A4: approval_mode=auto kapıyı önerilenlerle kapatıyordu; artık yönetici onayı olmadan geçilmez."""
+    """A4: approval_mode=auto used to close the gate with the recommended answers; now it does not pass without manager approval."""
     client.delete("/api/pipeline/decisions")
     client.post("/api/pipeline/approval-mode", json={"approval_mode": "auto"})
     run = client.post("/api/runs", json={"steps": [2], "engine": "mcp_client", "client": {"name": "curl", "version": "1"}}).json()["run"]
@@ -74,5 +74,5 @@ def test_pm_step_adds_spec_questions_and_step1_needs_no_gate(client, hub):
     assert sub["status"] == "RUN_COMPLETE"
     qs = client.get("/api/pipeline/decisions").json()["questions"]
     assert any(q["id"] == "payments" and q["source"] == "spec" for q in qs)
-    # sıfırlama
+    # reset
     assert client.delete("/api/pipeline/decisions").json()["status"] == "CLEARED"

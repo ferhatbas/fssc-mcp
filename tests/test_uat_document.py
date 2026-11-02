@@ -1,4 +1,4 @@
-"""PO'nun UAT belgesi sunucu kanıt denetimiyle çelişmemeli: ret varsa "Karar: APPROVED" düzeltilir, sunucu bölümü belgeye yazılır (idempotent)."""
+"""The PO's UAT document must not contradict the server's evidence check: if there is a rejection "Karar: APPROVED" is corrected, the server section is written to the document (idempotent)."""
 import os
 
 from server import quality as Q
@@ -28,7 +28,7 @@ async def _setup(hub, tmp_project):
     sp = SP.new_sprint(hub, 1, "Hedef")
     sp["committed_issue_ids"] = ["JIRA-31", "JIRA-32"]
     os.makedirs(os.path.join(tmp_project, "tests"), exist_ok=True)
-    open(os.path.join(tmp_project, "tests", "test_one.py"), "w").write("# AC-1\ndef test_one():\n    pass\n")      # yalnızca AC-1'in kanıtı var
+    open(os.path.join(tmp_project, "tests", "test_one.py"), "w").write("# AC-1\ndef test_one():\n    pass\n")      # only AC-1 has evidence
     rel = hub_docs_path(hub, "uat/acceptance_criteria.md", tmp_project)
     path = os.path.join(tmp_project, *rel.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -47,7 +47,7 @@ async def _decide(hub, tmp_project):
     return await Q.apply_po_criteria(hub, run, rec, payload, result, tmp_project, create)
 
 
-async def test_ret_varsa_belge_approved_demez_ve_sunucu_bolumu_yazilir(hub, tmp_project):
+async def test_with_rejection_document_does_not_say_approved_and_server_section_written(hub, tmp_project):
     path = await _setup(hub, tmp_project)
     out = await _decide(hub, tmp_project)
     assert [r["ac"] for r in out["rejected"]] == ["AC-2"]
@@ -55,17 +55,17 @@ async def test_ret_varsa_belge_approved_demez_ve_sunucu_bolumu_yazilir(hub, tmp_
     assert "Karar: REJECTED (sunucu kanıt denetimi: 1 kriter" in text and "Karar: APPROVED" not in text
     assert "Sunucu kanıt denetimi — Sprint 1" in text and "**Sonuç: RET** — 1/2" in text
     assert "| AC-1 | Kabul | " in text and "| AC-2 | RET | " in text and "kanıtsız" in text
-    assert text.index("Sunucu kanıt denetimi") < text.index("Kriter kararları")            # sunucu bölümü PO anlatımından önce
+    assert text.index("Sunucu kanıt denetimi") < text.index("Kriter kararları")            # server section before the PO narrative
 
 
-async def test_belge_guncellemesi_tekrarsiz(hub, tmp_project):
+async def test_document_update_without_repetition(hub, tmp_project):
     path = await _setup(hub, tmp_project)
     await _decide(hub, tmp_project)
     await _decide(hub, tmp_project)
     assert open(path, encoding="utf-8").read().count(Q.UAT_BEGIN) == 1
 
 
-async def test_belge_yoksa_dokunmaz(hub, tmp_project):
+async def test_without_document_does_not_touch(hub, tmp_project):
     path = await _setup(hub, tmp_project)
     os.remove(path)
     await _decide(hub, tmp_project)

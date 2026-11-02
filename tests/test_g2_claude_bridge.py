@@ -1,5 +1,5 @@
 """
-G2 — Claude köprüsü: tam etkileşim günlüğü (K2), başsız Claude Code oturumu (K1), transkript aynası ve kancalar (K3).
+G2 — Claude bridge: full interaction log (K2), headless Claude Code session (K1), transcript mirror and hooks (K3).
 """
 import json
 import os
@@ -24,7 +24,7 @@ def _pm_env(trace: str = "t") -> str:
 
 
 # ---------------------------------------------------------------------------
-# K2: tam etkileşim günlüğü
+# K2: full interaction log
 # ---------------------------------------------------------------------------
 async def test_claude_log_records_both_directions_with_full_bodies(client, hub, tmp_project):
     hub.step_by_step_mode = False
@@ -43,23 +43,23 @@ async def test_claude_log_records_both_directions_with_full_bodies(client, hub, 
     assert ("report_thinking", "to_server") in tools and ("manager_note", "manager") in tools
     assert rid in body["runs"]
 
-    # Claude'a giden TAM yanıt (rol promptu + bağlam) tam gövdede okunur; listede kırpılmıştır
+    # the FULL response sent to Claude (role prompt + context) is readable in the full body; trimmed in the list
     nxt = next(e for e in body["entries"] if e["tool"] == "get_next_step")
     full = client.get(f"/api/claude/log/{nxt['id']}").json()
     assert "Product Manager" in full["result"]["system_prompt"] and full["result"]["order"] == 1
     assert nxt.get("result_truncated") is True
-    # Claude'dan gelen HAM teslim aynen saklanır
+    # the RAW delivery from Claude is stored verbatim
     sub = next(e for e in body["entries"] if e["tool"] == "submit_step_result")
     full_sub = client.get(f"/api/claude/log/{sub['id']}").json()
     assert full_sub["args"]["result_json"] == raw and full_sub["result"]["status"] in ("NEXT", "RUN_COMPLETE") and full_sub["duration_ms"] is not None
     think = next(e for e in body["entries"] if e["tool"] == "report_thinking")
     assert "notları okudum" in think["text"]
 
-    # Süzgeçler ve arama
+    # Filters and search
     assert {e["tool"] for e in client.get("/api/claude/log?tool=submit_step_result").json()["entries"]} == {"submit_step_result"}
     assert all(e["direction"] == "to_claude" for e in client.get("/api/claude/log?direction=to_claude").json()["entries"])
     assert any(e["tool"] == "get_next_step" for e in client.get("/api/claude/log?q=Product%20Manager").json()["entries"])
-    # Kalıcı dosya ve dışa aktarma
+    # Persistent file and export
     path = CL.log_path(tmp_project)
     assert os.path.isfile(path) and len(open(path, encoding="utf-8").read().strip().splitlines()) >= 4
     md = client.get("/api/claude/log/export").text
@@ -76,7 +76,7 @@ async def test_claude_log_collapses_repeated_polls_and_masks_secrets(hub):
 
 
 # ---------------------------------------------------------------------------
-# K3: transkript aynası
+# K3: transcript mirror
 # ---------------------------------------------------------------------------
 def _transcript_lines(sid: str = "sess-1"):
     return [
@@ -110,7 +110,7 @@ def test_transcript_parsing_offsets_and_listing(tmp_path):
     assert tu["fssc"] is True and tu["run_id"] == "run-77" and tu["tool"].endswith("get_next_step")
     assert events[1]["empty"] is True and events[1]["duration_ms"] == 120
     assert off == os.path.getsize(f)
-    # Yarım satır bir sonraki okumaya kalır
+    # a partial line is left for the next read
     with open(f, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "devam"}]}, "sessionId": "sess-1"})[:20])
     more, off2 = CT.read_events(str(f), off)
@@ -135,7 +135,7 @@ async def test_transcript_watcher_broadcasts_and_logs_new_events(hub, tmp_path, 
         sent.append(data)
     monkeypatch.setattr(hub, "broadcast", fake_broadcast)
     w = CT.TranscriptWatcher(hub, interval_s=0.05)
-    w.watch(str(f))                      # sondan izler: eski satır yayınlanmaz
+    w.watch(str(f))                      # follows from the end: old lines are not published
     assert await w.poll_once() == 0
     with open(f, "a", encoding="utf-8") as fh:
         fh.write("\n".join(json.dumps(x) for x in _transcript_lines()[2:]) + "\n")
@@ -164,10 +164,10 @@ async def test_hook_endpoint_records_and_watches_transcript(client, hub, tmp_pat
 
 
 # ---------------------------------------------------------------------------
-# K1: başsız köprü
+# K1: headless bridge
 # ---------------------------------------------------------------------------
 def test_bridge_build_command_and_cli_status(monkeypatch):
-    monkeypatch.setattr(CB, "desktop_bundled_cli", lambda: None)          # makinedeki Claude Desktop CLI'si sonucu değiştirmesin
+    monkeypatch.setattr(CB, "desktop_bundled_cli", lambda: None)          # the Claude Desktop CLI on the machine must not change the result
     cmd = CB.build_command("claude", "merhaba", "C:/x/mcp.json", max_turns=7, model="m1", session_id="sid-1", extra_args="--foo bar")
     assert cmd[:3] == ["claude", "-p", "merhaba"] and "stream-json" in cmd and "--max-turns" in cmd and cmd[cmd.index("--max-turns") + 1] == "7"
     assert cmd[cmd.index("--allowedTools") + 1] == CB.ALLOWED_TOOLS and "--strict-mcp-config" in cmd and "--session-id" in cmd and "--foo" in cmd
@@ -208,7 +208,7 @@ async def test_bridge_runs_fake_cli_records_session_and_log(client, hub, tmp_pro
         time.sleep(0.05)
     assert st and st["running"] is False and st["exit_code"] == 0, st
     assert st["session_id"] == "fake-sess-1" and st["events"] >= 5 and st["result"]["num_turns"] == 1 and st["cli"]["ok"] is True
-    assert st["cmd"][2] == "<prompt>"       # istem günlükte, komut satırında gizli
+    assert st["cmd"][2] == "<prompt>"       # the prompt is in the log, hidden on the command line
     sessions = client.get("/api/claude/sessions").json()["sessions"]
     assert sessions and sessions[0]["session_id"] == "fake-sess-1"
     events = client.get("/api/claude/sessions/fake-sess-1/events").json()["events"]
@@ -221,7 +221,7 @@ async def test_bridge_runs_fake_cli_records_session_and_log(client, hub, tmp_pro
     tools = [(r["tool"], r["direction"]) for r in rows]
     assert ("claude_start", "server") in tools and ("claude_finished", "server") in tools
     assert ("mcp__fssc-visual-observer__claim_work", "client") in tools and ("thinking", "client") in tools
-    # Yeniden bağlanma aynı oturum kimliğini --resume ile sürdürür (sahte CLI argümanı yok sayar)
+    # Reconnecting resumes the same session id with --resume (the fake CLI ignores the argument)
     res2 = client.post("/api/claude/start", json={"resume": "fake-sess-1"}).json()
     assert res2["status"] == "STARTED" and res2["state"]["resume_of"] == "fake-sess-1" and "--resume" in CB.build_command(cli, "x", "m", resume="fake-sess-1")
     for _ in range(200):

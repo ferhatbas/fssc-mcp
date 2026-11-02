@@ -1,7 +1,7 @@
-"""PI planlama raporları: burndown, burnup, kümülatif akış (CFD), velocity/öngörülebilirlik, epik ilerlemesi, kalite, çevrim süresi ve tahmin.
+"""PI planning reports: burndown, burnup, cumulative flow (CFD), velocity/predictability, epic progress, quality, cycle time and forecast.
 
-`pi_data(hub)` Jira + sprint durumundan ham sayıları üretir; `render_html(data)` bunları tek dosyalık, bağımsız (JS'siz, SVG) ve yazdırılabilir bir sayfaya çevirir
-(PI planlama sunumuna eklenir; tarayıcıdan "PDF olarak yazdır"). Hiçbir veri uydurulmaz: sprint ya da iş yoksa ilgili grafik "veri yok" der.
+`pi_data(hub)` produces the raw numbers from Jira + sprint state; `render_html(data)` turns them into a single-file, standalone (no JS, SVG) printable page
+(attached to the PI planning presentation; "Print as PDF" from the browser). No data is made up: if there is no sprint or work the relevant chart says "no data".
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _task_times(i: Dict[str, Any]) -> Tuple[Optional[datetime], Optional[datetim
 
 
 def flow_series(hub) -> Dict[str, Any]:
-    """Günlük kümülatif akış: kapsam (oluşturulan), devam eden, biten. CFD ve burnup bu seriden çizilir."""
+    """Daily cumulative flow: scope (created), in progress, done. CFD and burnup are drawn from this series."""
     rows = [(i, *_task_times(i)) for i in _tasks(hub)]
     rows = [r for r in rows if r[1] is not None]
     if not rows:
@@ -131,13 +131,13 @@ UI_ROLES = ("FRONTEND_DEV", "DESIGNER")
 
 
 def role_activity(hub) -> Dict[str, Any]:
-    """Rol bazlı çalışma: biten görev/düzeltme adımları (rol, sprint, süre, commit). Frontend/Designer teslimleri ayrıca listelenir: 'frontend ne zaman, nerede çalıştı' sorusunun cevabı."""
+    """Work by role: finished task/fix steps (role, sprint, duration, commit). Frontend/Designer deliveries are also listed separately: the answer to 'when and where did frontend work'."""
     by_role: Dict[str, Dict[str, Any]] = {}
     by_sprint: Dict[int, Dict[str, int]] = {}
     ui: List[Dict[str, Any]] = []
     seen = set()
     for run in hub.runs.values():
-        if run.project_id != hub.active_project_id:       # rapor yalnızca aktif projenin koşularını sayar (diğer projelerin teslimleri karışmaz)
+        if run.project_id != hub.active_project_id:       # the report counts only the active project's runs (other projects' deliveries do not mix in)
             continue
         for st in run.steps:
             if st.status != "DONE" or st.kind not in ("task", "fix") or not st.started_at:
@@ -180,7 +180,7 @@ def forecast(hub, sprints: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def sprint_detail(hub, n: int, rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Seçili sprintin görev listesi ve ölçümleri (rapor 'Sprint N detayı' bölümü)."""
+    """The selected sprint's task list and measurements (the report's 'Sprint N details' section)."""
     sp = SP.get_sprint(hub, n)
     row = next((r for r in rows if r["n"] == n), None)
     if sp is None or row is None:

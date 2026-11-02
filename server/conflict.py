@@ -1,8 +1,8 @@
-"""Çakışma kuralı: sunucu bir çakışmada kendi başına dönüp durmaz, yöneticiye seçenekli soru açar ve cevabı bekler.
+"""Conflict rule: on a conflict the server does not spin on its own; it opens a question with options to the manager and waits for the answer.
 
-- Talimat çakışması: revize/sıfırlama sonrası teslim öncekiyle neredeyse aynıysa (ajan talimatı uygulamıyor ya da görev açıklamasıyla çelişiyor) soru açılır.
-- Tekrar duraklaması: aynı iş için takılma soruları tükenince koşu sessizce durmaz; nasıl devam edileceği sorulur.
-Soru kategorisi TASK_STUCK'tır (engelleyici); eylem türü `instruction_conflict` / `repeat_pause`.
+- Instruction conflict: if after a revise/reset the delivery is almost identical to the previous one (the agent is not applying the instruction, or it contradicts the task description), a question is opened.
+- Repeat pause: when the stuck-questions for the same job are exhausted the run does not stop silently; it asks how to continue.
+The question category is TASK_STUCK (blocking); the action types are `instruction_conflict` / `repeat_pause`.
 """
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from typing import Any, Dict, List, Optional
 
 from .i18n import translate as tx
 
-SIMILAR = 0.92                 # bu orandan benzer teslim "değişmedi" sayılır
+SIMILAR = 0.92                 # deliveries more similar than this ratio count as "unchanged"
 TEXT_LIMIT = 8000
 CATEGORY = "TASK_STUCK"
 
 
 def remember_delivery(run, order: int, files: List[Dict[str, Any]]) -> None:
-    """Revize/sıfırlama istenirken önceki teslimin metni (yalnızca bellekte; sunucu yeniden başlarsa karşılaştırma yapılmaz)."""
+    """The previous delivery's text when a revise/reset is requested (memory only; no comparison is made if the server restarts)."""
     store = getattr(run, "prev_text", None)
     if store is None:
         store = {}
@@ -26,7 +26,7 @@ def remember_delivery(run, order: int, files: List[Dict[str, Any]]) -> None:
 
 
 def unchanged_ratio(run, order: int, files: List[Dict[str, Any]]) -> Optional[float]:
-    """Yeni teslim, revize öncesi teslimle ne kadar aynı (en düşük dosya benzerliği); karşılaştırılacak dosya yoksa None."""
+    """How similar the new delivery is to the pre-revise one (lowest file similarity); None if there are no files to compare."""
     prev = (getattr(run, "prev_text", None) or {}).get(order)
     if not prev:
         return None
@@ -60,7 +60,7 @@ async def raise_instruction_conflict(hub, run, record, ratio: float) -> Optional
 
 
 async def apply_instruction_conflict(hub, q: Dict[str, Any]) -> None:
-    """A / serbest metin → adımı sıfırla (yeni talimatla); B → hiçbir şey (onay bekler); C → koşuyu duraklat."""
+    """A / free text -> reset the step (with the new instruction); B -> nothing (waits for approval); C -> pause the run."""
     from . import pipeline as P
     act = q.get("action") or {}
     key = str(q.get("answer") or "")
@@ -80,7 +80,7 @@ async def apply_instruction_conflict(hub, q: Dict[str, Any]) -> None:
 
 
 async def raise_repeat_pause(hub, run, issue_id: str, why: str) -> Optional[Dict[str, Any]]:
-    """Aynı iş için soru hakkı tükendi: koşu sessizce durmaz; nasıl devam edileceği sorulur."""
+    """The question allowance for the same job is exhausted: the run does not stop silently; it asks how to continue."""
     from . import meetings as M
     opts = [
         {"key": "A", "label": tx("İşi atla ve koşuyu sürdür (bu işin bekleyen adımları silinir, iş sprint kapanışında taşınır)")},
@@ -121,7 +121,7 @@ async def apply_repeat_pause(hub, q: Dict[str, Any]) -> None:
 
 
 async def raise_circuit_break(hub, run, detail: str, sprint: int) -> Optional[Dict[str, Any]]:
-    """Devre kesici (aynı sorun art arda sprintlerde sürüyor): zincir sessizce durmaz. Neden ve önerilen çözüm sunulur; cevap gelince sonraki sprint FS-SC tarafından kendiliğinden başlar."""
+    """Circuit breaker (the same problem persists across consecutive sprints): the chain does not stop silently. The cause and a suggested fix are presented; once answered, FS-SC starts the next sprint on its own."""
     from . import meetings as M
     opts = [
         {"key": "A", "label": tx("Sprint {n} otomatik başlasın: kapanışta açılan öncelikli (P0) hata işleri ilk sırada planlanır, aynı sorun çözülmeden yeni özellik alınmaz", n=sprint + 1)},
@@ -135,7 +135,7 @@ async def raise_circuit_break(hub, run, detail: str, sprint: int) -> Optional[Di
 
 
 async def apply_resume_chain(hub, q: Dict[str, Any]) -> None:
-    """A / serbest metin → proje sürdürülür ve sonraki sprint koşusu FS-SC tarafından başlatılır; B → duraklı kalır."""
+    """A / free text -> the project continues and FS-SC starts the next sprint run; B -> stays paused."""
     from . import sprint as SP
     from .engine.api import LocalRunsApi
     key = str(q.get("answer") or "")

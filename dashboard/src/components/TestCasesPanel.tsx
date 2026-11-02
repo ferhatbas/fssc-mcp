@@ -3,7 +3,7 @@ import { api } from '../config';
 import { TestCase, TestResultValue } from '../types/telemetry';
 import { useI18n } from '../i18n';
 
-/** G7: test case listesi, süzgeçler, ayrıntı (adımlar, beklenen sonuç, geçmiş), elle sonuç girişi, durum/karantina ve yeni case formu. */
+/** G7: test case list, filters, detail (steps, expected result, history), manual result entry, status/quarantine and new case form. */
 interface Props {
   cases: TestCase[];
   onChanged: () => void;

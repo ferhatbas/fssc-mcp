@@ -1,10 +1,10 @@
 """
-Dinamik geliştirme adımları: backlog görevleri (kind='task') ve doğrulama sonrası düzeltmeler (kind='fix').
+Dynamic development steps: backlog tasks (kind='task') and post-verification fixes (kind='fix').
 
-Mimar (adım 2) şartnameden bir backlog çıkarır; sunucu her görev için bir Jira maddesi açar ve koşuya bir
-TaskHandler adımı ekler. Görevin ajanı Jira'daki `assignee` alanıdır (BACKEND_DEV, FRONTEND_DEV, DEVOPS, QA...).
-Adım dosyalarını yazdıktan sonra sunucu doğrulama (test/build/lint) koşar; başarısızsa aynı görev için bir
-'fix' adımı eklenir (sınırlı tur). Doğrulama geçince SCM commit atılır.
+The architect (step 2) extracts a backlog from the spec; the server opens a Jira item for each task and adds a
+TaskHandler step to the run. The task's agent is the `assignee` field in Jira (BACKEND_DEV, FRONTEND_DEV, DEVOPS, QA...).
+After the step's files are written the server runs verification (test/build/lint); if it fails, a
+'fix' step is added for the same task (limited rounds). When verification passes, an SCM commit is made.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ NL = chr(10)
 
 
 class TaskHandler(StepHandler):
-    """Jira maddesinden türetilen tek bir geliştirme görevi (veya onun düzeltme turu)."""
+    """A single development task derived from a Jira item (or its fix round)."""
 
     verify_after = True
     commit_after = True
@@ -46,16 +46,16 @@ class TaskHandler(StepHandler):
         self.issue = issue
         self.kind = kind
         self.fix_round = int(fix_round or 0)
-        # Düzeltme adımlarında rol kayıttan gelir (QA testleri kalınca düzeltme geliştiriciye gider)
+        # In fix steps the role comes from the record (if QA tests remain, the fix goes to the developer)
         self.agent_id = str(role or issue.get("assignee") or "BACKEND_DEV").upper()
         self.ui_design = str(issue.get("work_type") or "") == "DESIGN"
         if self.ui_design:
-            self.verify_after = False          # tasarım kod değil: test/build yok; yönetici onayı zorunlu (should_wait)
+            self.verify_after = False          # design is not code: no test/build; manager approval is required (should_wait)
             self.force_approval = True
             self.critical = True
         self.design = str(issue.get("work_type") or "") == "TEST_DESIGN"
         if self.design:
-            self.verify_after = False          # test tasarımı kod değil case üretir; doğrulama/DoD kod teslimine özgü
+            self.verify_after = False          # test design is not code, it produces cases; verification/DoD are specific to code deliveries
         self.next_agent_id = "FRONTEND_DEV" if self.ui_design else "QA"
         self.action = "SUBMIT_FIX" if kind == "fix" else "SUBMIT_CODE"
         self.title = str(issue.get("title") or tx("Görev {n}", n=order))
@@ -95,7 +95,7 @@ class TaskHandler(StepHandler):
 
     # ------------------------------------------------------------------
     def _role_hint(self, ctx: StepContext) -> str:
-        """Çekirdek rolde sabit ipucu; özel ajanda tanımındaki açıklama + devraldığı temel rolün ipucu (G6)."""
+        """A fixed hint for a core role; for a custom agent, the description in its definition + the hint of the base role it inherits (G6)."""
         if self.agent_id in ROLE_PROMPT_HINT:
             return tx(ROLE_PROMPT_HINT[self.agent_id])
         agent = (getattr(ctx.hub, "agents", None) or {}).get(self.agent_id) or {}
@@ -106,7 +106,7 @@ class TaskHandler(StepHandler):
 
     @staticmethod
     def _claude_design_text(url: str) -> str:
-        """Designer'ın Claude Design'ı (claude.ai Artifact 'Design' tuvali) kullanma yönergesi. Sunucu claude.ai'a erişemez: adımı yürüten Claude oturumunun Artifact aracı varsa o kullanır."""
+        """Guidance for the Designer to use Claude Design (the claude.ai Artifact 'Design' canvas). The server cannot reach claude.ai: if the Claude session running the step has an Artifact tool, it uses that."""
         if url:
             src = "\n" + tx("CLAUDE DESIGN KAYNAĞI: {url} — Artifact aracın varsa `action: read` ile bu tuvali oku (`project/canvas.json` ve `project/*.dc.html`); ekranları statik HTML+CSS'e çevirip "
                             "`files` ile `<docs>/design/` altına teslim et (`.dc.html` ham biçimi değil, tek başına açılan HTML). Tuvali güncellediysen `design.source_url` ile aynı bağlantıyı bildir. "
@@ -117,7 +117,7 @@ class TaskHandler(StepHandler):
         return src
 
     def _design_reference(self, ctx: StepContext) -> str:
-        """Onaylı tasarım sistemi ve ekran mockup'ları varsa frontend'in uyması gereken referans (belirteçler + ekran listesi)."""
+        """If an approved design system and screen mockups exist, the reference the frontend must follow (tokens + screen list)."""
         import os
         sys_rel = ctx.r("<docs>/design/design-system.html")
         base = os.path.join(ctx.project_dir, *sys_rel.replace("\\", "/").split("/"))
@@ -142,14 +142,14 @@ class TaskHandler(StepHandler):
 
     def _hint_files(self, ctx: StepContext) -> List[str]:
         hint = [str(p) for p in (self.issue.get("files_hint") or []) if p]
-        # Görevin daha önce yazdığı dosyalar (düzeltme turunda şart)
+        # Files the task wrote earlier (required in a fix round)
         for s in ctx.run.steps:
             if s.issue_id == ctx.issue_id and s.status in ("DONE", "FAILED"):
                 for a in s.artifacts or []:
                     if a not in hint:
                         hint.append(a)
         if self.kind == "fix":
-            # Başarısız çıktıda adı geçen proje dosyaları (traceback'teki kaynak dosyalar gibi)
+            # Project files named in the failed output (like source files in a traceback)
             from ..verify import failure_excerpt
             excerpt = failure_excerpt(getattr(ctx, "verification", None), limit=12000, project_dir=ctx.project_dir)
             if excerpt:
@@ -173,7 +173,7 @@ class TaskHandler(StepHandler):
             parts.append("\n" + tx("## Kabul kriterleri (hepsi karşılanmalı)") + "\n" + "\n".join(f"- {c}" for c in criteria))
         refs = [str(a) for a in (self.issue.get("ac_refs") or [])]
         if refs:
-            # Kriter kimliklerinin metni sunucudan gelir (ajan/yönetici metin aramaz ya da sormaz); sicil boşsa hikâyelerden geri kurulur
+            # The text of the criterion ids comes from the server (the agent/manager does not search or ask for text); if the registry is empty it is rebuilt from the stories
             from .. import sprint as SP
             lines = [f"- {a}: {SP.ac_text(ctx.hub, a) or tx('(metin kayıtlı değil: görevin kabul kriterlerinden ve hikâyeden çıkar, soru sorma)')}" for a in refs]
             parts.append("\n" + tx("## Bu görevin bağlı olduğu kabul kriteri kimlikleri (metinleriyle)") + "\n" + "\n".join(lines))
@@ -202,7 +202,7 @@ class TaskHandler(StepHandler):
             except Exception:
                 surface = ""
             if surface:
-                parts.append(NL + surface)            # backend uçlarından gerekli ekranlar: tasarım ajanı kapsama haritası çıkarır
+                parts.append(NL + surface)            # screens needed from the backend endpoints: the design agent produces a coverage map
         try:
             from ..decisions import decisions_context
             dctx = decisions_context(ctx.hub.tech_questions(), ctx.hub.tech_decisions())
@@ -216,16 +216,16 @@ class TaskHandler(StepHandler):
         if self.kind == "fix":
             from ..verify import failure_excerpt
             prev = getattr(ctx, "verification", None)
-            excerpt = failure_excerpt(prev, limit=6000, project_dir=ctx.project_dir)     # G1: başarısız testler ad ad + günlüğün SONU
+            excerpt = failure_excerpt(prev, limit=6000, project_dir=ctx.project_dir)     # G1: failed tests one by one + the END of the log
             parts.append("\n" + tx("## Başarısız doğrulama (bunu düzelt)") + "\n" + (excerpt or tx("Doğrulama başarısız oldu; ayrıntı yok.")))
             parts.append(tx("Kural: Yalnızca sorunu çözen dosyaları ver; verdiğin her dosyanın TAM içeriğini ver. Testleri zayıflatma, silme; kök nedeni düzelt."))
 
-        # Mimari bağlamı (bütçeli)
+        # Architecture context (budgeted)
         arch = ctx.read_files_budget(ARCHITECTURE_FILES, total_budget=14000, per_file=7000)
         for rel, content in arch.items():
             parts.append("\n" + tx("## Mimari artefakt: {rel}", rel=rel) + f"\n```\n{content}\n```")
 
-        # Proje ağacı + ilgili dosyalar
+        # Project tree + relevant files
         snap = ctx.project_snapshot_md(max_entries=200)
         if snap:
             parts.append("\n" + snap)
@@ -324,7 +324,7 @@ class TaskHandler(StepHandler):
         files = [{"path": path, "content": note}]
         files += self._strict_tests(ctx)
         if self._deliberate_failure(ctx):
-            # Kuru koşu denemesi (FSSC_DRY_RUN_FAIL_TASK=1): bu görevin teslimi sözdizimi doğrulamasında bilerek kalır → düzeltme limiti → taşıma
+            # Dry-run trial (FSSC_DRY_RUN_FAIL_TASK=1): this task's delivery deliberately fails syntax verification → fix limit → carry-over
             broken = f"src/broken_{self.task_key.lower().replace('-', '_')}.py"
             files.append({"path": broken, "content": "def broken(:\n    pass\n"})
         return self.envelope(ctx, {
@@ -337,7 +337,7 @@ class TaskHandler(StepHandler):
         }, current_file=path)
 
     def _strict_tests(self, ctx: StepContext) -> List[Dict[str, str]]:
-        """Sıkı DoD açıkken (şablon motoru): görevin kabul kriteri kimliklerini anan yer tutucu test; kriterin kanıtı olur (§7.7). Gerçek koşuda testi ajan yazar."""
+        """With strict DoD on (template engine): a placeholder test that cites the task's acceptance criteria ids; serves as the criterion's evidence (§7.7). In a real run the agent writes the test."""
         try:
             from .. import quality as Q
             if not Q.strict(ctx.hub):
@@ -351,9 +351,9 @@ class TaskHandler(StepHandler):
         return [{"path": f"tests/test_{key}.py", "content": body}]
 
     def _deliberate_failure(self, ctx: StepContext) -> bool:
-        """Yalnızca FSSC_DRY_RUN_FAIL_TASK=1 ve sprint 1'in ilk FEATURE görevi için; yeniden kapsamlanmış iş bozulmaz."""
+        """Only for FSSC_DRY_RUN_FAIL_TASK=1 and the first FEATURE task of sprint 1; re-scoped work is not broken."""
         import os
-        want = os.environ.get("FSSC_DRY_RUN_FAIL_TASK")        # "1" (= sprint 1) ya da bozulacak sprintin numarası
+        want = os.environ.get("FSSC_DRY_RUN_FAIL_TASK")        # "1" (= sprint 1) or the number of the sprint to break
         if not want or getattr(ctx.run, "mode", "legacy") != "sprint" or ctx.record.sprint != int(want):
             return False
         if self.issue.get("work_type") != "FEATURE" or self.issue.get("rescoped_at"):
@@ -373,7 +373,7 @@ class TaskHandler(StepHandler):
                 raise StepOutputError(str(e), [str(e)])
             return result
         if self.kind == "task" and (ctx.issue or {}).get("design_screen"):
-            # Tasarımdan türeyen ekran görevi: "zaten var" ya da yalnızca sözleşme (e2e/screens/*.json) yetmez; mockup'a uyum için arayüz kaynağı değişmeli
+            # Screen task derived from the design: "already exists" or just the contract (e2e/screens/*.json) is not enough; the UI source must change to match the mockup
             def _changed(f):
                 rel = str(f.get("path", ""))
                 try:
@@ -381,7 +381,7 @@ class TaskHandler(StepHandler):
                         norm = lambda x: str(x).replace(chr(13) + chr(10), chr(10))
                         return norm(fh.read()) != norm(f.get("content", ""))
                 except OSError:
-                    return True                                  # yeni dosya
+                    return True                                  # new file
             ui = [f.get("path", "") for f in result.files if str(f.get("path", "")).lower().endswith((".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss")) and _changed(f)]
             if not ui:
                 from ..llm.parsing import StepOutputError
@@ -392,7 +392,7 @@ class TaskHandler(StepHandler):
         claim = env.get("payload", {}).get("already_satisfied")
         if not result.files and self.kind == "task" and isinstance(claim, dict):
             from .. import satisfied as SAT
-            result.extra["satisfied_tests"] = SAT.validate_claim(ctx, claim)        # geçersizse StepOutputError: ajan kanıtı düzeltip yeniden gönderir
+            result.extra["satisfied_tests"] = SAT.validate_claim(ctx, claim)        # if invalid, StepOutputError: the agent fixes the evidence and resubmits
             result.summary = result.summary + " " + tx("[kanıtla kapanış: {n} test dosyası]", n=len(result.extra['satisfied_tests']))
             return result
         if not result.files and not env.get("payload", {}).get("delete"):
@@ -412,7 +412,7 @@ class TaskHandler(StepHandler):
 
 
 # ---------------------------------------------------------------------------
-# Backlog normalizasyonu (mimari adımının çıktısından)
+# Backlog normalization (from the architecture step's output)
 # ---------------------------------------------------------------------------
 VALID_TASK_ROLES = {"BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA", "ARCHITECT", "DOCUMENTOR"}
 ROLE_ALIASES = {"BACKEND": "BACKEND_DEV", "BACKEND_DEVELOPER": "BACKEND_DEV", "DEVELOPER": "BACKEND_DEV", "DEV": "BACKEND_DEV",
@@ -426,12 +426,12 @@ ROLE_DEFAULT_WORK_TYPE = {"QA": "TEST", "DEVOPS": "DEVOPS", "DOCUMENTOR": "DOCS"
 
 
 def normalize_backlog(raw: Any, max_tasks: int = 12, custom_roles: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """LLM'den gelen serbest biçimli backlog'u şemaya oturtur; geçersizleri atar, sayıyı sınırlar.
+    """Fits the free-form backlog from the LLM to the schema; drops invalid ones, limits the count.
 
-    Rol kuralı (A16): LLM adımı olan her rol görev alabilir; E2E_TESTER ve SCM alamaz — görev QA'ya (E2E_TESTER) ya da iş türünün
-    varsayılan rolüne verilir, sessizce geliştiriciye düşmez.
-    G6: `custom_roles` (agent_registry.routing_roles) etkin özel ajanlardır: kimliği tam eşleşen görev o ajana gider (takma adlardan ÖNCE);
-    rolü bilinmeyen görev, iş türünü yapabilen ve odak sözcüğü görev metninde geçen özel ajana düşer.
+    Role rule (A16): any role with an LLM step can take a task; E2E_TESTER and SCM cannot — the task goes to QA (E2E_TESTER) or to the work type's
+    default role, it does not silently fall to the developer.
+    G6: `custom_roles` (agent_registry.routing_roles) are the active custom agents: a task whose id matches exactly goes to that agent (BEFORE aliases);
+    a task with an unknown role goes to the custom agent that can do the work type and whose focus word appears in the task text.
     """
     custom_roles = custom_roles or {}
     if not isinstance(raw, list):
@@ -476,7 +476,7 @@ def normalize_backlog(raw: Any, max_tasks: int = 12, custom_roles: Optional[Dict
             "description": str(item.get("description") or item.get("summary") or "").strip()[:2000],
             "acceptance_criteria": criteria[:10], "depends_on": deps[:10], "files_hint": files_hint[:12], "priority": prio,
         })
-    # Bağımlılık sırası: bir görevden önce bağımlı olduğu görevler gelir; aksi halde orijinal sıra korunur (döngü güvenli DFS)
+    # Dependency order: a task's dependencies come before it; otherwise the original order is kept (cycle-safe DFS)
     by_key = {t["task_key"]: t for t in tasks}
     ordered: List[Dict[str, Any]] = []
     placed: set = set()
@@ -501,7 +501,7 @@ def normalize_backlog(raw: Any, max_tasks: int = 12, custom_roles: Optional[Dict
 
 
 def normalize_improvements(raw: Any, max_tasks: int = 6, custom_roles: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """PO'nun `improvements[]` listesini backlog görevlerine çevirir (string veya nesne)."""
+    """Turns the PO's `improvements[]` list into backlog tasks (string or object)."""
     items: List[Dict[str, Any]] = []
     if not isinstance(raw, list):
         return items

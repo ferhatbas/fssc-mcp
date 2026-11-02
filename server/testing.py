@@ -1,13 +1,13 @@
 """
-G7 — test ekibi (plan §4.3): test case belgeleri (`TC-n`), test run (`TEST_RUN`), test planı, izlenebilirlik matrisi, otomatik BUG, kararsız test takibi.
+G7 - test team (plan §4.3): test case docs (`TC-n`), test run (`TEST_RUN`), test plan, traceability matrix, automatic BUG, flaky-test tracking.
 
-Akış
-- QA sprint başında `TEST_DESIGN` görevini alır ve kabul kriterlerinden test case'leri **kendisi üretir** (`payload.testcases[]`); sunucu doğrular, `TC-n` kimliği verir,
-  `<docs>/tests/TC-n.md` yazar ve Jira'da `TEST_CASE` maddesi açar (hikâyeye `tests` bağıyla bağlanır).
-- QA (adım 6) ve E2E (adım 7) doğrulamalarından sonra sunucu bir `TEST_RUN` kaydeder: case başına sonuç (PASS/FAIL/BLOCKED/SKIP) junit, E2E senaryosu ya da sağlık-adresi
-  gecikme ölçümünden gelir. Başarısız case otomatik `BUG` açar (yeniden üretim adımları case'ten); art arda farklı sonuç veren case `flaky` etiketi alır ve karantinaya girer.
-- İzlenebilirlik matrisi: kabul kriteri ↔ case ↔ otomasyon ↔ sonuç; kapsama yüzdesi ve kanıtsız kriter listesi. PO kararı ve sprint kapanış DoD'u (regresyon kümesi geçti) buna dayanır.
-Veri `sprint_state["testing"]` altında durur (proje durumuyla birlikte kalıcıdır); case belgeleri hedef projede, Jira maddeleri `hub.jira_issues` içindedir.
+Flow
+- At the start of the sprint QA takes the `TEST_DESIGN` task and **itself produces** the test cases from the acceptance criteria (`payload.testcases[]`); the server validates them, assigns a `TC-n` id,
+  writes `<docs>/tests/TC-n.md` and opens a `TEST_CASE` item in Jira (linked to the story with a `tests` link).
+- After the QA (step 6) and E2E (step 7) verifications the server records a `TEST_RUN`: the per-case result (PASS/FAIL/BLOCKED/SKIP) comes from junit, the E2E scenario or the health-URL
+  latency measurement. A failed case opens a `BUG` automatically (reproduction steps from the case); a case giving different results in a row gets the `flaky` label and is quarantined.
+- Traceability matrix: acceptance criterion <-> case <-> automation <-> result; coverage percentage and the list of criteria without evidence. The PO decision and the sprint-close DoD (regression set passed) rely on it.
+The data lives under `sprint_state["testing"]` (persisted with the project state); case docs are in the target project, Jira items in `hub.jira_issues`.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ CASE_TYPES = ("unit", "integration", "e2e", "security", "performance", "explorat
 CASE_STATUSES = ("DRAFT", "READY", "DEPRECATED")
 RESULTS = ("PASS", "FAIL", "BLOCKED", "SKIP")
 PRIORITIES = ("P0", "P1", "P2")
-# Hangi kaynak (QA koşusu / E2E koşusu) hangi case türlerini yürütür; keşif (exploratory) case'leri elle çalışır
-SOURCE_TYPES = {"QA": ("unit", "integration", "security"), "E2E_TESTER": ("e2e", "performance")}      # performans ölçümü uygulama ayaktayken (E2E adımı)
+# Which source (QA run / E2E run) executes which case types; exploratory cases run by hand
+SOURCE_TYPES = {"QA": ("unit", "integration", "security"), "E2E_TESTER": ("e2e", "performance")}      # performance measurement while the app is up (E2E step)
 FLAKY_WINDOW = 6
 FLAKY_FLIPS = 2
 HISTORY_MAX = 12
@@ -40,7 +40,7 @@ _AC_RX = re.compile(r"^AC-(\d+)$")
 
 
 class CaseError(ValueError):
-    """Geçersiz test case / run girdisi (HTTP 400)."""
+    """Invalid test case / run input (HTTP 400)."""
 
 
 def now() -> str:
@@ -48,7 +48,7 @@ def now() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Kayıt
+# Records
 # ---------------------------------------------------------------------------
 def store(hub) -> Dict[str, Any]:
     st = SP.ensure_state(hub).setdefault("testing", {})
@@ -84,12 +84,12 @@ def set_config(hub, updates: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def design_enabled(hub) -> bool:
-    """Sunucu backlog'a QA `TEST_DESIGN` görevi ekler mi? Ayar açıkken ve sıkı DoD'da (üretim varsayılanı); sıkı DoD kapalıyken mevcut davranış aynen kalır."""
+    """Does the server add a QA `TEST_DESIGN` task to the backlog? When the setting is on and in strict DoD (production default); with strict DoD off the existing behaviour stays unchanged."""
     try:
         from . import meetings as M
         from . import sprint as _SP
         if _SP.cfg(hub).get("no_tests"):
-            return False                   # test yazımı geçici olarak durduruldu: QA TEST_DESIGN görevi eklenmez
+            return False                   # test writing temporarily stopped: no QA TEST_DESIGN task is added
         return bool(config(hub)["design_task"] and M.autonomy(hub)["strict_dod"])
     except Exception:
         return False
@@ -100,7 +100,7 @@ def has_ready(hub, case_type: str) -> bool:
 
 
 def qa_context(hub) -> str:
-    """QA adımının bağlamı: henüz otomasyon sonucu olmayan hazır case'ler (testin adına/yorumuna `TC-n` yazılırsa koşuda case'e bağlanır)."""
+    """Context of the QA step: ready cases with no automation result yet (if `TC-n` is written in the test's name/comment it is linked to the case in the run)."""
     todo = [c for c in store(hub)["cases"].values() if c["status"] == "READY" and c["type"] in SOURCE_TYPES["QA"]
             and (not c.get("last_result") or (c["last_result"] or {}).get("result") == "BLOCKED")]
     if not todo:
@@ -118,7 +118,7 @@ def _docs(hub) -> str:
 
 
 def _project_dir(hub) -> str:
-    """Case belgelerinin yazıldığı proje klasörü: son koşunun klasörü (kuru koşuda hedef klasör etkin projeden farklı olabilir), yoksa etkin proje."""
+    """Project folder the case docs are written to: the folder of the last run (in a dry run the target folder may differ from the active project), else the active project."""
     d = store(hub).get("project_dir")
     if d and os.path.isdir(d):
         return d
@@ -141,7 +141,7 @@ def _num(case_id: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Case modeli
+# Case model
 # ---------------------------------------------------------------------------
 def _ac_list(value: Any) -> List[str]:
     out: List[str] = []
@@ -169,7 +169,7 @@ def _automation(value: Any) -> str:
 
 
 def resolve_story(hub, ref: Any) -> Optional[str]:
-    """`story_ref`: hikâye maddesinin kimliği (JIRA-n); bilinmiyorsa None."""
+    """`story_ref`: id of the story item (JIRA-n); None if unknown."""
     s = str(ref or "").strip()
     issue = hub.jira_issues.get(s)
     return s if issue and str(issue.get("kind", "")).lower() == "story" and not issue.get("deleted") else None
@@ -177,7 +177,7 @@ def resolve_story(hub, ref: Any) -> Optional[str]:
 
 def normalize_case(hub, raw: Dict[str, Any], base: Optional[Dict[str, Any]] = None, partial: bool = False,
                    default_status: str = "DRAFT") -> Dict[str, Any]:
-    """Ham girdiyi case alanlarına indirger. `partial=True` (güncelleme): yalnızca verilen alanlar; aksi halde başlık, adımlar ve beklenen sonuç zorunlu."""
+    """Reduces raw input to case fields. `partial=True` (update): only the given fields; otherwise title, steps and expected result are required."""
     if not isinstance(raw, dict):
         raise CaseError(tx("Test case bir nesne olmalı."))
     cur = base or {}
@@ -236,7 +236,7 @@ def normalize_case(hub, raw: Dict[str, Any], base: Optional[Dict[str, Any]] = No
         raise CaseError(tx("'{title}': beklenen sonuç (expected) zorunlu.", title=full['title'][:60]))
     story = full.get("story_ref") or ""
     acs = list(full.get("ac_refs") or [])
-    if not acs and story:                                    # kriter verilmediyse hikâyenin kriterleri bağlanır
+    if not acs and story:                                    # if no criteria are given, the story's criteria are linked
         acs = [a for a in ((hub.jira_issues.get(story) or {}).get("ac_refs") or []) if _AC_RX.match(str(a))]
     return {
         "title": full["title"], "type": full.get("type") or "integration", "priority": full.get("priority") or "P1",
@@ -282,7 +282,7 @@ def _issue_data(hub, case: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Oluşturma / güncelleme
+# Create / update
 # ---------------------------------------------------------------------------
 async def create_case(hub, raw: Dict[str, Any], *, sprint: Optional[int] = None, by: str = "QA", default_status: str = "READY") -> Dict[str, Any]:
     body = normalize_case(hub, raw, default_status=default_status)
@@ -304,7 +304,7 @@ async def create_case(hub, raw: Dict[str, Any], *, sprint: Optional[int] = None,
 
 
 def _link(hub, a: str, b: str, kind: str) -> None:
-    """a --kind--> b (ters bağ hedefte)."""
+    """a --kind--> b (the reverse link is on the target)."""
     from .jira_plus import LINK_INVERSE, ensure_fields
     ia, ib = hub.jira_issues.get(a), hub.jira_issues.get(b)
     if not ia or not ib or kind not in LINK_INVERSE:
@@ -322,7 +322,7 @@ async def update_case(hub, case_id: str, updates: Dict[str, Any], by: str = "man
         raise KeyError(case_id)
     fields = normalize_case(hub, updates, base=case, partial=True)
     if "quarantined" in fields and not fields["quarantined"]:
-        case["flaky_since"] = None                           # elle serbest bırakma: kararsızlık sayacı sıfırlanır
+        case["flaky_since"] = None                           # manual release: the flakiness counter is reset
         case["history"] = case["history"][-1:]
     case.update(fields)
     case["updated_at"] = now()
@@ -341,16 +341,16 @@ async def _announce(hub) -> None:
 
 
 # ---------------------------------------------------------------------------
-# QA tasarım görevi (TEST_DESIGN)
+# QA design task (TEST_DESIGN)
 # ---------------------------------------------------------------------------
 def stories_needing_cases(hub) -> List[Dict[str, Any]]:
-    """Henüz hiç case'i olmayan hikâyeler (silinmiş/kullanımdan kalkmış case'ler sayılmaz)."""
+    """Stories that have no case at all yet (deleted/obsolete cases do not count)."""
     covered = {c.get("story_ref") for c in store(hub)["cases"].values() if c["status"] != "DEPRECATED"}
     return [s for s in SP.existing_stories(hub) if s["id"] not in covered]
 
 
 def design_context(hub) -> str:
-    """TEST_DESIGN görevinin bağlamı: case'siz hikâyeler (kabul kriteriyle) + mevcut case'ler + teslim biçimi."""
+    """Context of the TEST_DESIGN task: stories without cases (with acceptance criteria) + existing cases + delivery format."""
     todo = stories_needing_cases(hub)
     lines = [tx("\n## Test tasarımı (TEST_DESIGN) — QA"), tx("Kabul kriterlerinden TEST CASE'leri sen üret; sunucu doğrular, `TC-n` kimliği verir, `tests/TC-n.md` belgesini yazar ve Jira'da `TEST_CASE` açar.")]
     if todo:
@@ -377,7 +377,7 @@ def design_context(hub) -> str:
 
 
 def validate_design(hub, payload: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Teslimdeki `testcases[]` → geçerli case girdileri + uyarılar. Hiç geçerli case yoksa hata (CaseError)."""
+    """`testcases[]` in the delivery -> valid case inputs + warnings. An error (CaseError) if there is no valid case."""
     raw = payload.get("testcases")
     if not isinstance(raw, list) or not raw:
         raise CaseError(tx("TEST_DESIGN teslimi `payload.testcases[]` (en az bir test case) içermeli."))
@@ -421,14 +421,14 @@ async def ingest_design(hub, run, record, payload: Dict[str, Any]) -> Dict[str, 
 
 
 def with_design_task(hub, tasks: List[Dict[str, Any]], story_keys: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    """Mimarın backlog'una (sprint kipi) bir QA `TEST_DESIGN` görevi ekler: backlog'da yoksa, QA etkinse ve case'siz hikâye varsa. Sunucu ekler: LLM unutursa tasarım atlanmaz."""
+    """Adds a QA `TEST_DESIGN` task to the architect's backlog (sprint mode): if it is not in the backlog, QA is enabled and there are stories without cases. The server adds it: the design is not skipped if the LLM forgets."""
     if not design_enabled(hub) or not tasks:
         return tasks
     if any(t.get("work_type") == "TEST_DESIGN" for t in tasks):
         return tasks
     if any(str(i.get("kind", "")).lower() == "task" and i.get("work_type") == "TEST_DESIGN" and i.get("status") != "DONE" and not i.get("deleted")
            for i in hub.jira_issues.values()):
-        return tasks                                          # bekleyen bir tasarım görevi zaten var (aynı hikâyeleri kapsar)
+        return tasks                                          # a pending design task already exists (covers the same stories)
     qa = hub.agents.get("QA") or {}
     if qa.get("active") is False or not stories_needing_cases(hub):
         return tasks
@@ -439,7 +439,7 @@ def with_design_task(hub, tasks: List[Dict[str, Any]], story_keys: Optional[List
 
 
 def template_design(hub) -> List[Dict[str, Any]]:
-    """Şablon motoru: case'siz her hikâyenin her kabul kriteri için bir case; ilk case şablon QA testine (`test_token_creation`) bağlı (kuru koşuda gerçek PASS)."""
+    """Template engine: one case for every acceptance criterion of every story without a case; the first case is linked to the template QA test (`test_token_creation`) (a real PASS in a dry run)."""
     out: List[Dict[str, Any]] = []
     acs = SP.ensure_state(hub)["acs"]
     for s in stories_needing_cases(hub):
@@ -454,10 +454,10 @@ def template_design(hub) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Otomasyon eşlemesi
+# Automation mapping
 # ---------------------------------------------------------------------------
 def tc_mentions(project_dir: str) -> Dict[str, List[str]]:
-    """Test dosyalarında anılan `TC-n` kimlikleri → dosyalar."""
+    """`TC-n` ids mentioned in the test files -> files."""
     out: Dict[str, List[str]] = {}
     if not project_dir or not os.path.isdir(project_dir):
         return out
@@ -506,7 +506,7 @@ def _verdict(statuses: List[str]) -> Optional[str]:
 
 
 def _evaluate(case: Dict[str, Any], source: str, junit, scenarios, perf, mentions) -> Optional[Tuple[str, Dict[str, Any]]]:
-    """(sonuç, kanıt) ya da None (bu koşunun kapsamında değil / bu koşuda yürütülmedi)."""
+    """(result, evidence) or None (not in the scope of this run / not executed in this run)."""
     if case["type"] not in SOURCE_TYPES.get(source, ()):
         return None
     auto = case["automation"].startswith("AUTOMATED:")
@@ -535,7 +535,7 @@ def _evaluate(case: Dict[str, Any], source: str, junit, scenarios, perf, mention
 # Test run
 # ---------------------------------------------------------------------------
 def perf_smoke(url: str, samples: int = 10, threshold_ms: int = 1000, timeout_s: float = 5.0) -> Dict[str, Any]:
-    """Sağlık adresinin gecikmesi (p50/p95/max) ve hata sayısı. Yerel adres varsayımıyla ardışık GET'ler; kaynak yükü bilerek hafif tutulur."""
+    """Latency (p50/p95/max) and error count of the health URL. Consecutive GETs assuming a local address; the load on the source is deliberately kept light."""
     times: List[float] = []
     errors = 0
     for _ in range(max(1, min(int(samples), 50))):
@@ -560,7 +560,7 @@ def _flaky_check(case: Dict[str, Any]) -> bool:
 
 
 async def _file_bug(hub, case: Dict[str, Any], run_id: str, evidence: Dict[str, Any]) -> Optional[str]:
-    """Başarısız case için BUG: yeniden üretim adımları case'ten; case başına tek açık BUG."""
+    """BUG for a failed case: reproduction steps from the case; a single open BUG per case."""
     cur = hub.jira_issues.get(case.get("open_bug") or "")
     if cur and cur.get("status") != "DONE" and not cur.get("deleted"):
         return cur["id"]
@@ -584,7 +584,7 @@ async def _file_bug(hub, case: Dict[str, Any], run_id: str, evidence: Dict[str, 
 
 async def record_run(hub, *, sprint: Optional[int], source: str, project_dir: str = "", junit: Any = "load", scenarios: Optional[List[Dict[str, Any]]] = None,
                      perf: Optional[Dict[str, Any]] = None, title: str = "") -> Optional[Dict[str, Any]]:
-    """Bir test run kaydeder: bu kaynağın kapsamındaki HAZIR case'lerin sonuçları. Yürütülmeyen case sonucu değiştirmez. Kapsamda case yoksa None."""
+    """Records a test run: the results of the READY cases in this source's scope. A case that was not executed does not change its result. None if there is no case in scope."""
     st = store(hub)
     remember_project_dir(hub, project_dir)
     pdir = project_dir or _project_dir(hub)
@@ -627,7 +627,7 @@ async def record_run(hub, *, sprint: Optional[int], source: str, project_dir: st
         if c.get("issue_id") in hub.jira_issues and result in CASE_ISSUE_STATUS:
             await hub.update_jira_issue(c["issue_id"], {"status": CASE_ISSUE_STATUS[result], "audit_action": "TEST_RESULT", "audit_notes": f"{rid}: {result}"})
         c["file"] = _write_case_file(hub, c) or c.get("file")
-    for cid in flaky:                                           # kararsız test: tek bir iyileştirme maddesi
+    for cid in flaky:                                           # flaky test: a single improvement item
         c = st["cases"][cid]
         if not c.get("flaky_issue"):
             order = _next_order(hub)
@@ -663,7 +663,7 @@ async def record_run(hub, *, sprint: Optional[int], source: str, project_dir: st
 
 
 async def set_manual_result(hub, case_id: str, result: str, note: str = "", by: str = "manager", sprint: Optional[int] = None) -> Dict[str, Any]:
-    """Elle yürütülen case'in sonucunu girer (kendi MANUAL run'ı). FAIL → BUG; sonuç case'e ve matrise işlenir."""
+    """Enters the result of a manually executed case (its own MANUAL run). FAIL -> BUG; the result is applied to the case and the matrix."""
     result = str(result or "").upper()
     if result not in ("PASS", "FAIL", "BLOCKED"):
         raise CaseError(tx("Sonuç PASS, FAIL ya da BLOCKED olmalı."))
@@ -697,7 +697,7 @@ async def set_manual_result(hub, case_id: str, result: str, note: str = "", by: 
 
 
 # ---------------------------------------------------------------------------
-# İzlenebilirlik matrisi, kapsama, regresyon kapısı
+# Traceability matrix, coverage, regression gate
 # ---------------------------------------------------------------------------
 def _ac_num(ac: str) -> int:
     m = _AC_RX.match(str(ac))
@@ -705,7 +705,7 @@ def _ac_num(ac: str) -> int:
 
 
 def matrix(hub, project_dir: str = "") -> Dict[str, Any]:
-    """Kabul kriteri ↔ case ↔ otomasyon ↔ sonuç. Durum: COVERED (geçen case var, başarısız yok) · FAILING · UNTESTED (case var, sonuç yok) · NO_CASE."""
+    """Acceptance criterion <-> case <-> automation <-> result. Status: COVERED (a passing case, no failing one) · FAILING · UNTESTED (case exists, no result) · NO_CASE."""
     acs = SP.ensure_state(hub)["acs"]
     cases = [c for c in store(hub)["cases"].values() if c["status"] != "DEPRECATED"]
     mentions = {}
@@ -733,7 +733,7 @@ def matrix(hub, project_dir: str = "") -> Dict[str, Any]:
 
 
 def passing_cases_for(hub, ac: str) -> List[str]:
-    """Kriteri kanıtlayan (son sonucu PASS, karantinada olmayan) case'ler: PO kanıtı (quality.evidence_for) bunlara da bakar."""
+    """Cases that prove the criterion (last result PASS, not in quarantine): the PO evidence (quality.evidence_for) looks at these too."""
     return [c["id"] for c in store(hub)["cases"].values()
             if ac in c["ac_refs"] and c["status"] == "READY" and not c.get("quarantined") and (c.get("last_result") or {}).get("result") == "PASS"]
 
@@ -743,16 +743,16 @@ def regression_set(hub) -> List[Dict[str, Any]]:
 
 
 def regression_gate(hub) -> Dict[str, Any]:
-    """Regresyon kümesi (etiketli, hazır, karantinada olmayan case'ler) geçti mi? Hiç yürütülmemiş (sonucu olmayan) case kapıyı geçirmez; küme boşsa kapı açık."""
+    """Did the regression set (labelled, ready, not-quarantined cases) pass? A case that was never executed (no result) does not pass the gate; if the set is empty the gate is open."""
     reg = regression_set(hub)
     failing = [c["id"] for c in reg if (c.get("last_result") or {}).get("result") in ("FAIL", "BLOCKED")]
     unexecuted = [c["id"] for c in reg if not c.get("last_result") and c["automation"].startswith("AUTOMATED:")]
-    manual_pending = [c["id"] for c in reg if not c.get("last_result") and c["automation"] == "MANUAL"]          # kapıyı tutmaz: elle sonuç girilmeli
+    manual_pending = [c["id"] for c in reg if not c.get("last_result") and c["automation"] == "MANUAL"]          # does not hold the gate: a manual result must be entered
     return {"ok": not failing and not unexecuted, "size": len(reg), "failing": failing, "unexecuted": unexecuted, "manual_pending": manual_pending}
 
 
 def promote_regression(hub) -> List[str]:
-    """Sprint kapanışında son sonucu PASS olan hazır case'ler regresyon kümesine girer (etiket `regression`)."""
+    """At sprint close, ready cases whose last result is PASS join the regression set (label `regression`)."""
     if not config(hub)["auto_regression"]:
         return []
     out = []
@@ -782,7 +782,7 @@ def summary(hub) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Test planı
+# Test plan
 # ---------------------------------------------------------------------------
 def plan_markdown(hub, n: int) -> str:
     st = store(hub)
@@ -825,7 +825,7 @@ def write_plan(hub, n: int) -> Optional[str]:
 
 
 # ---------------------------------------------------------------------------
-# E2E senaryo editörü (§4.3-5): `e2e/scenarios/*.json`
+# E2E scenario editor (§4.3-5): `e2e/scenarios/*.json`
 # ---------------------------------------------------------------------------
 _SCENARIO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 

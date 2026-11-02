@@ -1,10 +1,10 @@
 """
-FS-SC Görsel MCP Sunucusu (FastMCP / MCPServer 2.x + FastAPI + WebSocket).
-Genişletilmiş Yazılım Şirketi API'si:
-- Jira Görev Tahtası (1-8 Maddelik Toplu Yürütme)
-- Müşteri Görüşmeleri & Şartname/Dosya Kasası (Uploads)
-- Playwright E2E Gerçek Tarayıcı Test Motoru & Screenshot Dağıtımı
-- Özel Ajan & Kıdemli Geliştirici Yönetimi
+FS-SC Visual MCP Server (FastMCP / MCPServer 2.x + FastAPI + WebSocket).
+Extended Software Company API:
+- Jira Task Board (Batch Execution of Items 1-8)
+- Customer Meetings & Specification/File Vault (Uploads)
+- Playwright E2E Real Browser Test Engine & Screenshot Distribution
+- Custom Agent & Senior Developer Management
 """
 
 import argparse
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 if __name__ == "__main__":
-    # Çalışan web sunucusu varken `--mode stdio`: hub/FastAPI yüklemeden hafif proxy (başlangıç ~14 sn → saniyeler; Claude MCP bağlantı sınırı 30 sn)
+    # With a running web server, `--mode stdio`: a light proxy without loading hub/FastAPI (startup ~14 s -> seconds; Claude's MCP connection limit is 30 s)
     from . import stdio_proxy as _stdio_proxy
     if _stdio_proxy.should_use(sys.argv):
         _stdio_proxy.run()
@@ -50,7 +50,7 @@ from . import claude_log as CL
 from . import claude_bridge as CB
 from . import claude_transcripts as CT
 
-# 1. MCP Sunucu Nesnesi (MCP 2.x standardı)
+# 1. MCP server object (MCP 2.x standard)
 mcp = MCPServer("fssc-visual-observer")
 
 from .mcp_common import (_LOG_ARG_KEYS, _PULL_LOOP_TOOLS, _client_info, _outcome_of, _plain_result, _tool_error,  # noqa: F401
@@ -58,7 +58,7 @@ from .mcp_common import (_LOG_ARG_KEYS, _PULL_LOOP_TOOLS, _client_info, _outcome
 
 
 async def _record_mcp_tool_call(name: str, kwargs: Dict[str, Any], outcome: str, result: Any = None) -> None:
-    """Her MCP araç çağrısını Claude iletişim günlüğüne (özet + G2 tam etkileşim günlüğü) yazar. Hata araç çağrısını asla bozmaz."""
+    """Writes every MCP tool call to the Claude communication log (summary + G2 full interaction log). An error never breaks the tool call."""
     try:
         client = _client_info(kwargs.get("ctx"), str(kwargs.get("client_name") or ""))
         args = " ".join(f"{k}={kwargs[k]}" for k in _LOG_ARG_KEYS if kwargs.get(k) not in (None, "", []))
@@ -66,7 +66,7 @@ async def _record_mcp_tool_call(name: str, kwargs: Dict[str, Any], outcome: str,
         payload = {"tool": name, "result": outcome, "title": args[:120], "client": client, "run_id": kwargs.get("run_id") or None,
                    "args": full_args, "result_full": _plain_result(result)}
         if _PROXY_BASE_URL:
-            await runs_api()._call("POST", "/api/mcp/log", json=payload)     # stdio süreci: kayıt web sunucusunun hub'ına gider
+            await runs_api()._call("POST", "/api/mcp/log", json=payload)     # stdio process: the record goes to the web server's hub
             return
         from . import mcp_activity as MA
         h = get_hub()
@@ -82,7 +82,7 @@ _original_tool = mcp.tool
 
 
 def _logged_tool(*tool_args, **tool_kwargs):
-    """`@mcp.tool()` yerine geçer: aynı aracı kaydeder, ama her çağrıyı günlüğe de yazar."""
+    """Replaces `@mcp.tool()`: registers the same tool but also writes every call to the log."""
     register = _original_tool(*tool_args, **tool_kwargs)
 
     def apply(fn):
@@ -115,17 +115,17 @@ mcp.tool = _logged_tool
 
 
 def get_hub():
-    """Aktif TelemetryHub örneği (testler `server.main.hub`'ı izole bir örnekle değiştirebilir)."""
+    """The active TelemetryHub instance (tests can replace `server.main.hub` with an isolated instance)."""
     return hub
 
 
-# Koşu API'si: yerel (aynı süreçteki hub) ya da proxy (stdio modunda ayrı çalışan web sunucusuna httpx)
+# Runs API: local (hub in the same process) or proxy (httpx to the separately running web server in stdio mode)
 _PROXY_BASE_URL: Optional[str] = None
 _proxy_api = None
 
 
 def runs_api():
-    """MCP araçları ve REST uçlarının kullandığı koşu API'si (hub'a bağlı, test dostu)."""
+    """The runs API used by MCP tools and REST endpoints (bound to the hub, test-friendly)."""
     global _proxy_api
     if _PROXY_BASE_URL:
         if _proxy_api is None:
@@ -146,7 +146,7 @@ async def lifespan(_app: FastAPI):
     if isinstance(api, LocalRunsApi):
         api.mcp.start_sweeper()
         try:
-            CB.bridge(hub).sync_auto_runner()     # G3: ayar açıksa otomatik runner döngüsü
+            CB.bridge(hub).sync_auto_runner()     # G3: automatic runner loop if the setting is on
         except Exception:
             pass
     yield
@@ -161,14 +161,14 @@ async def lifespan(_app: FastAPI):
             await b.stop()
     except Exception:
         pass
-    # Kapanışta bekleyen kalıcılık yazımlarını tamamla
+    # On shutdown, complete the pending persistence writes
     try:
         await hub.flush_async()
     except Exception:
         pass
 
 
-# 2. FastAPI Web ve WebSocket Sunucusu
+# 2. FastAPI web and WebSocket server
 app = FastAPI(
     title="FS-SC Visual MCP Observer & Software Agency OS",
     description="Multi-Agent Software Company Telemetry, Jira Board, and E2E Browser Testing",
@@ -176,7 +176,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS Yapılandırması (React Vite Dashboard için)
+# CORS configuration (for the React Vite dashboard)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -185,9 +185,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Statik Klasörler (Screenshots & Uploads) — AGY_DATA_DIR ile yeniden konumlandırılabilir
+# Static folders (Screenshots & Uploads) - can be relocated with AGY_DATA_DIR
 _DATA_DIR = os.environ.get("AGY_DATA_DIR") or os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-# Eski (F1 öncesi) FS-SC kökündeki klasörler: yalnızca VARSA ve yalnızca okuma için servis edilir; yeni dosya buraya yazılmaz.
+# Folders in the old (pre-F1) FS-SC root: served only IF they exist and read-only; new files are not written here.
 LEGACY_SCREENSHOTS_DIR = os.path.abspath(os.path.join(_DATA_DIR, "reports", "screenshots"))
 LEGACY_UPLOADS_DIR = os.path.abspath(os.path.join(_DATA_DIR, "uploads"))
 UPLOADS_REL = ".fs-workspace/specs/uploads"
@@ -196,14 +196,14 @@ _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 def safe_name(value: str, max_len: int = 120) -> str:
-    """Kullanıcı girdisinden güvenli dosya/klasör adı üretir (yol ayraçları ve özel karakterler temizlenir)."""
+    """Produces a safe file/folder name from user input (path separators and special characters are cleaned)."""
     base = os.path.basename(str(value or "").replace("\\", "/")).strip()
     cleaned = _SAFE_NAME_RE.sub("_", base).strip("._")
     return (cleaned or "item")[:max_len]
 
 
 def resolve_inside(base_dir: str, *parts: str) -> Optional[str]:
-    """Yolu `base_dir` altında çözer; dışarı çıkıyorsa None döner."""
+    """Resolves the path under `base_dir`; returns None if it escapes."""
     base = Path(base_dir).resolve()
     candidate = base.joinpath(*parts).resolve()
     try:
@@ -219,7 +219,7 @@ if os.path.isdir(LEGACY_UPLOADS_DIR):
 
 
 def project_path_for(project_id: Optional[str]) -> Optional[str]:
-    """Kayıtlı projenin kök klasörü (yoksa None)."""
+    """Root folder of the registered project (None if missing)."""
     info = hub.projects.get(project_id or hub.active_project_id) or {}
     return info.get("path") or None
 
@@ -239,22 +239,22 @@ def _serve_project_file(project_id: str, rel: str, filename: str):
 
 @app.get("/api/projects/{project_id}/screenshots/{filename}")
 async def project_screenshot(project_id: str, filename: str):
-    """E2E ekran görüntüsü: hedef projenin `.fs-workspace/e2e/screenshots/` klasöründen."""
+    """E2E screenshot: from the target project's `.fs-workspace/e2e/screenshots/` folder."""
     return _serve_project_file(project_id, SCREENSHOTS_REL, filename)
 
 
 @app.get("/api/projects/{project_id}/uploads/{filename}")
 async def project_upload(project_id: str, filename: str):
-    """Yüklenen şartname dosyası: hedef projenin `.fs-workspace/specs/uploads/` klasöründen."""
+    """Uploaded specification file: from the target project's `.fs-workspace/specs/uploads/` folder."""
     return _serve_project_file(project_id, UPLOADS_REL, filename)
 
 
 # ---------------------------------------------------------------------------
-# WebSocket Endpoint
+# WebSocket endpoint
 # ---------------------------------------------------------------------------
 @app.websocket("/ws/telemetry")
 async def websocket_telemetry_endpoint(websocket: WebSocket):
-    """React Flow panosunun gerçek zamanlı bağlandığı telemetri kanalı."""
+    """The telemetry channel the React Flow dashboard connects to in real time."""
     await hub.connect(websocket)
     try:
         while True:
@@ -272,17 +272,17 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
 
 
 # ---------------------------------------------------------------------------
-# REST API Endpoints (Temel Durum ve Telemetri)
+# REST API endpoints (basic state and telemetry)
 # ---------------------------------------------------------------------------
 @app.get("/api/state")
 async def get_state():
-    """Tüm ajan durumlarını, görevleri, Jira maddelerini ve geçmişi döner."""
+    """Returns all agent states, tasks, Jira items and history."""
     return JSONResponse(content=hub.get_snapshot())
 
 
 @app.post("/api/events")
 async def post_event(body: Dict[str, Any]):
-    """HTTP üzerinden olay tetikleme."""
+    """Triggers an event over HTTP."""
     event = await hub.record_event(
         trace_id=body.get("trace_id", "test-trace"),
         from_agent=body.get("from_agent", "PM"),
@@ -302,7 +302,7 @@ async def post_event(body: Dict[str, Any]):
 
 @app.post("/api/tasks")
 async def post_task(body: Dict[str, Any]):
-    """HTTP üzerinden görev durumu güncelleme."""
+    """Updates a task state over HTTP."""
     task = await hub.update_task(
         task_id=body.get("task_id", "FEAT-01"),
         new_state=body.get("new_state", "BACKLOG"),
@@ -315,11 +315,11 @@ async def post_task(body: Dict[str, Any]):
 
 
 # ---------------------------------------------------------------------------
-# Jira İş / Görev Yönetimi & 1-8 Toplu İcra Endpointleri
+# Jira work / task management and 1-8 batch execution endpoints
 # ---------------------------------------------------------------------------
 @app.get("/api/jira/issues")
 async def get_jira_issues():
-    """Mevcut projenin Jira görev listesini sıralı olarak döner."""
+    """Returns the Jira task list of the current project in order."""
     return JSONResponse(content={
         "project_id": hub.active_project_id,
         "issues": hub.get_jira_issues()
@@ -328,20 +328,20 @@ async def get_jira_issues():
 
 @app.post("/api/jira/issues")
 async def create_or_update_jira_issue(body: Dict[str, Any]):
-    """Yeni bir Jira görevi ekler veya mevcut olanı günceller."""
+    """Adds a new Jira task or updates an existing one."""
     issue_id = body.get("id")
     if issue_id and issue_id in hub.jira_issues:
         issue = await hub.update_jira_issue(issue_id, body)
     else:
         dup = hub.find_recent_duplicate(body)
         if dup is not None:
-            return JSONResponse(content={"status": "OK", "issue": dup, "duplicate": True})       # çift tıklama: aynı iş ikinci kez açılmaz
+            return JSONResponse(content={"status": "OK", "issue": dup, "duplicate": True})       # double click: the same work is not opened a second time
         issue = await (hub.update_jira_issue(issue_id, body) if issue_id else hub.add_jira_issue(body))
     return JSONResponse(content={"status": "OK", "issue": issue})
 
 
 def _jp_errors(fn):
-    """G5 Jira+ uçları için ortak hata eşlemesi: KeyError → 404, ValueError → 400, PermissionError → 409."""
+    """Common error mapping for the G5 Jira+ endpoints: KeyError -> 404, ValueError -> 400, PermissionError -> 409."""
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         try:
@@ -358,18 +358,18 @@ def _jp_errors(fn):
 @app.post("/api/jira/issues/{issue_id}/plan")
 @_jp_errors
 async def plan_jira_issue(issue_id: str, body: Dict[str, Any]):
-    """Yönetici müdahalesi: görevi düzenle, bir sprinte sabitle (`planned_sprint`) ya da backlog sırasında taşı (`move`: up|down).
-    Başlamış/bitmiş ya da kapanmış sprintte kalan işin sprinti ve sırası değişmez (409). Mantık: server/jira_plus.py (G5)."""
+    """Manager intervention: edit the task, pin it to a sprint (`planned_sprint`) or move it in the backlog order (`move`: up|down).
+    The sprint and order of work that has started/finished or remains in a closed sprint do not change (409). Logic: server/jira_plus.py (G5)."""
     from . import jira_plus as JP
     from . import sprint_flow as SPF
     body = body or {}
-    expedite = await SPF.expedite_issue(hub, issue_id, body.get("expedite")) if "expedite" in body else None       # "Önce yap" / "sıradaki sprintin başı"
+    expedite = await SPF.expedite_issue(hub, issue_id, body.get("expedite")) if "expedite" in body else None       # "Do first" / "head of the next sprint"
     issue = await JP.plan_issue(hub, issue_id, {k: v for k, v in body.items() if k != "expedite"})
     return JSONResponse(content={"status": "OK", "issue": issue, **({"expedite": expedite} if expedite is not None else {})})
 
 
 # ---------------------------------------------------------------------------
-# G5 Jira+: düzenleme, yumuşak silme, yorum, bağ, ek, Kanban taşıma, toplu işlem, sorgu, süzgeç, zaman çizelgesi, kanıt
+# G5 Jira+: edit, soft delete, comment, link, attachment, Kanban move, bulk action, query, filter, timeline, evidence
 # ---------------------------------------------------------------------------
 @app.patch("/api/jira/issues/{issue_id}")
 @_jp_errors
@@ -397,7 +397,7 @@ async def restore_jira_issue(issue_id: str):
 @app.post("/api/jira/issues/{issue_id}/correct-assignee")
 @_jp_errors
 async def correct_issue_assignee(issue_id: str):
-    """Yanlışlıkla değişen sorumluyu denetim kaydındaki önceki değere döndürür (dondurulmuş maddede de; denetime işlenir)."""
+    """Reverts an accidentally changed assignee to the previous value in the audit record (also on a frozen item; recorded in the audit)."""
     from . import jira_plus as JP
     return JSONResponse(content={"status": "OK", "issue": await JP.correct_assignee(hub, issue_id)})
 
@@ -455,7 +455,7 @@ async def delete_issue_attachment(issue_id: str, attachment_id: str):
 @app.post("/api/jira/issues/{issue_id}/move")
 @_jp_errors
 async def move_jira_issue(issue_id: str, body: Dict[str, Any] = {}):
-    """Kanban sürükle-bırak: hedef durum + sütun içi sıra (`index`)."""
+    """Kanban drag-and-drop: target state + position within the column (`index`)."""
     from . import jira_plus as JP
     b = body or {}
     idx = b.get("index")
@@ -489,7 +489,7 @@ async def jira_bulk(body: Dict[str, Any] = {}):
 @app.get("/api/jira/query")
 @_jp_errors
 async def jira_query(q: str = "", include_deleted: bool = False):
-    """JQL benzeri sorgu: `status in (BACKLOG, DONE) and assignee = QA and label = api order by priority desc`."""
+    """JQL-like query: `status in (BACKLOG, DONE) and assignee = QA and label = api order by priority desc`."""
     from . import jira_plus as JP
     issues = JP.query(hub, q, include_deleted=include_deleted)
     return JSONResponse(content={"status": "OK", "q": q, "count": len(issues), "issues": issues})
@@ -518,18 +518,18 @@ async def jira_filters_delete(name: str):
 
 
 # ---------------------------------------------------------------------------
-# LLM Model & Provider Ayarları (Gemini vs Claude)
+# LLM model & provider settings (Gemini vs Claude)
 # ---------------------------------------------------------------------------
 @app.get("/api/settings/model")
 async def get_model_settings(project_id: Optional[str] = None):
-    """Aktif projenin veya belirtilen projenin LLM model ayarlarını döner."""
+    """Returns the LLM model settings of the active project or the specified project."""
     cfg = hub.get_model_config(project_id)
     return JSONResponse(content={"status": "OK", "model_config": cfg})
 
 
 @app.post("/api/settings/model")
 async def update_model_settings(body: Dict[str, Any]):
-    """LLM sağlayıcı ve modelini günceller, .fs-workspace'e kaydeder ve WebSocket ile duyurur."""
+    """Updates the LLM provider and model, saves to .fs-workspace and announces via WebSocket."""
     project_id = body.get("project_id")
     updated = await hub.update_model_config(body, project_id)
     return JSONResponse(content={
@@ -541,7 +541,7 @@ async def update_model_settings(body: Dict[str, Any]):
 
 @app.post("/api/jira/execute-batch")
 async def execute_jira_batch_endpoint(body: Dict[str, Any]):
-    """Kullanıcının belirlediği görevleri (örn: 1..10 veya seçili maddeler) sırayla otonom icra eder."""
+    """Autonomously executes the tasks the user specified (e.g. 1..10 or selected items) in order."""
     selected_issues = body.get("selected_issues") or list(range(1, 11))
     prompt = body.get("prompt", tx("Kurumsal Çok Katmanlı Servis ve Modern Arayüz"))
     custom_dir = body.get("project_dir")
@@ -585,11 +585,11 @@ async def execute_jira_batch_endpoint(body: Dict[str, Any]):
 
 
 # ---------------------------------------------------------------------------
-# Müşteri Görüşmeleri & Şartname/Dosya Kasası (Vault)
+# Customer meetings & specification/file vault (Vault)
 # ---------------------------------------------------------------------------
 @app.get("/api/specs")
 async def get_specs():
-    """Kayıtlı müşteri görüşme notları ve yüklenen dosyaları listeler."""
+    """Lists the registered customer meeting notes and uploaded files."""
     return JSONResponse(content={
         "project_id": hub.active_project_id,
         "specs": hub.uploaded_specs
@@ -606,8 +606,8 @@ async def upload_client_spec(
     project_id: Optional[str] = Form(None),
     files: List[UploadFile] = File(default=[])
 ):
-    """Müşteri toplantı notunu ve şartname/tasarım dosyalarını kalıcı olarak projeye ekler ve Jira görevlerini türetir."""
-    # Boş bırakılan başlık/müşteri adı proje dilindeki varsayılanla dolar (arayüz dilinden bağımsız)
+    """Permanently adds the customer meeting note and specification/design files to the project and derives the Jira tasks."""
+    # An empty title/customer name is filled with the default in the project language (independent of the UI language)
     default_title = tx("Müşteri Keşif ve Gereksinim Projesi")
     title = (title or "").strip() or default_title
     client_name = (client_name or "").strip() or tx("Kurumsal Müşteri")
@@ -638,13 +638,13 @@ async def upload_client_spec(
                 "content_type": file.content_type
             })
 
-            # Eğer dosya metin/markdown ise içeriğini otomatik oku
+            # If the file is text/markdown, read its content automatically
             if is_readable(file.filename):
                 try:
                     decoded = read_text(content, file.filename).strip()
                     if decoded:
                         extracted_text_content += tx("\n\n---\n### Belge: {name}\n{decoded}", name=file.filename, decoded=decoded)
-                        # Başlık jenerik ise ilk başlığı veya dosya adını al
+                        # If the title is generic, take the first heading or the file name
                         if title in ["Müşteri Keşif ve Gereksinim Notu", "Müşteri Keşif ve Gereksinim Toplantısı", "Ön plan toplantısı", "Müşteri", default_title]:
                             for line in decoded.splitlines():
                                 line_s = line.strip()
@@ -658,7 +658,7 @@ async def upload_client_spec(
                 except Exception:
                     pass
 
-    # Eğer formdan gelen not boşsa veya sadece dosya yüklendiyse, dosya içeriğini not olarak ata
+    # If the note from the form is empty or only a file was uploaded, assign the file content as the note
     effective_notes = (meeting_notes.strip() + extracted_text_content).strip() if extracted_text_content else meeting_notes.strip()
     if not effective_notes and saved_files:
         effective_notes = tx("Yüklenen belgeler incelendi: {files}", files=', '.join(f['filename'] for f in saved_files))
@@ -671,7 +671,7 @@ async def upload_client_spec(
     }
     record = await hub.add_uploaded_spec(spec_data)
 
-    # Sprint kipi (F3): yükleme değerlendirmeyi kendiliğinden kuyruğa alır ve koşuyu başlatır; sabit liste/düğme kullanılmaz.
+    # Sprint mode (F3): the upload queues the review by itself and starts the run; no fixed list/button is used.
     from . import sprint as SP
     if SP.enabled(hub):
         pending = await hub.queue_intake(record["id"])
@@ -703,7 +703,7 @@ async def upload_client_spec(
             tokens_used=240
         )
     else:
-        # PM ajanının ilk görevine müşteri şartnamesini ekle
+        # Add the customer specification to the PM agent's first task
         await hub.update_jira_issue("JIRA-1", {
             "description": tx("Müşteri: {client}\nNotlar: {notes}...", client=client_name, notes=meeting_notes[:200]),
             "attachments": [f["filename"] for f in saved_files]
@@ -720,8 +720,8 @@ async def upload_client_spec(
 @app.post("/api/specs/analyze-and-generate-tasks")
 async def analyze_spec_and_generate_tasks(body: Dict[str, Any] = {}):
     """
-    Kayıtlı bir şartnameyi analiz ederek Jira tahtasındaki görevleri (1-8)
-    müşterinin gereksinimlerine göre baştan üretir ve tahtaya yansıtır.
+    Analyzes a registered specification and regenerates the tasks (1-8) on the Jira board
+    according to the customer's requirements and reflects them on the board.
     """
     spec_id = body.get("spec_id")
     target_spec = None
@@ -764,7 +764,7 @@ async def analyze_spec_and_generate_tasks(body: Dict[str, Any] = {}):
 
 @app.delete("/api/specs/{spec_id}")
 async def delete_spec_endpoint(spec_id: str):
-    """Kayıtlı şartnameyi ve dosyalarını kasadan siler."""
+    """Deletes the registered specification and its files from the vault."""
     success = await hub.delete_uploaded_spec(spec_id)
     if success:
         return JSONResponse(content={"status": "DELETED", "spec_id": spec_id})
@@ -773,7 +773,7 @@ async def delete_spec_endpoint(spec_id: str):
 
 @app.delete("/api/specs/{spec_id}/files/{filename}")
 async def delete_spec_file_endpoint(spec_id: str, filename: str):
-    """Şartnameye bağlı belirli bir dosyayı siler."""
+    """Deletes a specific file attached to the specification."""
     success = await hub.delete_spec_file(spec_id, filename)
     if success:
         return JSONResponse(content={"status": "FILE_DELETED", "filename": filename})
@@ -782,7 +782,7 @@ async def delete_spec_file_endpoint(spec_id: str, filename: str):
 
 @app.put("/api/specs/{spec_id}")
 async def update_spec_endpoint(spec_id: str, body: Dict[str, Any]):
-    """Şartname başlığını ve görüşme notlarını günceller."""
+    """Updates the specification title and meeting notes."""
     spec = await hub.update_uploaded_spec(spec_id, body)
     if spec:
         return JSONResponse(content={"status": "UPDATED", "spec": spec})
@@ -790,11 +790,11 @@ async def update_spec_endpoint(spec_id: str, body: Dict[str, Any]):
 
 
 # ---------------------------------------------------------------------------
-# Playwright E2E Tarayıcı Test Raporları
+# Playwright E2E browser test reports
 # ---------------------------------------------------------------------------
 @app.get("/api/tester/reports")
 async def get_tester_reports():
-    """Geçmiş Playwright E2E test koşularını ve ekran görüntülerini döner."""
+    """Returns past Playwright E2E test runs and screenshots."""
     return JSONResponse(content={
         "project_id": hub.active_project_id,
         "reports": hub.playwright_reports
@@ -803,7 +803,7 @@ async def get_tester_reports():
 
 @app.get("/api/tester/profiles")
 async def get_tester_profiles():
-    """Kayıtlı ve hazır test kullanıcı şablonlarını döner."""
+    """Returns the saved and ready test user templates."""
     return JSONResponse(content={
         "project_id": hub.active_project_id,
         "profiles": hub.public_profiles()
@@ -812,14 +812,14 @@ async def get_tester_profiles():
 
 @app.post("/api/tester/profiles")
 async def save_tester_profile(body: Dict[str, Any]):
-    """Yeni bir test kullanıcısı/şablonu ekler veya mevcut olanı günceller."""
+    """Adds a new test user/template or updates an existing one."""
     profile = await hub.add_or_update_test_profile(body)
     return JSONResponse(content={"status": "OK", "profile": {k: v for k, v in profile.items() if k != "password"}})
 
 
 @app.delete("/api/tester/profiles/{profile_id}")
 async def delete_tester_profile(profile_id: str):
-    """Test kullanıcısı şablonunu siler."""
+    """Deletes a test user template."""
     success = await hub.delete_test_profile(profile_id)
     if success:
         return JSONResponse(content={"status": "DELETED", "profile_id": profile_id})
@@ -828,7 +828,7 @@ async def delete_tester_profile(profile_id: str):
 
 @app.post("/api/tester/run-playwright")
 async def run_playwright_test_endpoint(body: Dict[str, Any] = {}):
-    """Canlı web uygulaması üzerinde Playwright ile test açar ve ekran görüntülerini yakalar."""
+    """Opens a test with Playwright on the live web application and captures screenshots."""
     target_url = body.get("target_url", "http://127.0.0.1:8099")
     scenario = body.get("scenario", "Kullanıcı Giriş & Arayüz Doğrulama")
     credentials = hub.resolve_credentials(body.get("credentials"), body.get("profile_id"))
@@ -841,13 +841,13 @@ async def run_playwright_test_endpoint(body: Dict[str, Any] = {}):
     )
     saved_report = await hub.add_playwright_report(result)
 
-    # Telemetriye de yansıt
+    # Reflect to telemetry too
     await hub.record_event(
         trace_id=f"e2e-{int(asyncio.get_event_loop().time())}",
         from_agent="E2E_TESTER",
         to_agent="ARCHITECT",
         action="E2E_BROWSER_RUN_COMPLETED",
-        status="SUCCESS" if result.get("status") == "PASSED" else "FAILED",   # sonuç uydurulmaz: olay durumu gerçek test sonucudur
+        status="SUCCESS" if result.get("status") == "PASSED" else "FAILED",   # the result is not fabricated: the event status is the real test result
         payload={
             "report_id": saved_report["id"],
             "screenshots": result.get("screenshots", []),
@@ -868,7 +868,7 @@ async def run_playwright_test_endpoint(body: Dict[str, Any] = {}):
 
 @app.post("/api/tester/run-qa-suite")
 async def run_qa_suite_endpoint(body: Dict[str, Any] = {}):
-    """Geliştirme ajanlarını çalıştırmadan SADECE test süitini (QA Lead + Playwright E2E) koşturur."""
+    """Runs ONLY the test suite (QA Lead + Playwright E2E) without running the development agents."""
     active_proj = hub.projects.get(hub.active_project_id, {})
     custom_dir = body.get("project_dir")
     target_dir = os.path.abspath(custom_dir) if custom_dir else active_proj.get("path", hub.default_project_path)
@@ -876,7 +876,7 @@ async def run_qa_suite_endpoint(body: Dict[str, Any] = {}):
     credentials = hub.resolve_credentials(body.get("credentials"), body.get("profile_id"))
     scenario = body.get("scenario", "Bağımsız QA & Playwright Tarayıcı Doğrulama Süiti")
 
-    # Arka planda test pipeline'ını başlat
+    # Start the test pipeline in the background
     asyncio.create_task(execute_tests_only_pipeline(
         project_dir=target_dir,
         target_url=target_url,
@@ -895,11 +895,11 @@ async def run_qa_suite_endpoint(body: Dict[str, Any] = {}):
 
 
 # ---------------------------------------------------------------------------
-# Dinamik Proje Klasörü & Çoklu Proje Yönetim Endpointleri
+# Dynamic project folder & multi-project management endpoints
 # ---------------------------------------------------------------------------
 @app.get("/api/projects")
 async def get_projects_list():
-    """Bağlı tüm projelerin özet listesini döner."""
+    """Returns a summary list of all connected projects."""
     return JSONResponse(content={
         "active_project_id": hub.active_project_id,
         "projects": hub.get_projects_summary()
@@ -908,7 +908,7 @@ async def get_projects_list():
 
 @app.get("/api/fs/browse")
 async def browse_folders(path: str = "", show_hidden: int = 0):
-    """Dashboard 'Gözat': yerel klasörleri listeler (yalnızca dizin adları; proje bağlamak için)."""
+    """Dashboard 'Browse': lists local folders (directory names only; for connecting a project)."""
     from .fs_browse import BrowseError, browse
     try:
         return JSONResponse(content=browse(path, show_hidden=bool(show_hidden)))
@@ -918,22 +918,22 @@ async def browse_folders(path: str = "", show_hidden: int = 0):
 
 @app.post("/api/projects/add")
 async def add_project(body: Dict[str, Any]):
-    """Yeni bir proje klasörünü sisteme tanıtır."""
+    """Registers a new project folder with the system."""
     path = body.get("path")
     name = body.get("name")
     if not path:
         return JSONResponse(status_code=400, content={"error": tx("Klasör yolu zorunludur.")})
-    # Yeni (boş) klasör apps/devops/docs düzeniyle başlar; ürün dosyası ya da FS-SC durumu olan klasör düz kalır (göçle geçilir).
-    # Klasör kayıttan ÖNCE incelenir: kayıt `.fs-workspace` açar ve boş klasör de "dolu" görünürdü.
+    # A new (empty) folder starts with the apps/devops/docs layout; a folder with product files or FS-SC state stays flat (moved over by migration).
+    # The folder is inspected BEFORE registration: registration creates `.fs-workspace` and an empty folder would also look "non-empty".
     from . import layout as LAY
     default_before = LAY.default_layout_for(os.path.abspath(str(path).strip().replace("\\", "/")))
-    legacy_folder = os.path.isdir(os.path.join(os.path.abspath(str(path).strip()), ".fs-workspace"))     # önceden FS-SC projesi olan klasörün dili değişmez
+    legacy_folder = os.path.isdir(os.path.join(os.path.abspath(str(path).strip()), ".fs-workspace"))     # the language of a folder that was already an FS-SC project does not change
     from . import i18n as _i18n
     asked_lang = str(body.get("project_language") or "").strip().lower()
-    proj = hub.register_project(path, name, lang=asked_lang if asked_lang in ("tr", "en") else ("tr" if legacy_folder else "en"))     # ilk görev listesi proje dilinde kurulur
+    proj = hub.register_project(path, name, lang=asked_lang if asked_lang in ("tr", "en") else ("tr" if legacy_folder else "en"))     # the initial task list is set up in the project language
     pid = proj["id"]
     saved_lang = ((hub.projects.get(pid) or {}).get("settings") or {}).get("project_language")
-    # Yeni proje varsayılanı İngilizce; formda seçilirse o. Daha önce FS-SC'ye bağlı klasör mevcut dilini korur (yoksa Türkçe).
+    # The default for a new project is English; if chosen in the form, that one. A folder previously connected to FS-SC keeps its current language (Turkish if none).
     project_lang = _i18n.normalize(saved_lang) if saved_lang else (_i18n.normalize(asked_lang) if asked_lang in ("tr", "en") else ("tr" if legacy_folder else "en"))
     if not saved_lang and (asked_lang in ("tr", "en") or not legacy_folder):
         if pid == hub.active_project_id:
@@ -941,7 +941,7 @@ async def add_project(body: Dict[str, Any]):
         else:
             hub.projects[pid].setdefault("settings", {})["project_language"] = project_lang
             hub.mark_dirty()
-    # Claude bu klasörden açılıp pipeline'ı çalıştırabilsin: her bağlanışta .mcp.json + CLAUDE.md bloğu yeniden yazılır (yol taşınmasına dayanıklı).
+    # So Claude can open this folder and run the pipeline: on every connection the .mcp.json + CLAUDE.md block is rewritten (robust to path moves).
     from .project_bootstrap import bootstrap_project
     try:
         with _i18n.use_lang(project_lang):
@@ -953,8 +953,8 @@ async def add_project(body: Dict[str, Any]):
     layout_note = ""
     if "project_layout" not in proj_settings:
         default = default_before
-        # Kullanıcı formda seçtiyse (`layout_mode`: "apps" önerilen | "flat") seçim geçerlidir; yalnızca içinde ürün dosyası olan klasörde
-        # apps seçimi dayatılmaz (mevcut dosyalar taşınmadan ajanlar apps/ altına yazarsa kod ikiye bölünür): düz kalır, göç önerilir.
+        # If the user chose in the form (`layout_mode`: "apps" recommended | "flat") the choice holds; only in a folder that already has product files
+        # the apps choice is not imposed (if agents write under apps/ without moving existing files, the code gets split in two): it stays flat, migration is recommended.
         chosen = (body.get("layout_mode") or "").strip().lower()
         if chosen == "flat":
             default = LAY.flat_layout()
@@ -976,12 +976,12 @@ async def add_project(body: Dict[str, Any]):
 
 @app.post("/api/projects/switch")
 async def switch_project(body: Dict[str, Any]):
-    """Aktif projeyi değiştirir ve panoyu o projenin verilerine geçirir."""
+    """Switches the active project and moves the dashboard to that project's data."""
     target = body.get("project_id") or body.get("path")
     if not target:
         return JSONResponse(status_code=400, content={"error": tx("project_id veya path gereklidir.")})
     proj = await hub.switch_project(target)
-    # Tam durum PROJECT_SWITCHED WebSocket mesajıyla tek kaynaktan uygulanır
+    # The full state is applied from a single source via the PROJECT_SWITCHED WebSocket message
     return JSONResponse(content={
         "status": "OK",
         "active_project": {"id": proj.get("id"), "name": proj.get("name"), "path": proj.get("path")}
@@ -990,7 +990,7 @@ async def switch_project(body: Dict[str, Any]):
 
 @app.post("/api/projects/{project_id}/message")
 async def post_cross_project_message(project_id: str, body: Dict[str, Any]):
-    """Projeler arası ekip mesajı (Web ↔ Mobil gibi)."""
+    """Team message between projects (like Web <-> Mobile)."""
     try:
         event = await hub.send_cross_project_message(
             project_id, body.get("from_agent", "PM"), body.get("to_agent", "PM"), body.get("message", ""), body.get("from_project")
@@ -1002,7 +1002,7 @@ async def post_cross_project_message(project_id: str, body: Dict[str, Any]):
 
 @app.post("/api/projects/{project_id}/migrate-docs")
 async def migrate_project_docs(project_id: str, body: Dict[str, Any] = {}):
-    """Belge klasörü göçü (eski docs → FS-docs). Varsayılan kuru önizleme; `{"apply": true}` ile uygular (yalnızca FS-SC'nin bilinen dosyaları)."""
+    """Docs folder migration (old docs → FS-docs). Dry preview by default; applied with `{"apply": true}` (only FS-SC's known files)."""
     from .migrate_docs import migrate_docs
     path = project_path_for(project_id) if project_id in hub.projects else None
     if not path or not os.path.isdir(path):
@@ -1021,7 +1021,7 @@ async def migrate_project_docs(project_id: str, body: Dict[str, Any] = {}):
 
 @app.get("/api/projects/{project_id}/layout")
 async def get_project_layout(project_id: str):
-    """Projenin klasör düzeni (apps/devops/docs ya da düz), kökteki girdilerin düzene uyumu ve (düz düzende) taşıma önizlemesi."""
+    """The project's folder layout (apps/devops/docs or flat), how well the root entries conform to the layout and (in the flat layout) a migration preview."""
     from . import layout as LAY
     proj = hub.projects.get(project_id)
     if not proj:
@@ -1034,7 +1034,7 @@ async def get_project_layout(project_id: str):
 
 @app.post("/api/projects/{project_id}/layout")
 async def set_project_layout(project_id: str, body: Dict[str, Any]):
-    """Klasör düzenini ayarlar (mode apps|flat, apps_dir, devops_dir, docs_dir, roles, enforce). Mevcut dosyalar taşınmaz; taşıma için migrate-layout."""
+    """Sets the folder layout (mode apps|flat, apps_dir, devops_dir, docs_dir, roles, enforce). Existing files are not moved; use migrate-layout to move them."""
     from . import layout as LAY
     if project_id != hub.active_project_id:
         return JSONResponse(status_code=409, content={"error": tx("Düzen yalnızca etkin proje için ayarlanır; önce projeyi seçin.")})
@@ -1045,7 +1045,7 @@ async def set_project_layout(project_id: str, body: Dict[str, Any]):
 
 @app.post("/api/projects/{project_id}/migrate-layout")
 async def migrate_project_layout(project_id: str, body: Dict[str, Any] = {}):
-    """Düz düzendeki projeyi apps/devops/docs düzenine taşır. Varsayılan kuru plan; `{"apply": true}` ile uygular (süren adım yokken)."""
+    """Moves a flat-layout project to the apps/devops/docs layout. Dry plan by default; applied with `{"apply": true}` (when no step is running)."""
     from .migrate_layout import MigrationError, migrate_layout
     try:
         result = await migrate_layout(hub, project_id, apply=bool((body or {}).get("apply")), layout_override=(body or {}).get("layout"))
@@ -1056,14 +1056,14 @@ async def migrate_project_layout(project_id: str, body: Dict[str, Any] = {}):
 
 @app.post("/api/project/relocate-docker")
 async def relocate_active_project_docker(body: Dict[str, Any] = {}):
-    """Etkin proje için `relocate-docker` (panodaki dosya gezgini bunu kullanır)."""
+    """`relocate-docker` for the active project (the dashboard file explorer uses this)."""
     return await relocate_project_docker(hub.active_project_id, body)
 
 
 @app.post("/api/projects/{project_id}/relocate-docker")
 async def relocate_project_docker(project_id: str, body: Dict[str, Any] = {}):
-    """Kökte/uygulama klasöründe kalmış Docker dosyalarını `devops/` altına taşır (kalıcı kural). Varsayılan kuru plan; `{"apply": true}` uygular (süren adım yokken).
-    Çevrilemeyen başvurular (spec/belge) için DEVOPS'a otomatik bir düzeltme işi açılır."""
+    """Moves Docker files left in the root/app folder under `devops/` (permanent rule). Dry plan by default; `{"apply": true}` applies (when no step is running).
+    For references that cannot be translated (spec/docs) an automatic fix task is opened for DEVOPS."""
     from . import docker_relocate as DR
     from . import layout as LAY
     from . import sprint_flow as SPF
@@ -1086,7 +1086,7 @@ async def relocate_project_docker(project_id: str, body: Dict[str, Any] = {}):
 
 @app.delete("/api/projects/{project_id}")
 async def delete_project(project_id: str):
-    """Projeyi listeden kaldırır."""
+    """Removes the project from the list."""
     if project_id in hub.projects:
         del hub.projects[project_id]
         if hub.active_project_id == project_id and hub.projects:
@@ -1098,7 +1098,7 @@ async def delete_project(project_id: str):
 
 @app.post("/api/projects/{project_id}/purge")
 async def purge_project_endpoint(project_id: str, body: Dict[str, Any]):
-    """Projeyi kaldırır ve verilerini siler. `{"scope": "data"|"folder", "confirm_name": "<proje adı>"}`; ikinci onay adı yazmaktır."""
+    """Removes the project and deletes its data. `{"scope": "data"|"folder", "confirm_name": "<project name>"}`; the second confirmation is typing the name."""
     from .purge import PurgeError, purge_project
     try:
         return JSONResponse(content=await purge_project(hub, project_id, body.get("scope", ""), body.get("confirm_name", "")))
@@ -1108,7 +1108,7 @@ async def purge_project_endpoint(project_id: str, body: Dict[str, Any]):
 
 @app.get("/api/agents")
 async def get_agents():
-    """Mevcut kayıtlı tüm ajanları döner (kapsam: core | project | global; G6)."""
+    """Returns all registered agents (scope: core | project | global; G6)."""
     from . import agent_registry as AR
     return JSONResponse(content={
         "project_id": hub.active_project_id,
@@ -1131,7 +1131,7 @@ async def get_agent_timeline(
     until: Optional[str] = None,
     limit: int = 500,
 ):
-    """Ajanın zaman çizelgesi: olaylar (JSONL + bellek), denetim notları, müzakere konuşmaları, etkileşim özeti."""
+    """Agent timeline: events (JSONL + memory), audit notes, deliberation messages, interaction summary."""
     from .event_store import query_events, summarize_interactions
 
     aid = agent_id.upper()
@@ -1168,7 +1168,7 @@ async def get_agent_timeline(
 
 @app.post("/api/agents/add")
 async def add_custom_agent(body: Dict[str, Any]):
-    """Kullanıcının arayüzden yeni bir kıdemli geliştirici eklemesini sağlar (G6: temel rol, yetenekler, profil, `scope: global`)."""
+    """Lets the user add a new senior developer from the UI (G6: base role, capabilities, profile, `scope: global`)."""
     from . import agent_registry as AR
     try:
         agent = await hub.register_custom_agent(body)
@@ -1179,7 +1179,7 @@ async def add_custom_agent(body: Dict[str, Any]):
 
 @app.put("/api/agents/{agent_id}")
 async def update_agent_endpoint(agent_id: str, body: Dict[str, Any]):
-    """Mevcut bir ajanın (örn: E2E_TESTER, QA) bilgilerini günceller. Global ajanda değişiklik bu projeye özgü fark olur (`overrides`)."""
+    """Updates the information of an existing agent (e.g. E2E_TESTER, QA). For a global agent the change becomes a project-specific diff (`overrides`)."""
     from . import agent_registry as AR
     try:
         agent = await hub.update_agent(agent_id, body)
@@ -1190,7 +1190,7 @@ async def update_agent_endpoint(agent_id: str, body: Dict[str, Any]):
 
 @app.delete("/api/agents/{agent_id}")
 async def delete_agent_endpoint(agent_id: str):
-    """Özel ajanı siler veya core ajanı varsayılana döndürür."""
+    """Deletes a custom agent or resets a core agent to the default."""
     success = await hub.delete_agent(agent_id)
     if success:
         return JSONResponse(content={"status": "DELETED", "agent_id": agent_id})
@@ -1198,10 +1198,10 @@ async def delete_agent_endpoint(agent_id: str):
 
 
 # ---------------------------------------------------------------------------
-# G6: şirket geneli ajanlar, sağlık, dışa/içe aktarma, şablon kütüphanesi
+# G6: company-wide agents, health, export/import, template library
 # ---------------------------------------------------------------------------
 async def _broadcast_agents() -> None:
-    """Pano `AGENT_UPDATED` olayında `agents` listesini olduğu gibi yükler (toplu değişikliklerde de aynı olay)."""
+    """The dashboard loads the `agents` list as-is on the `AGENT_UPDATED` event (the same event for bulk changes too)."""
     from . import agent_registry as AR
     await hub.broadcast({"type": "AGENT_UPDATED", "agents": [AR.with_scope(a) for a in hub.agents.values()]})
     hub.save_registry()
@@ -1209,7 +1209,7 @@ async def _broadcast_agents() -> None:
 
 @app.get("/api/agents/global")
 async def list_global_agents():
-    """Şirket geneli ajan tanımları (agents/registry.json) ve hangi projelerde etkin oldukları."""
+    """Company-wide agent definitions (agents/registry.json) and which projects they are active in."""
     from . import agent_registry as AR
     glob = AR.load_global()
     holders: Dict[str, List[str]] = {aid: [] for aid in glob}
@@ -1223,7 +1223,7 @@ async def list_global_agents():
 
 @app.post("/api/agents/pool/{agent_id}/add")
 async def add_pool_agent(agent_id: str, body: Dict[str, Any] = None):
-    """Ajan havuzundan projeye ekler: {mode: 'linked' | 'copy', id?: yeni kimlik (yalnızca copy)}."""
+    """Adds from the agent pool to the project: {mode: 'linked' | 'copy', id?: new id (copy only)}."""
     from . import agent_registry as AR
     b = body or {}
     try:
@@ -1236,7 +1236,7 @@ async def add_pool_agent(agent_id: str, body: Dict[str, Any] = None):
 
 @app.post("/api/agents/global")
 async def upsert_global_agent(body: Dict[str, Any]):
-    """Şirket geneli ajan tanımını oluşturur / günceller; aktif projeye de yansır (diğer projeler yüklenince eşitlenir)."""
+    """Creates / updates a company-wide agent definition; it is reflected in the active project too (other projects are synced when loaded)."""
     from . import agent_registry as AR
     try:
         aid = AR.clean_id((body or {}).get("id") or (body or {}).get("name"))
@@ -1254,7 +1254,7 @@ async def upsert_global_agent(body: Dict[str, Any]):
 
 @app.delete("/api/agents/global/{agent_id}")
 async def delete_global_agent(agent_id: str):
-    """Şirket geneli tanımı siler; projelerdeki kopyalar proje sahipliğine geçer (kayıp olmaz)."""
+    """Deletes the company-wide definition; copies in projects pass to project ownership (nothing is lost)."""
     from . import agent_registry as AR
     if not AR.delete_global(agent_id):
         return JSONResponse(status_code=404, content={"error": tx("Şirket geneli ajan bulunamadı.")})
@@ -1265,7 +1265,7 @@ async def delete_global_agent(agent_id: str):
 
 @app.post("/api/agents/{agent_id}/promote-definition")
 async def promote_agent_definition(agent_id: str):
-    """Projedeki özel ajanın TANIMINI (yetenek, profil, ek yönerge) şirket geneline terfi ettirir; istem terfisi ayrı uçtur (promote-to-global)."""
+    """Promotes the DEFINITION of a project's custom agent (capabilities, profile, extra directive) to company-wide; prompt promotion is a separate endpoint (promote-to-global)."""
     from . import agent_registry as AR
     aid = AR.clean_id(agent_id)
     agent = hub.agents.get(aid)
@@ -1283,7 +1283,7 @@ async def promote_agent_definition(agent_id: str):
 
 @app.get("/api/agents/{agent_id}/health")
 async def agent_health(agent_id: str):
-    """Ajan sağlığı: teslim, ilk seferde geçme oranı, düzeltme turu, token ve istem sürümleri (geri alma için `/restore`)."""
+    """Agent health: delivery, first-pass rate, fix rounds, tokens and prompt versions (`/restore` to roll back)."""
     from . import agent_registry as AR
     aid = AR.clean_id(agent_id)
     if aid not in hub.agents:
@@ -1297,7 +1297,7 @@ async def agent_health(agent_id: str):
 
 @app.get("/api/agents/{agent_id}/export")
 async def export_agent(agent_id: str):
-    """Ajan paketi: tanım + güncel istem (Markdown). Başka projede ya da başka kurulumda içe aktarılabilir."""
+    """Agent package: definition + current prompt (Markdown). Can be imported in another project or another installation."""
     from . import agent_registry as AR
     aid = AR.clean_id(agent_id)
     agent = hub.agents.get(aid)
@@ -1312,7 +1312,7 @@ async def export_agent(agent_id: str):
 
 @app.post("/api/agents/import")
 async def import_agent(body: Dict[str, Any]):
-    """Ajan paketini içe aktarır (`scope`: project | global). Aynı kimlik varsa `replace: true` gerekir."""
+    """Imports an agent package (`scope`: project | global). If the same id exists, `replace: true` is required."""
     from . import agent_registry as AR
     try:
         parsed = AR.parse_package((body or {}).get("package"))
@@ -1333,14 +1333,14 @@ async def import_agent(body: Dict[str, Any]):
 
 @app.get("/api/agent-templates")
 async def list_agent_templates():
-    """Hazır ajan takımları (şablon kütüphanesi): agents/templates/*.json."""
+    """Ready-made agent teams (template library): agents/templates/*.json."""
     from . import agent_registry as AR
     return JSONResponse(content={"templates": AR.list_templates()})
 
 
 @app.post("/api/agent-templates/{key}/apply")
 async def apply_agent_template(key: str, body: Dict[str, Any] = {}):
-    """Şablondaki ajanları projeye (ya da `scope: global` ile şirket geneline) ekler; var olanlara dokunmaz."""
+    """Adds the agents in the template to the project (or company-wide with `scope: global`); does not touch existing ones."""
     from . import agent_registry as AR
     try:
         defs = AR.template_definitions(key)
@@ -1359,7 +1359,7 @@ async def apply_agent_template(key: str, body: Dict[str, Any] = {}):
 
 
 # ---------------------------------------------------------------------------
-# G7: test ekibi — test case'leri, test run'lar, izlenebilirlik matrisi, plan, E2E senaryo editörü
+# G7: test team - test cases, test runs, traceability matrix, plan, E2E scenario editor
 # ---------------------------------------------------------------------------
 def _testing_error(e: Exception) -> JSONResponse:
     if isinstance(e, KeyError):
@@ -1368,7 +1368,7 @@ def _testing_error(e: Exception) -> JSONResponse:
 
 
 def _active_project_dir() -> str:
-    """Test belgelerinin ve E2E senaryolarının yazıldığı klasör: son koşunun klasörü (kuru koşuda hedef klasör), yoksa etkin proje."""
+    """The folder where test documents and E2E scenarios are written: the folder of the last run (the target folder in a dry run), otherwise the active project."""
     from . import testing as TST
     return TST._project_dir(hub)
 
@@ -1376,7 +1376,7 @@ def _active_project_dir() -> str:
 @app.get("/api/testing/cases")
 async def testing_cases(ac: Optional[str] = None, story: Optional[str] = None, status: Optional[str] = None, type: Optional[str] = None,
                         label: Optional[str] = None, result: Optional[str] = None, q: Optional[str] = None):
-    """Test case listesi (süzgeçler: kabul kriteri, hikâye, durum, tür, etiket, son sonuç, metin) + özet."""
+    """Test case list (filters: acceptance criterion, story, status, type, tag, last result, text) + summary."""
     from . import testing as TST
     out = []
     for c in sorted(TST.store(hub)["cases"].values(), key=lambda c: TST._num(c["id"])):
@@ -1400,7 +1400,7 @@ async def testing_cases(ac: Optional[str] = None, story: Optional[str] = None, s
 
 @app.post("/api/testing/cases")
 async def testing_create_case(body: Dict[str, Any]):
-    """Elle test case ekler (QA'nın TEST_DESIGN çıktısıyla aynı model; varsayılan durum DRAFT)."""
+    """Adds a test case manually (same model as QA's TEST_DESIGN output; default status DRAFT)."""
     from . import testing as TST
     try:
         case = await TST.create_case(hub, body or {}, sprint=(_current_sprint()), by="manager", default_status="DRAFT")
@@ -1426,7 +1426,7 @@ async def testing_case(case_id: str):
 
 @app.patch("/api/testing/cases/{case_id}")
 async def testing_update_case(case_id: str, body: Dict[str, Any]):
-    """Case'i düzenler (başlık, adımlar, beklenen sonuç, otomasyon, durum, etiket, karantina)."""
+    """Edits the case (title, steps, expected result, automation, status, tag, quarantine)."""
     from . import testing as TST
     try:
         case = await TST.update_case(hub, case_id, body or {})
@@ -1437,7 +1437,7 @@ async def testing_update_case(case_id: str, body: Dict[str, Any]):
 
 @app.post("/api/testing/cases/{case_id}/result")
 async def testing_manual_result(case_id: str, body: Dict[str, Any]):
-    """Elle yürütülen case'in sonucunu girer (PASS | FAIL | BLOCKED); FAIL otomatik BUG açar."""
+    """Enters the result of a manually executed case (PASS | FAIL | BLOCKED); FAIL opens a BUG automatically."""
     from . import testing as TST
     try:
         run = await TST.set_manual_result(hub, case_id, (body or {}).get("result"), (body or {}).get("note", ""), by=str((body or {}).get("by") or "manager"))
@@ -1464,7 +1464,7 @@ async def testing_run(run_id: str):
 
 @app.get("/api/testing/matrix")
 async def testing_matrix():
-    """İzlenebilirlik matrisi: kabul kriteri ↔ case ↔ otomasyon ↔ sonuç; kapsama yüzdesi."""
+    """Traceability matrix: acceptance criterion <-> case <-> automation <-> result; coverage percentage."""
     from . import testing as TST
     return JSONResponse(content={"matrix": TST.matrix(hub, _active_project_dir())})
 
@@ -1505,14 +1505,14 @@ async def testing_set_config(body: Dict[str, Any]):
 
 @app.get("/api/testing/scenarios")
 async def testing_scenarios():
-    """Projenin E2E senaryoları (`e2e/scenarios/*.json`); bozuk dosya `invalid` ile gelir."""
+    """The project's E2E scenarios (`e2e/scenarios/*.json`); a broken file comes with `invalid`."""
     from . import testing as TST
     return JSONResponse(content={"scenarios": TST.list_scenarios(_active_project_dir())})
 
 
 @app.put("/api/testing/scenarios/{sid}")
 async def testing_save_scenario(sid: str, body: Dict[str, Any]):
-    """Senaryoyu doğrulayıp kaydeder (kimliği yol belirler). Sunucunun E2E koşucusu aynı dosyayı koşar."""
+    """Validates and saves the scenario (the id determines the path). The server's E2E runner runs the same file."""
     from . import testing as TST
     try:
         sc = TST.save_scenario(_active_project_dir(), {**(body or {}), "id": sid})
@@ -1534,11 +1534,11 @@ async def testing_delete_scenario(sid: str):
 
 
 # ---------------------------------------------------------------------------
-# Proje Bazlı Ajan Promptu (.md), Git-Tree Versiyonlama & Global Terfi
+# Per-project agent prompt (.md), Git-tree versioning & global promotion
 # ---------------------------------------------------------------------------
 @app.get("/api/agents/{agent_id}/prompt")
 async def get_agent_prompt(agent_id: str, project_id: Optional[str] = None):
-    """Ajanın .fs-workspace altındaki Markdown içeriğini ve versiyon ağacını getirir."""
+    """Returns the agent's Markdown content under .fs-workspace and the version tree."""
     try:
         details = hub.get_agent_prompt_details(agent_id, project_id)
         return JSONResponse(content={"status": "OK", "prompt_info": details})
@@ -1548,7 +1548,7 @@ async def get_agent_prompt(agent_id: str, project_id: Optional[str] = None):
 
 @app.post("/api/agents/{agent_id}/prompt")
 async def save_agent_prompt(agent_id: str, body: Dict[str, Any]):
-    """Ajanın Markdown dosyasını günceller ve yeni bir versiyon commit'ler."""
+    """Updates the agent's Markdown file and commits a new version."""
     content = body.get("content", "")
     commit_message = body.get("commit_message", tx("Ajan kuralları güncellendi"))
     author = body.get("author", "User")
@@ -1569,7 +1569,7 @@ async def save_agent_prompt(agent_id: str, body: Dict[str, Any]):
 
 @app.post("/api/agents/{agent_id}/restore")
 async def restore_agent_prompt(agent_id: str, body: Dict[str, Any]):
-    """Ajanın geçmiş bir versiyonunu aktif hale getirir (Rollback)."""
+    """Makes a past version of the agent active (Rollback)."""
     version_id = body.get("version_id")
     author = body.get("author", "User")
     project_id = body.get("project_id")
@@ -1590,7 +1590,7 @@ async def restore_agent_prompt(agent_id: str, body: Dict[str, Any]):
 
 @app.post("/api/agents/{agent_id}/inherit")
 async def inherit_agent_prompt(agent_id: str, body: Dict[str, Any] = {}):
-    """Ajanı global standart şablonla yeniden kalıtır / eşitler."""
+    """Re-inherits / syncs the agent with the global standard template."""
     author = body.get("author", "User")
     project_id = body.get("project_id")
 
@@ -1607,7 +1607,7 @@ async def inherit_agent_prompt(agent_id: str, body: Dict[str, Any] = {}):
 
 @app.post("/api/agents/{agent_id}/promote-to-global")
 async def promote_agent_prompt(agent_id: str, body: Dict[str, Any] = {}):
-    """Projedeki ajanın Markdown kural ve birikimini şirketin genel standardına terfi ettirir."""
+    """Promotes the project agent's Markdown rules and accumulated knowledge to the company's general standard."""
     project_id = body.get("project_id")
 
     try:
@@ -1621,11 +1621,11 @@ async def promote_agent_prompt(agent_id: str, body: Dict[str, Any] = {}):
 
 
 # ---------------------------------------------------------------------------
-# Adım Adım İnceleme & Kullanıcı Devam Onayı (Human-in-the-Loop Pipeline)
+# Step-by-step review & user continue approval (Human-in-the-Loop pipeline)
 # ---------------------------------------------------------------------------
 @app.get("/api/pipeline/pending-step")
 async def get_pending_step():
-    """Şu an onay bekleyen ajan adımının detaylarını döner."""
+    """Returns the details of the agent step currently awaiting approval."""
     return JSONResponse(content={
         "pending_step": hub.pending_step_approval,
         "step_by_step_mode": hub.step_by_step_mode,
@@ -1635,7 +1635,7 @@ async def get_pending_step():
 
 @app.post("/api/pipeline/approve-step")
 async def approve_step_endpoint(body: Dict[str, Any] = {}):
-    """Kullanıcının adıma verdiği onayı (PROCEED, AUTO_ALL veya REJECTED) çözer."""
+    """Resolves the approval (PROCEED, AUTO_ALL or REJECTED) the user gave to the step."""
     decision = body.get("decision", "PROCEED")
     token = body.get("token") or body.get("approval_token")
     result = await hub.approve_step(decision, token=token, comment=str(body.get("comment") or ""))
@@ -1648,14 +1648,14 @@ async def approve_step_endpoint(body: Dict[str, Any] = {}):
 
 @app.get("/api/preview")
 async def preview_status():
-    """Önizleme ortamı: tanım, servis durumları, adresler ve (tanım yoksa) algılanan öneri."""
+    """Preview environment: definition, service states, addresses and (if no definition) the detected suggestion."""
     from . import preview as PV
     return JSONResponse(content=await PV.status(hub))
 
 
 @app.post("/api/preview/{action}")
 async def preview_action(action: str, body: Dict[str, Any] = {}):
-    """start | stop | rebuild | config (tanımı kaydet) | detect-save (algılanan öneriyi kaydet)."""
+    """start | stop | rebuild | config (save the definition) | detect-save (save the detected suggestion)."""
     from . import preview as PV
     if action in ("start", "rebuild"):
         res = await PV.start(hub, rebuild=(action == "rebuild"))
@@ -1683,7 +1683,7 @@ async def preview_logs(name: str, limit: int = 4000):
 
 @app.post("/api/pipeline/reset-step")
 async def reset_step_endpoint(body: Dict[str, Any] = {}):
-    """Onay bekleyen adımı sıfırlar: önceki geri bildirimler ve teslim yok sayılır, adım yeni talimatla baştan üretilir."""
+    """Resets the step awaiting approval: previous feedback and the delivery are ignored, the step is regenerated from scratch with the new instruction."""
     from . import pipeline as P
     run = next((r for r in hub.runs.values() if r.approval_token and r.approval_token == hub.approval_token), None)
     if run is None:
@@ -1697,7 +1697,7 @@ async def reset_step_endpoint(body: Dict[str, Any] = {}):
 
 @app.post("/api/pipeline/choose-concept")
 async def choose_concept_endpoint(body: Dict[str, Any] = {}):
-    """Onay bekleyen tasarım adımında bir konsept seçer; seçim kalıcı karar olur ve adım o konsepte göre yeniden üretilir."""
+    """Chooses a concept in the design step awaiting approval; the choice becomes a permanent decision and the step is regenerated for that concept."""
     from . import design_concepts as DC
     result = await DC.choose(hub, str(body.get("concept_id") or ""), str(body.get("note") or ""))
     status = result.get("status")
@@ -1708,7 +1708,7 @@ async def choose_concept_endpoint(body: Dict[str, Any] = {}):
 
 @app.get("/api/pipeline/decisions")
 async def get_tech_decisions():
-    """Teknoloji kararları: soru seti, kayıtlı cevaplar ve bekleyen karar kapısı."""
+    """Technology decisions: the question set, saved answers and the pending decision gate."""
     pending = hub.pending_step_approval or {}
     return JSONResponse(content={
         "questions": hub.tech_questions(),
@@ -1720,7 +1720,7 @@ async def get_tech_decisions():
 
 @app.post("/api/pipeline/decisions")
 async def save_tech_decisions(body: Dict[str, Any] = {}):
-    """Kullanıcının teknoloji kararlarını kaydeder; bekleyen karar kapısı varsa koşuyu sürdürür."""
+    """Saves the user's technology decisions; resumes the run if there is a pending decision gate."""
     answers = body.get("answers") or {}
     if not isinstance(answers, dict):
         return JSONResponse(status_code=400, content={"error": tx("answers bir nesne olmalı")})
@@ -1732,7 +1732,7 @@ async def save_tech_decisions(body: Dict[str, Any] = {}):
 
 @app.get("/api/tech-requirements")
 async def get_tech_requirements():
-    """Teknoloji gereksinimleri (TR kalemleri, açık sorular, kütüphaneler) ve kapı durumu."""
+    """Technology requirements (TR items, open questions, libraries) and gate state."""
     from .tech_requirements import dry_run_enabled
     req = await hub.ensure_tech_requirements()
     pending = hub.pending_step_approval or {}
@@ -1742,8 +1742,8 @@ async def get_tech_requirements():
 
 @app.post("/api/tech-requirements/approve")
 async def approve_tech_requirements(body: Dict[str, Any] = {}):
-    """Yönetici onayı: `approve_stated` BELİRTİLMİŞ kalemleri topluca onaylar; `answers` {TR-n | kategori: değer} kalemleri tek tek cevaplar.
-    EKSİK / ÇELİŞKİLİ kalem yalnızca açık cevapla onaylanır."""
+    """Manager approval: `approve_stated` approves the STATED items in bulk; `answers` {TR-n | category: value} answer items one by one.
+    A MISSING / CONTRADICTORY item is approved only with an explicit answer."""
     answers = body.get("answers") or {}
     if not isinstance(answers, dict):
         return JSONResponse(status_code=400, content={"error": tx("answers bir nesne olmalı")})
@@ -1772,7 +1772,7 @@ async def reset_tech_decisions():
 
 @app.post("/api/pipeline/approval-mode")
 async def set_approval_mode(body: Dict[str, Any]):
-    """El kaldırma modu: auto | critical_only | every_step | note_and_continue."""
+    """Hand-raise mode: auto | critical_only | every_step | note_and_continue."""
     mode = str((body or {}).get("approval_mode") or "").lower()
     if mode not in ("auto", "critical_only", "every_step", "note_and_continue"):
         return JSONResponse(status_code=400, content={"error": tx("approval_mode geçersiz"), "allowed": ["auto", "critical_only", "every_step", "note_and_continue"]})
@@ -1796,14 +1796,14 @@ async def resolve_raised_hand(hand_id: str, body: Dict[str, Any] = {}):
 
 @app.post("/api/pipeline/set-step-mode")
 async def set_step_mode_endpoint(body: Dict[str, Any]):
-    """Adım adım onaylı mod özelliğini dinamik olarak açar veya kapatır."""
+    """Dynamically turns the step-by-step approved mode feature on or off."""
     enabled = body.get("step_by_step", True)
     mode = await hub.set_step_mode(enabled)
     return JSONResponse(content={"status": "OK", "step_by_step_mode": mode})
 
 
 # ---------------------------------------------------------------------------
-# Pipeline Koşuları (REST ikizleri — MCP araçlarıyla aynı işlemler; proxy modu da bunları kullanır)
+# Pipeline runs (REST twins - the same operations as the MCP tools; proxy mode uses these too)
 # ---------------------------------------------------------------------------
 def _api_error(e: RunsApiError) -> JSONResponse:
     return JSONResponse(status_code=e.status_code, content=e.to_dict())
@@ -1811,7 +1811,7 @@ def _api_error(e: RunsApiError) -> JSONResponse:
 
 @app.post("/api/runs")
 async def create_run(body: Dict[str, Any] = {}):
-    """Yeni pipeline koşusu oluşturur (engine: mcp_client → kuyruğa alır, template → hemen koşar)."""
+    """Creates a new pipeline run (engine: mcp_client -> queues it, template -> runs immediately)."""
     try:
         result = await runs_api().start_run(
             project_id=body.get("project_id"),
@@ -1831,7 +1831,7 @@ async def create_run(body: Dict[str, Any] = {}):
 
 @app.post("/api/runs/{run_id}/restart-fresh")
 async def restart_run_fresh(run_id: str, body: Dict[str, Any] = {}):
-    """"Baştan başlat": ilerlemiş koşuyu bırakıp yenisini kurar. Proje silmedeki gibi iki aşamalı: pano proje adını yazdırır, sunucu `confirm_name`i doğrular."""
+    """"Restart from scratch": drops the advanced run and sets up a new one. Two-stage as in project deletion: the dashboard has the project name typed, the server verifies `confirm_name`."""
     try:
         result = await runs_api().restart_fresh(run_id, str((body or {}).get("confirm_name") or ""))
     except RunsApiError as e:
@@ -1884,7 +1884,7 @@ async def run_pause(run_id: str, body: Dict[str, Any] = {}):
 
 @app.post("/api/runs/{run_id}/steps/{order}/skip")
 async def run_skip_step(run_id: str, order: int, body: Dict[str, Any] = {}):
-    """Yönetici: teslim edilmemiş bir adımı atlar (Jira maddesi BACKLOG'a döner)."""
+    """Manager: skips an undelivered step (the Jira item returns to BACKLOG)."""
     try:
         return JSONResponse(content=await runs_api().skip_step(run_id, order, str((body or {}).get("reason") or "")))
     except RunsApiError as e:
@@ -1930,7 +1930,7 @@ async def run_notes(run_id: str):
 
 @app.post("/api/runs/{run_id}/notes")
 async def run_add_note(run_id: str, body: Dict[str, Any] = {}):
-    """Yönetici müdahalesi: not bir sonraki adımın bağlamına 'Yönetici notları' olarak girer; `urgent` koşuyu duraklatır."""
+    """Manager intervention: the note goes into the next step's context as 'Manager notes'; `urgent` pauses the run."""
     from . import pipeline as P
     run = hub.runs.get(run_id)
     if run is None:
@@ -1954,7 +1954,7 @@ async def run_cancel(run_id: str, body: Dict[str, Any] = {}):
 
 @app.get("/api/teams")
 async def get_teams(include_partners: int = 1):
-    """Petek topolojisi: aktif projenin takımı (departman kümeleri) + partner projelerin takımları."""
+    """Honeycomb topology: the active project's team (department clusters) + the teams of partner projects."""
     from .teams import DEPARTMENTS, teams_for_hub
     return JSONResponse(content={
         "project_id": hub.active_project_id,
@@ -1965,7 +1965,7 @@ async def get_teams(include_partners: int = 1):
 
 @app.post("/api/teams")
 async def upsert_team(body: Dict[str, Any]):
-    """Aktif projenin takım/departman tanımını kaydeder (settings.teams)."""
+    """Saves the active project's team/department definition (settings.teams)."""
     from .teams import normalize_team, teams_for_hub
     team = normalize_team({**(body or {}), "project_id": hub.active_project_id}, hub.agents)
     settings = hub.get_settings()
@@ -2035,29 +2035,29 @@ async def sprint_state_endpoint():
 
 @app.get("/budget")
 async def budget_page():
-    """Panodan bağımsız tek sayfa: sprint bütçesini düzenle + engeli kaldır."""
+    """A single page independent of the dashboard: edit the sprint budget + clear the blocker."""
     from .budget_page import PAGE
     return HTMLResponse(content=PAGE)
 
 
 @app.get("/api/reports/pi")
 async def pi_report_data(sprint: Optional[int] = None):
-    """PI planlama raporlarının ham verisi (burndown, velocity, CFD, epik ilerlemesi, kalite, tahmin). `sprint`: tek sprintin ayrıntısı."""
+    """Raw data of the PI planning reports (burndown, velocity, CFD, epic progress, quality, forecast). `sprint`: detail of a single sprint."""
     from . import reports as RP
     return JSONResponse(content=RP.pi_data(hub, sprint))
 
 
 @app.get("/api/reports/pi.html")
 async def pi_report_html(sprint: Optional[int] = None, embed: int = 0, theme: Optional[str] = None):
-    """Tek dosyalık, yazdırılabilir (PDF) PI planlama raporu; SVG grafikler sunucuda çizilir. `sprint`: seçili sprint, `embed=1`: panoya gömülü kip."""
+    """A single-file, printable (PDF) PI planning report; SVG charts are drawn on the server. `sprint`: selected sprint, `embed=1`: embedded-in-dashboard mode."""
     from . import reports as RP
     return HTMLResponse(content=RP.render_html(RP.pi_data(hub, sprint), embed=bool(embed), theme=theme))
 
 
 @app.get("/api/sprints/board")
 async def sprint_board_endpoint():
-    """G5 sprint panosu: mevcut sprint, taahhüt önerisi/sayaç, kapasite, engel, taşınanlar, burndown, velocity, WIP uyarısı.
-    (`/api/sprints/{n}` rotasından ÖNCE tanımlı olmalı.)"""
+    """G5 sprint board: current sprint, commitment suggestion/counter, capacity, blocker, carried-over items, burndown, velocity, WIP warning.
+    (Must be defined BEFORE the `/api/sprints/{n}` route.)"""
     from . import jira_plus as JP
     return JSONResponse(content={"status": "OK", **JP.sprint_board(hub)})
 
@@ -2074,7 +2074,7 @@ async def unblock_sprint_endpoint(n: int):
 
 @app.post("/api/sprints/{n}/plan-review")
 async def plan_review_endpoint(n: int):
-    """Mimar gözden geçirmesi eksik (PRECONDITION_LOST) engelli sprint için ARCHITECT adımını koşuya ekler; bitince sprint kapanır."""
+    """Adds the ARCHITECT step to the run for a blocked sprint with a missing architect review (PRECONDITION_LOST); the sprint closes when it finishes."""
     from . import sprint_flow as SPF
     try:
         res = await SPF.plan_review_for_blocked(hub, n)
@@ -2108,7 +2108,7 @@ async def autonomy_l3_preconditions():
 
 @app.get("/api/autonomy/overview")
 async def autonomy_overview():
-    """G4: pano kartı için tek uç — seviye, otonomi anahtarları, yalıtım ayarı, Docker ve L3 ön koşulları (düzeltme ipuçlarıyla)."""
+    """G4: a single endpoint for the dashboard card - level, autonomy switches, isolation setting, Docker and L3 prerequisites (with fix hints)."""
     from . import driver as DRV
     from . import guard as G
     from . import meetings as M
@@ -2120,7 +2120,7 @@ async def autonomy_overview():
 
 @app.post("/api/autonomy/preset")
 async def autonomy_preset(body: Dict[str, Any] = {}):
-    """Seviye ön ayarı (§3.1): düğme anahtarları topluca yazar. L3, ön koşullar eksikse reddedilir."""
+    """Level preset (§3.1): the button writes the switches in bulk. L3 is rejected if prerequisites are missing."""
     from . import driver as DRV
     try:
         return JSONResponse(content={"status": "OK", **await DRV.apply_preset(hub, str((body or {}).get("level") or ""))})
@@ -2152,13 +2152,13 @@ async def update_autonomy_settings(body: Dict[str, Any] = {}):
     if body:
         await hub.update_settings({"autonomy": body})
         from . import sprint_flow as SPF
-        await SPF.resume_if_budget_allows(hub)        # sprint bütçesi yüzünden duran proje, bütçe artınca kaldığı yerden sürer
+        await SPF.resume_if_budget_allows(hub)        # a project stopped by the sprint budget resumes where it left off once the budget is raised
     return JSONResponse(content={"status": "OK", "autonomy": M.autonomy(hub)})
 
 
 @app.get("/api/learning")
 async def learning_endpoint():
-    """Öğrenme döngüsü: sprint eğilimi (ilk seferde geçme oranı, düzeltme turu, reddedilen teslim), retro aksiyonları ve uygulanma oranı, prompt değişiklikleri."""
+    """Learning loop: sprint trend (first-pass rate, fix rounds, rejected deliveries), retro actions and their application rate, prompt changes."""
     from . import learning as L
     return JSONResponse(content=L.learning_report(hub))
 
@@ -2182,7 +2182,7 @@ async def get_sandbox_settings():
 
 @app.post("/api/settings/sandbox")
 async def update_sandbox_settings(body: Dict[str, Any] = {}):
-    """Komut yalıtımı (§12 madde 1). `mode=container` Docker gerektirir; Docker yokken reddedilir (host'a sessizce düşülmez)."""
+    """Command isolation (§12 item 1). `mode=container` requires Docker; rejected when Docker is absent (it does not silently fall back to the host)."""
     from . import guard as G
     want = (body or {}).get("mode")
     if want == "container" and not G.docker_available_fresh():
@@ -2201,7 +2201,7 @@ async def get_runner_settings():
 async def update_runner_settings(body: Dict[str, Any] = {}):
     from . import driver as DRV
     patch = {k: v for k, v in (body or {}).items() if k in ("runner", "display") and isinstance(v, dict)}
-    if not patch and body:      # düz gövde: runner anahtarları
+    if not patch and body:      # flat body: runner keys
         patch = {"runner": {k: v for k, v in body.items() if k in DRV.DEFAULT_RUNNER}, "display": {k: v for k, v in body.items() if k in DRV.DEFAULT_DISPLAY}}
     await hub.update_settings({k: v for k, v in patch.items() if v})
     return JSONResponse(content={"runner": DRV.runner_cfg(hub), "display": DRV.display_cfg(hub)})
@@ -2209,7 +2209,7 @@ async def update_runner_settings(body: Dict[str, Any] = {}):
 
 @app.post("/api/mcp/log")
 async def mcp_log(body: Dict[str, Any] = {}):
-    """stdio (proxy) sürecinin MCP araç çağrılarını web sunucusunun Claude iletişim günlüğüne yazması için."""
+    """So the stdio (proxy) process can write its MCP tool calls to the web server's Claude communication log."""
     from . import mcp_activity as MA
     tool = str((body or {}).get("tool") or "").strip()[:60]
     if not tool:
@@ -2228,14 +2228,14 @@ async def mcp_log(body: Dict[str, Any] = {}):
 
 @app.get("/api/mcp/activity")
 async def mcp_activity():
-    """Claude (MCP istemcisi) ile iletişim: şimdi sıra kimde, istemci bağlantısı ve son araç çağrıları."""
+    """Communication with Claude (the MCP client): whose turn it is now, the client connection and recent tool calls."""
     from . import mcp_activity as MA
     return JSONResponse(content=MA.snapshot(hub))
 
 
 @app.get("/api/questions")
 async def list_questions(status: Optional[str] = None):
-    """Soru kuyruğu (§10.4): toplantı soruları + teknoloji gereksinimi soruları. Süresi dolan teknoloji dışı sorular listelenirken varsayılana çevrilir."""
+    """Question queue (§10.4): meeting questions + technology requirement questions. Expired non-technology questions are turned into the default when listed."""
     from . import meetings as M
     await M.expire_questions(hub)
     qs = [{k: v for k, v in q.items() if k != "adr_draft"} for q in M.all_questions(hub)]
@@ -2246,15 +2246,15 @@ async def list_questions(status: Optional[str] = None):
 
 @app.post("/api/questions/{question_id}/answer")
 async def answer_question_endpoint(question_id: str, body: Dict[str, Any] = {}):
-    """Yönetici cevabı (seçenek anahtarı). DEFAULTED soruya farklı cevap → OVERRIDDEN; teknoloji gereksinimi sorusunda cevap seçenek metnidir."""
+    """Manager's answer (option key). A different answer to a DEFAULTED question -> OVERRIDDEN; for a technology requirement question the answer is the option text."""
     from . import meetings as M
     answer = str((body or {}).get("answer") or "").strip()
-    custom = str((body or {}).get("custom_text") or "").strip()     # serbest metin cevap ('Diğer')
+    custom = str((body or {}).get("custom_text") or "").strip()     # free-text answer ('Other')
     if not answer and not custom:
         return JSONResponse(status_code=400, content={"error": tx("answer ya da custom_text gerekli")})
     if (body or {}).get("restrict_blocking"):
         try:
-            await runs_api().answer_question(question_id, answer)    # MCP yolu: engelleyici soru reddedilir
+            await runs_api().answer_question(question_id, answer)    # MCP path: a blocking question is rejected
         except RunsApiError as e:
             return _api_error(e)
         return JSONResponse(content={"status": "OK"})
@@ -2296,7 +2296,7 @@ async def get_meeting(meeting_id: str):
 async def list_adr():
     from . import adr as ADR
     from . import sprint as SP
-    # Etkin projenin klasörü + toplantıların yazıldığı hedef klasörler (koşu başka bir klasöre yazıyorsa)
+    # The active project's folder + the target folders meetings are written to (if the run writes to another folder)
     dirs = [(hub.projects.get(hub.active_project_id) or {}).get("path") or hub.default_project_path]
     dirs += [m.get("project_dir") for m in SP.ensure_state(hub)["meetings"] if m.get("project_dir")]
     seen, out = set(), []
@@ -2310,7 +2310,7 @@ async def list_adr():
 
 @app.get("/api/sprints")
 async def list_sprints():
-    """Sprint durumu (`sprint_state.json`): proje durumu, mevcut sprint, sprintler, bekleyen değerlendirme."""
+    """Sprint state (`sprint_state.json`): project state, current sprint, sprints, pending review."""
     from . import sprint as SP
     from .tech_requirements import dry_run_enabled
     st = SP.ensure_state(hub)
@@ -2331,7 +2331,7 @@ async def get_sprint_detail(n: int):
 @app.patch("/api/sprints/{n}")
 @_jp_errors
 async def patch_sprint(n: int, body: Dict[str, Any] = {}):
-    """Sprint hedefi yalnızca PLANNING durumunda düzenlenir."""
+    """The sprint goal can be edited only in PLANNING state."""
     from . import jira_plus as JP
     sp = await JP.set_sprint_goal(hub, n, str((body or {}).get("goal") or ""))
     return JSONResponse(content={"status": "OK", "sprint": sp})
@@ -2339,7 +2339,7 @@ async def patch_sprint(n: int, body: Dict[str, Any] = {}):
 
 @app.post("/api/sprints/{n}/commit")
 async def commit_sprint(n: int):
-    """Manuel taahhüt onayı: bekleyen sprint taahhüt kapısını çözer."""
+    """Manual commitment approval: resolves the pending sprint commitment gate."""
     pending = hub.pending_step_approval or {}
     if pending.get("kind") != "sprint_commit" or int(str(pending.get("issue_id", "SPRINT-0")).split("-")[-1] or 0) != int(n):
         return JSONResponse(status_code=409, content={"error": tx("Sprint {n} için bekleyen taahhüt onayı yok.", n=n)})
@@ -2348,7 +2348,7 @@ async def commit_sprint(n: int):
 
 @app.post("/api/sprints/plan-next")
 async def plan_next_sprint(body: Dict[str, Any] = {}):
-    """auto_chain kapalıyken yönetici sıradaki sprinti başlatır (yeni yükleme olmadan)."""
+    """When auto_chain is off, the manager starts the next sprint (without a new upload)."""
     from . import sprint as SP
     if not SP.enabled(hub):
         return JSONResponse(status_code=409, content={"error": tx("sprint.enabled kapalı.")})
@@ -2361,7 +2361,7 @@ async def plan_next_sprint(body: Dict[str, Any] = {}):
 
 @app.get("/api/plan")
 async def get_plan():
-    """İş planı ağacı: epik ▸ hikâye ▸ görev (sprint ataması ve taşıma bilgisiyle)."""
+    """Work plan tree: epic > story > task (with sprint assignment and carry-over info)."""
     def node(i: Dict[str, Any]) -> Dict[str, Any]:
         return {k: i.get(k) for k in ("id", "task_key", "title", "kind", "status", "assignee", "work_type", "sprint", "priority", "ac_refs",
                                       "depends_on", "carry_over", "needs_rescope", "origin", "supersedes", "related_to")}
@@ -2415,7 +2415,7 @@ async def deliberation_turn(body: Dict[str, Any]):
 
 @app.post("/api/deliberation/choose-plan")
 async def deliberation_choose_plan(body: Dict[str, Any]):
-    """Kullanıcı alternatif mimari planlardan birini seçer; bekleyen MCP istemcisi serbest kalır."""
+    """The user picks one of the alternative architecture plans; the waiting MCP client is released."""
     try:
         return JSONResponse(content=await runs_api().choose_plan(body.get("session_id", ""), body.get("plan_id", ""), body.get("chosen_by", "USER")))
     except RunsApiError as e:
@@ -2424,7 +2424,7 @@ async def deliberation_choose_plan(body: Dict[str, Any]):
 
 @app.post("/api/deliberation/approve")
 async def deliberation_approve(body: Dict[str, Any]):
-    """NİHAİ karar: yönetici ajanların konsensüs önerisini (ya da seçtiği başka planı) onaylar; kayıt resmî karar (DEC-n) olur."""
+    """FINAL decision: the manager approves the agents' consensus proposal (or another plan they chose); the record becomes an official decision (DEC-n)."""
     try:
         return JSONResponse(content=await runs_api().choose_plan(body.get("session_id", ""), body.get("plan_id", ""), body.get("chosen_by", "USER"), body.get("apply", "now")))
     except RunsApiError as e:
@@ -2433,21 +2433,21 @@ async def deliberation_approve(body: Dict[str, Any]):
 
 @app.post("/api/jira/link-orphans")
 async def link_orphans_endpoint(apply: bool = False):
-    """Bir epiğe/hikâyeye bağlı olmayan işleri en uygun hikâye/epiğe bağlar. Varsayılan kuru plan; `?apply=true` uygular (dondurulmuş maddede de; denetime işlenir)."""
+    """Links work that is not tied to an epic/story to the most suitable story/epic. Dry plan by default; `?apply=true` applies it (also on a frozen item; recorded in the audit)."""
     from . import hierarchy as H
     return JSONResponse(content={"status": "OK", **await H.link_orphans(hub, apply=apply)})
 
 
 @app.get("/api/skills")
 async def skills_overview():
-    """Skill kütüphanesi: katalog, rol başına etkin seçim, önbellek durumu (aitmpl.com/skills · davila7/claude-code-templates)."""
+    """Skill library: catalog, effective selection per role, cache state (aitmpl.com/skills · davila7/claude-code-templates)."""
     from . import skills as SKL
     return JSONResponse(content=SKL.overview(hub))
 
 
 @app.post("/api/skills/config")
 async def skills_config(body: Dict[str, Any]):
-    """Skill ayarı: {enabled, roles: {ROL: [skill kimlikleri]}, max_chars}; seçilen skill'ler arka planda indirilir."""
+    """Skill setting: {enabled, roles: {ROLE: [skill ids]}, max_chars}; the selected skills are downloaded in the background."""
     from . import skills as SKL
     await hub.update_settings({"agent_skills": body or {}})
     cfg = SKL.settings(hub)
@@ -2457,7 +2457,7 @@ async def skills_config(body: Dict[str, Any]):
 
 @app.post("/api/skills/refresh")
 async def skills_refresh():
-    """Etkin tüm skill'leri yeniden indirir (kaynaktaki güncel sürüm); sonuç: indirilen/başarısız sayıları."""
+    """Re-downloads all effective skills (the current version at the source); result: downloaded/failed counts."""
     import asyncio
     from . import skills as SKL
     ids = sorted({i for a in hub.agents for i in SKL.skills_for_role(hub, a)})
@@ -2467,14 +2467,14 @@ async def skills_refresh():
 
 @app.post("/api/agents/restore-defaults")
 async def restore_default_agents():
-    """Kaldırılmış varsayılan isteğe bağlı ajanları (Mobile Designer, Security, SEO, Code Reviewer) geri getirir."""
+    """Brings back the removed default optional agents (Mobile Designer, Security, SEO, Code Reviewer)."""
     added = await hub.restore_default_agents()
     return JSONResponse(content={"status": "OK", "restored": added})
 
 
 @app.post("/api/design/start")
 async def design_start(request: Request):
-    """Yönetici: tasarım çalışması (tasarım sistemi + ilk ekranlar, HTML mockup) hemen başlasın; geçerli adımdan sonra çalışır, tamamlanınca onayını bekler."""
+    """Manager: have the design work (design system + first screens, HTML mockup) start right away; it runs after the current step and waits for the manager's approval when done."""
     from . import sprint_flow as SPF
     try:
         try:
@@ -2488,14 +2488,14 @@ async def design_start(request: Request):
 
 @app.post("/api/design/reimplement")
 async def design_reimplement():
-    """Yönetici: mockup'ı uygulamadan (yalnızca sözleşme yazarak) kapanmış ekran görevleri için "Ekran uyumu" görevleri açılır ve sprint kuyruğunda öne alınır."""
+    """Manager: "Screen conformance" tasks are opened for screen tasks that were closed without implementing the mockup (only writing a contract) and are moved to the front of the sprint queue."""
     from . import pipeline as P
     return JSONResponse(content={"status": "OK", "created": await P.reopen_screen_tasks(hub)})
 
 
 @app.get("/api/design/fidelity")
 async def design_fidelity_get():
-    """Son ekran uyumu raporu (yoksa null)."""
+    """The latest screen conformance report (null if none)."""
     from . import fidelity as FID
     from . import pipeline as P
     pd = (hub.projects.get(hub.active_project_id) or {}).get("path") or hub.default_project_path
@@ -2504,7 +2504,7 @@ async def design_fidelity_get():
 
 @app.post("/api/scope/correct")
 async def scope_correct(request: Request):
-    """Yönetici kapsam düzeltmesi: ürün tanımını yazar, kapsam dışı başlamamış işleri siler, PRD'yi yenileyecek acil mimar görevi açar (`dry_run` ile önce önizleme)."""
+    """Manager scope correction: writes the product definition, deletes unstarted work outside the scope, opens an urgent architect task to refresh the PRD (`dry_run` to preview first)."""
     from . import scope_change as SC
     try:
         body = await request.json()
@@ -2519,7 +2519,7 @@ async def scope_correct(request: Request):
 
 @app.get("/api/goals")
 async def goals_list():
-    """Yönetici hedefleri ve ilerleme (ekran hedefi için son ekran uyumu raporu)."""
+    """Manager goals and progress (the latest screen conformance report for the screen goal)."""
     from . import fidelity as FID
     from . import goals as GL
     from . import sprint as SPR
@@ -2552,8 +2552,8 @@ async def goals_status(goal_id: str, request: Request):
 
 @app.post("/api/design/fidelity")
 async def design_fidelity_run(request: Request):
-    """Yönetici/sunucu: onaylı mockup'ları çalışan uygulamadaki ekranlarla karşılaştırır (Playwright). Eşik altı ekran için Ekran uyumu görevi açılır (`open_tasks`, varsayılan true).
-    İstemci adresi `verification.client_url`; kapalıysa `verification.client_run` ile geçici başlatılır."""
+    """Manager/server: compares the approved mockups with the screens in the running application (Playwright). A Screen conformance task is opened for screens below the threshold (`open_tasks`, default true).
+    The client address is `verification.client_url`; if it is down it is started temporarily with `verification.client_run`."""
     from . import fidelity as FID
     from . import pipeline as P
     from .app_runner import start_app
@@ -2598,7 +2598,7 @@ async def design_fidelity_run(request: Request):
 
 @app.post("/api/deliberation/split")
 async def deliberation_split(body: Dict[str, Any]):
-    """Onaylı kararı rol bazlı görevlere bölecek mimar görevini açar (karar önceliklidir)."""
+    """Opens the architect task that will split the approved decision into role-based tasks (the decision takes precedence)."""
     try:
         return JSONResponse(content=await runs_api().split_decision(body.get("session_id", ""), body.get("apply", "now")))
     except RunsApiError as e:
@@ -2607,7 +2607,7 @@ async def deliberation_split(body: Dict[str, Any]):
 
 @app.post("/api/deliberation/revise")
 async def deliberation_revise(body: Dict[str, Any]):
-    """Yönetici öneriyi kabul etmez: geri bildirimle oturum yeni tura girer (geçmişte görünür)."""
+    """The manager does not accept the proposal: with the feedback the session enters a new round (visible in history)."""
     try:
         return JSONResponse(content=await runs_api().revise_deliberation(body.get("session_id", ""), body.get("feedback", ""), body.get("by", "USER")))
     except RunsApiError as e:
@@ -2616,7 +2616,7 @@ async def deliberation_revise(body: Dict[str, Any]):
 
 @app.get("/api/deliberation/history")
 async def deliberation_history():
-    """Müzakere geçmişi (yeniden eskiye): nihai kararlar, yarım kalanlar, güncel oturum."""
+    """Deliberation history (newest to oldest): final decisions, unfinished ones, the current session."""
     return JSONResponse(content={"sessions": hub.deliberation_engine.history_list()})
 
 
@@ -2639,14 +2639,14 @@ async def deliberation_close(body: Dict[str, Any]):
 
 @app.post("/api/reset")
 async def post_reset():
-    """Telemetri geçmişini ve görev panosunu sıfırlar."""
+    """Resets the telemetry history and the task board."""
     await hub.reset()
     return JSONResponse(content={"status": "RESET_COMPLETED"})
 
 
 @app.post("/api/deliberation/run")
 async def post_run_deliberation(request: Request):
-    """Ajanlar arası müzakere oturumunu başlatır."""
+    """Starts the deliberation session between agents."""
     try:
         data = await request.json()
     except Exception:
@@ -2671,14 +2671,14 @@ async def post_run_deliberation(request: Request):
 
 @app.get("/api/deliberation/latest")
 async def get_latest_deliberation():
-    """En son yapılan müzakere oturumunu döner."""
+    """Returns the most recent deliberation session."""
     session = hub.deliberation_engine.get_latest_session()
     return JSONResponse(content={"session": session})
 
 
 @app.post("/api/jira/issues/{issue_id}/audit")
 async def post_issue_audit(issue_id: str, request: Request):
-    """Jira görevine bağımsız denetim notu (audit trail) ekler."""
+    """Adds an independent audit note (audit trail) to a Jira task."""
     data = await request.json()
     entry = await hub.record_task_audit(
         issue_id=issue_id,
@@ -2691,12 +2691,12 @@ async def post_issue_audit(issue_id: str, request: Request):
 
 
 # ---------------------------------------------------------------------------
-# G2: Claude köprüsü — tam etkileşim günlüğü (K2), başsız oturum (K1), transkript aynası ve kancalar (K3)
+# G2: Claude bridge - full interaction log (K2), headless session (K1), transcript mirror and hooks (K3)
 # ---------------------------------------------------------------------------
 @app.get("/api/claude/log")
 async def claude_log_query(run_id: Optional[str] = None, tool: Optional[str] = None, direction: Optional[str] = None, since: Optional[str] = None,
                            q: Optional[str] = None, limit: int = 200, offset: int = 0):
-    """İki yönlü etkileşim günlüğü (yeniden eskiye, gövdeler kırpılmış). Tam gövde: /api/claude/log/{id}."""
+    """Two-way interaction log (newest to oldest, bodies trimmed). Full body: /api/claude/log/{id}."""
     return JSONResponse(content=CL.query(hub, run_id=run_id, tool=tool, direction=direction, since=since, q=q, limit=limit, offset=offset, lite=True))
 
 
@@ -2715,7 +2715,7 @@ async def claude_log_entry(entry_id: str):
 
 
 def _transcript_roots() -> List[Dict[str, str]]:
-    """Transkript aranacak çalışma klasörleri: FS-SC deposu (MCP oturumları burada açılır) + etkin proje klasörü."""
+    """Working folders searched for transcripts: the FS-SC repo (MCP sessions are opened here) + the active project folder."""
     roots = [{"scope": "fssc", "path": CB.REPO_ROOT}]
     ppath = project_path_for(None)
     if ppath and os.path.abspath(ppath) != CB.REPO_ROOT:
@@ -2743,7 +2743,7 @@ async def claude_status():
 
 @app.post("/api/claude/start")
 async def claude_start(body: Dict[str, Any] = {}):
-    """Başsız Claude Code oturumu başlatır (`claude -p`); `resume` verilirse aynı oturumu sürdürür."""
+    """Starts a headless Claude Code session (`claude -p`); if `resume` is given it continues the same session."""
     res = await CB.bridge(hub).start(prompt=(body or {}).get("prompt") or None, resume=(body or {}).get("resume") or None, max_turns=(body or {}).get("max_turns"))
     code = {"STARTED": 200, "ALREADY_RUNNING": 409, "CLI_UNAVAILABLE": 503, "START_FAILED": 500}.get(res.get("status"), 200)
     return JSONResponse(status_code=code, content=res)
@@ -2800,7 +2800,7 @@ async def claude_transcript_unwatch(body: Dict[str, Any] = {}):
 
 @app.post("/api/claude/hook")
 async def claude_hook(body: Dict[str, Any] = {}):
-    """Claude Code kancaları (SessionStart/PreToolUse/PostToolUse/Stop → scripts/claude_hook.py). Olay günlüğe yazılır, transkript izlenir."""
+    """Claude Code hooks (SessionStart/PreToolUse/PostToolUse/Stop -> scripts/claude_hook.py). The event is written to the log, the transcript is monitored."""
     body = body or {}
     event = str(body.get("hook_event_name") or body.get("event") or "hook")
     tool = str(body.get("tool_name") or event)
@@ -2826,7 +2826,7 @@ async def update_claude_settings(body: Dict[str, Any] = {}):
 
 
 def _desktop_registration() -> Dict[str, Any]:
-    """Claude Desktop yapılandırmasında FS-SC MCP kaydı var mı? (salt okunur)"""
+    """Is there an FS-SC MCP registration in the Claude Desktop configuration? (read-only)"""
     path = os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude_desktop_config.json")
     out: Dict[str, Any] = {"config_path": path, "exists": os.path.isfile(path), "registered": False, "port": None}
     try:
@@ -2842,20 +2842,20 @@ def _desktop_registration() -> Dict[str, Any]:
 
 @app.get("/api/api-driver/status")
 async def api_driver_status():
-    """API sürücüsü: açık mı, anahtar var mı (değeri asla dönmez), hangi model/adres, çalışan koşular ve son hatalar."""
+    """API driver: is it on, is there a key (the value is never returned), which model/address, running runs and recent errors."""
     from .engine import api_driver
     return JSONResponse(content=api_driver.status(hub))
 
 
 @app.get("/api/server/info")
 async def server_info():
-    """Çalışan sunucunun kimliği: süreç, kip (web | stdio-embedded ...), başlangıç, git HEAD ve kodun başlangıçtan sonra değişip değişmediği."""
+    """Identity of the running server: process, mode (web | stdio-embedded ...), start time, git HEAD and whether the code changed since startup."""
     return JSONResponse(content=await asyncio.to_thread(_server_info))
 
 
 @app.get("/api/data/health")
 async def data_health():
-    """Veri dayanıklılığı: bütünlük uyarıları (bir koleksiyon anlık görüntü zirvesinin yarısından fazla küçüldüyse) ve etkin projenin anlık görüntüleri."""
+    """Data durability: integrity warnings (if a collection shrank to less than half of its snapshot peak) and the active project's snapshots."""
     from . import durability as DUR
     path = (hub.projects.get(hub.active_project_id) or {}).get("path") or ""
     live = await asyncio.to_thread(DUR.integrity_warnings, path) if path else []
@@ -2866,7 +2866,7 @@ async def data_health():
 
 @app.post("/api/data/snapshots")
 async def data_snapshot_create(body: Dict[str, Any] = {}):
-    """Etkin projenin durum dosyalarının anlık görüntüsünü şimdi alır (içerik son görüntüyle aynıysa yeni görüntü yazılmaz)."""
+    """Takes a snapshot of the active project's state files now (if the content is the same as the last snapshot, no new snapshot is written)."""
     path = (hub.projects.get(hub.active_project_id) or {}).get("path") or ""
     if not path:
         return JSONResponse(status_code=400, content={"error": tx("Etkin proje klasörü yok.")})
@@ -2877,7 +2877,7 @@ async def data_snapshot_create(body: Dict[str, Any] = {}):
 
 @app.post("/api/data/snapshots/{name}/restore")
 async def data_snapshot_restore(name: str, body: Dict[str, Any] = {}):
-    """Anlık görüntüyü geri yükler (önce 'pre-restore' görüntüsü alınır); `files` verilirse yalnızca onlar. Süren koşu varsa reddedilir."""
+    """Restores the snapshot (a 'pre-restore' snapshot is taken first); if `files` is given, only those. Rejected if a run is in progress."""
     if hub.active_run_id:
         return JSONResponse(status_code=409, content={"error": tx("Süren bir koşu var; geri yüklemeden önce koşuyu bitirin ya da iptal edin.")})
     files = (body or {}).get("files")
@@ -2890,7 +2890,7 @@ async def data_snapshot_restore(name: str, body: Dict[str, Any] = {}):
 
 @app.post("/api/runner/check-now")
 async def runner_check_now():
-    """Bekçinin yoklamasını şimdi çalıştırır (otomatik runner açıksa iş varsa başsız oturum başlatır); sonucu ve takvimi döner."""
+    """Runs the watchdog's poll now (if the automatic runner is on and there is work, it starts a headless session); returns the result and the schedule."""
     from . import driver as DRV
     state = await CB.bridge(hub).auto_tick()
     return JSONResponse(content={"auto_state": state, "schedule": DRV.runner_schedule(hub)}, media_type="application/json")
@@ -2902,21 +2902,21 @@ def _file_error(e) -> JSONResponse:
 
 @app.get("/api/usage/tokens")
 async def usage_tokens():
-    """Gerçek token kullanımı (Claude transkriptlerindeki `usage`) ve panodaki tahminle karşılaştırması; ajan ve koşu kırılımı."""
+    """Real token usage (`usage` in Claude transcripts) and its comparison with the dashboard estimate; agent and run breakdown."""
     from . import token_usage as TU
     return JSONResponse(content=await asyncio.to_thread(TU.summarize, hub))
 
 
 @app.get("/api/project/docs")
 async def project_docs():
-    """Etkin projenin dökümanları (docs), kök belgeleri ve test dosyaları (salt okunur liste)."""
+    """Documents (docs), root documents and test files of the active project (read-only list)."""
     from . import project_files as PF
     return JSONResponse(content=await asyncio.to_thread(PF.list_documents, hub))
 
 
 @app.get("/api/project/file")
 async def project_file(path: str = ""):
-    """Proje içindeki bir döküman/test dosyasının içeriği; test dosyalarında sözel senaryo listesi ve kabul kriteri anmaları da gelir."""
+    """Content of a document/test file in the project; for test files the verbal scenario list and acceptance-criterion mentions come too."""
     from . import project_files as PF
     try:
         return JSONResponse(content=await asyncio.to_thread(PF.read_document, hub, path))
@@ -2926,7 +2926,7 @@ async def project_file(path: str = ""):
 
 @app.post("/api/project/resume")
 async def project_resume(request: Request):
-    """Sprint bütçesi yüzünden duran projeyi sürdürür (bütçe yeni sprinte izin veriyorsa). Hâlâ doluysa 409: önce max_sprints bütçesi artırılmalı."""
+    """Resumes the project stopped by the sprint budget (if the budget allows a new sprint). If still full, 409: the max_sprints budget must be raised first."""
     from . import meetings as M
     from . import sprint as SP
     from . import sprint_flow as SPF
@@ -2947,7 +2947,7 @@ async def project_resume(request: Request):
 
 @app.post("/api/backlog/dedupe")
 async def backlog_dedupe(apply: bool = False):
-    """Aynı bulgudan çıkan kopya backlog maddeleri: `apply=false` yalnızca listeler, `apply=true` kopyaları ana maddede birleştirir."""
+    """Duplicate backlog items from the same finding: `apply=false` only lists, `apply=true` merges the duplicates into the main item."""
     from . import sprint as SP
     merged = SP.merge_duplicates(hub, apply=apply)
     if apply and merged:
@@ -2957,14 +2957,14 @@ async def backlog_dedupe(apply: bool = False):
 
 @app.get("/api/acceptance-criteria")
 async def acceptance_criteria_endpoint(ids: str = ""):
-    """Kabul kriteri kimliklerinin metni (ajanlar kullanıcıya sormadan buradan alır). `ids` virgüllü; boşsa geçerli adımın kriterleri."""
+    """Text of acceptance-criterion ids (agents take it from here without asking the user). `ids` comma-separated; if empty, the criteria of the current step."""
     from . import sprint as SP
     return JSONResponse(content={"criteria": SP.ac_lookup(hub, [x for x in ids.split(",") if x.strip()])})
 
 
 @app.get("/api/project/tree")
 async def project_tree(path: str = ""):
-    """Dosya gezgini: proje klasöründe tek düzey listeleme (salt okunur)."""
+    """File explorer: single-level listing in the project folder (read-only)."""
     from . import project_files as PF
     try:
         return JSONResponse(content=await asyncio.to_thread(PF.list_dir, hub, path))
@@ -2974,7 +2974,7 @@ async def project_tree(path: str = ""):
 
 @app.get("/api/project/commit/{sha}")
 async def project_commit(sha: str):
-    """Commit ayrıntısı: mesaj, yazar, değişen dosyalar (+/−) ve yama."""
+    """Commit detail: message, author, changed files (+/-) and patch."""
     from . import project_files as PF
     try:
         return JSONResponse(content=await asyncio.to_thread(PF.commit_detail, hub, sha))
@@ -2984,14 +2984,14 @@ async def project_commit(sha: str):
 
 @app.get("/api/runner/schedule")
 async def runner_schedule_endpoint():
-    """Koşu bekçisi takvimi: aralıklar (etkin / duraklatılmış), izlenen iş, sonraki yoklama. Ayarlar: POST /api/settings/runner."""
+    """Run watchdog schedule: intervals (active / paused), watched work, next poll. Settings: POST /api/settings/runner."""
     from . import driver as DRV
     return JSONResponse(content=DRV.runner_schedule(hub))
 
 
 @app.get("/api/runner/setup")
 async def runner_setup():
-    """G3: sürücü kurulum durumu — Desktop kaydı, CLI, otomatik runner, runner son görülme ve ne yapılacağı."""
+    """G3: driver setup state - Desktop registration, CLI, automatic runner, runner last seen and what to do."""
     from . import driver as DRV
     b = CB.bridge(hub)
     st = b.status()
@@ -3022,7 +3022,7 @@ async def runner_setup():
 
 
 # ---------------------------------------------------------------------------
-# Claude / Antigravity Tarafından Çağrılan MCP Araçları (Tools)
+# MCP tools (Tools) called by Claude / Antigravity
 # ---------------------------------------------------------------------------
 @mcp.tool()
 async def emit_agent_event(
@@ -3076,7 +3076,7 @@ async def update_task_state(
 
 
 async def _run_playwright_tool(target_url: str, scenario: str, username: str, password: str, role: str) -> Dict[str, Any]:
-    """`run_playwright_e2e` aracının işi (MCP aracı ve hafif stdio proxy'nin REST ikizi `/api/mcp/playwright` ortak kullanır)."""
+    """The job of the `run_playwright_e2e` tool (shared by the MCP tool and the REST twin `/api/mcp/playwright` of the light stdio proxy)."""
     credentials = {"username": username, "password": password, "role": role} if username else None
     result = await run_playwright_e2e_tests(target_url=target_url, test_scenario=scenario, credentials=credentials,
                                              project_dir=project_path_for(None), project_id=hub.active_project_id)
@@ -3086,7 +3086,7 @@ async def _run_playwright_tool(target_url: str, scenario: str, username: str, pa
 
 @app.post("/api/mcp/playwright")
 async def mcp_playwright(body: Dict[str, Any] = {}):
-    """Hafif stdio proxy'nin `run_playwright_e2e` aracı için: testi bekleyerek koşar, özetini döner."""
+    """For the light stdio proxy's `run_playwright_e2e` tool: runs the test waiting for it and returns its summary."""
     b = body or {}
     result = await _run_playwright_tool(b.get("target_url") or "http://127.0.0.1:8099", b.get("scenario") or "Canlı Kullanıcı E2E Akış Testi",
                                         b.get("username") or "", b.get("password") or "", b.get("role") or "USER")
@@ -3095,7 +3095,7 @@ async def mcp_playwright(body: Dict[str, Any] = {}):
 
 @app.post("/api/agents/metric")
 async def post_agent_metric(body: Dict[str, Any] = {}):
-    """Hafif stdio proxy'nin `report_agent_metric` aracı için ajan telemetrisi güncelleme."""
+    """For the light stdio proxy's `report_agent_metric` tool: agent telemetry update."""
     b = body or {}
     if not b.get("agent_name"):
         return JSONResponse(status_code=400, content={"error": tx("agent_name gerekli")})
@@ -3153,7 +3153,7 @@ async def reset_mesh_state() -> str:
 
 
 # ---------------------------------------------------------------------------
-# MCP Araçları — Çekme (pull) modeli: Claude Desktop / Antigravity adımları kendi modeliyle üretir
+# MCP tools - pull model: Claude Desktop / Antigravity produce the steps with their own model
 # ---------------------------------------------------------------------------
 @mcp.tool()
 async def start_pipeline_run(
@@ -3377,7 +3377,7 @@ def run_software_company(project_id: str = "", steps: str = "1-10") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Frontend Statik Dosyaları Sunma (Derlenmiş Dashboard)
+# Serving the frontend static files (built dashboard)
 # ---------------------------------------------------------------------------
 dashboard_dist_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dashboard", "dist"))
 if os.path.isdir(dashboard_dist_dir):
@@ -3389,7 +3389,7 @@ _SERVER_MODE = "web"           # web | stdio-proxy | stdio-embedded | all
 
 
 def _code_changed_since_start() -> List[str]:
-    """Sunucu başladıktan sonra değişen kaynak dosyalar (server/**/*.py, agents/prompts/**/*.md): süreç eski kodla çalışıyor demektir."""
+    """Source files changed since the server started (server/**/*.py, agents/prompts/**/*.md): means the process runs old code."""
     root = Path(__file__).resolve().parent
     changed: List[str] = []
     try:
@@ -3404,20 +3404,20 @@ def _code_changed_since_start() -> List[str]:
 
 
 def _git_head() -> str:
-    """Deponun HEAD kısa kimliği (7 hane). `git` ÇALIŞTIRMADAN `.git/HEAD` ve ref dosyalarından okunur: pano bunu dakikada bir yoklar ve her `git`
-    süreci, konsolsuz çalışan sunucuda bir konsol penceresi açıp kapatırdı (saha: "birçok cmd ekranı açılıp kapanıyor"). Okunamazsa boş döner."""
+    """Short id of the repo HEAD (7 chars). Read from `.git/HEAD` and ref files WITHOUT running `git`: the dashboard polls this every minute and each `git`
+    process would open and close a console window on the console-less server (field: "many cmd windows open and close"). Returns empty if unreadable."""
     try:
         root = Path(__file__).resolve().parent.parent
         git_dir = root / ".git"
-        if git_dir.is_file():                                              # çalışma ağacı: .git dosyası "gitdir: <yol>" der
+        if git_dir.is_file():                                              # worktree: the .git file says "gitdir: <path>"
             text = git_dir.read_text(encoding="utf-8", errors="ignore").strip()
             git_dir = (root / text.split(":", 1)[1].strip()).resolve() if text.startswith("gitdir:") else git_dir
         head = (git_dir / "HEAD").read_text(encoding="utf-8", errors="ignore").strip()
         if not head.startswith("ref:"):
-            return head[:7]                                                # ayrık HEAD: içerik doğrudan commit kimliği
+            return head[:7]                                                # detached HEAD: the content is the commit id directly
         ref = head.split(":", 1)[1].strip()
         common = git_dir
-        if (git_dir / "commondir").is_file():                              # çalışma ağacında dallar ortak dizinde durur
+        if (git_dir / "commondir").is_file():                              # in a worktree, branches live in the common directory
             common = (git_dir / (git_dir / "commondir").read_text(encoding="utf-8", errors="ignore").strip()).resolve()
         for base in (git_dir, common):
             f = base / ref
@@ -3434,8 +3434,8 @@ def _git_head() -> str:
 
 
 def _server_info() -> Dict[str, Any]:
-    """Çalışan sunucunun kimliği: süreç, kip, başlangıç, kod güncel mi? `hosted_in_claude_session`: hub bir Claude oturumunun MCP sürecinin içinde
-    (oturum kapanınca koşu düşer; saha: submit_step_result "Error executing tool")."""
+    """Identity of the running server: process, mode, start time, is the code up to date? `hosted_in_claude_session`: the hub is inside a Claude session's MCP process
+    (the run drops when the session closes; field: submit_step_result "Error executing tool")."""
     changed = _code_changed_since_start()
     return {"pid": os.getpid(), "mode": _SERVER_MODE, "host": SERVER_HOST, "port": SERVER_PORT,
             "started_at": datetime.fromtimestamp(_STARTED_AT, tz=timezone.utc).isoformat(), "uptime_s": int(time.time() - _STARTED_AT),
@@ -3453,8 +3453,8 @@ def _state_ok(timeout: float = 1.5) -> bool:
 
 
 def _spawn_detached_web_server(wait_s: float = 25.0, log_path: Optional[Path] = None) -> bool:
-    """MCP stdio sürecinden BAĞIMSIZ bir `--mode web` sunucusu başlatır; hazır olunca True. Hub'ı bir Claude oturumunun içinde barındırmak, oturum kapanınca
-    koşuyu düşürür; bağımsız süreç oturumlardan ve uygulama yeniden başlamalarından etkilenmez. Günlük: history/server.log. Başarısızlıkta çağıran gömülü kipe düşer."""
+    """Starts a `--mode web` server INDEPENDENT of the MCP stdio process; True when ready. Hosting the hub inside a Claude session drops the run
+    when the session closes; the independent process is unaffected by sessions and application restarts. Log: history/server.log. On failure the caller falls back to embedded mode."""
     import subprocess
     root = Path(__file__).resolve().parent.parent
     log_path = log_path or (root / "history" / "server.log")
@@ -3466,10 +3466,10 @@ def _spawn_detached_web_server(wait_s: float = 25.0, log_path: Optional[Path] = 
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "OBSERVER_PORT": str(SERVER_PORT)}
     base: Dict[str, Any] = dict(cwd=str(root), env=env, stdin=subprocess.DEVNULL, stdout=logfh, stderr=subprocess.STDOUT, close_fds=True)
     if sys.platform.startswith("win"):
-        # DETACHED_PROCESS KULLANILMAZ: konsolsuz süreç, açtığı her konsol uygulaması (git, cmd, npm ...) için yeni bir pencere açtırır.
-        # CREATE_NO_WINDOW sunucuya kendi GİZLİ konsolunu verir; alt süreçleri onu devralır (pencere yok), Claude oturumundan yine bağımsızdır.
-        attempts: List[Dict[str, Any]] = [{"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB},   # iş nesnesinden kopar
-                                          {"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW}]                            # iş nesnesi kopmaya izin vermiyorsa
+        # DETACHED_PROCESS IS NOT USED: a console-less process makes every console application it opens (git, cmd, npm ...) pop up a new window.
+        # CREATE_NO_WINDOW gives the server its own HIDDEN console; its child processes inherit it (no window), and it is still independent of the Claude session.
+        attempts: List[Dict[str, Any]] = [{"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB},   # detach from the job object
+                                          {"creationflags": CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW}]                            # if the job object does not allow breakaway
     else:
         attempts = [{"start_new_session": True}]
     started = False
@@ -3495,7 +3495,7 @@ def _spawn_detached_web_server(wait_s: float = 25.0, log_path: Optional[Path] = 
 
 
 def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
-    """Belirtilen portun başka bir süreç (örn: çalışan web panosu) tarafından kullanılıp kullanılmadığını kontrol eder."""
+    """Checks whether the given port is in use by another process (e.g. the running web dashboard)."""
     import socket
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.4)
@@ -3503,10 +3503,10 @@ def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Sunucu Başlatma Yordamı
+# Server startup routine
 # ---------------------------------------------------------------------------
 async def run_unified_server(mode: str = "all"):
-    """FastAPI Web/WebSocket sunucusunu ve MCP Stdio sunucusunu eşzamanlı çalıştırır."""
+    """Runs the FastAPI Web/WebSocket server and the MCP Stdio server concurrently."""
     global _SERVER_MODE
     port_busy = is_port_in_use(SERVER_PORT, SERVER_HOST)
     _SERVER_MODE = mode
@@ -3531,19 +3531,19 @@ async def run_unified_server(mode: str = "all"):
         global _PROXY_BASE_URL
         server_task = None
         if not port_busy and os.environ.get("FSSC_EMBEDDED_HUB") != "1":
-            # Web sunucusu yok: hub'ı bu Claude oturumunun içinde barındırma (oturum kapanınca koşu düşer); bağımsız bir sunucu başlat ve ona köprüle.
-            # Olmazsa (ya da FSSC_EMBEDDED_HUB=1) eski gömülü kip kullanılır.
+            # No web server: do not host the hub inside this Claude session (the run drops when the session closes); start an independent server and bridge to it.
+            # If that fails (or FSSC_EMBEDDED_HUB=1), the old embedded mode is used.
             if await asyncio.to_thread(_spawn_detached_web_server):
                 port_busy = True
                 print(f"[*] MCP stdio: bağımsız web sunucusu başlatıldı (günlük: history/server.log)", file=sys.stderr)
         if port_busy:
-            # Dashboard başka bir süreçte çalışıyor: araç çağrılarını oraya köprüle (tek hub)
+            # The dashboard runs in another process: bridge the tool calls there (single hub)
             _SERVER_MODE = "stdio-proxy"
             _PROXY_BASE_URL = f"http://{SERVER_HOST}:{SERVER_PORT}"
             print(f"[*] MCP stdio: web sunucusu zaten çalışıyor, proxy modu → {_PROXY_BASE_URL}", file=sys.stderr)
         else:
             _SERVER_MODE = "stdio-embedded"
-            # Bu stdio oturumu arka planda web sunucusunu da başlatsın (dashboard bu süreçten servis edilir)
+            # Let this stdio session also start the web server in the background (the dashboard is served from this process)
             config = uvicorn.Config(
                 app=app,
                 host=SERVER_HOST,
@@ -3608,14 +3608,14 @@ def main():
     if args.reload:
         if args.mode != "web":
             parser.error("--reload yalnızca --mode web ile kullanılabilir")
-        # uvicorn yeniden yükleme: uygulama içe aktarma yoluyla verilmeli (süreç değişiklikte yeniden doğar)
+        # uvicorn reload: the app must be given by import path (the process is reborn on change)
         print(f"[*] Geliştirme modu: server/ altındaki değişiklikler sunucuyu otomatik yeniden başlatır (http://{SERVER_HOST}:{SERVER_PORT})")
-        # Windows'ta uvicorn reload kipi SelectorEventLoop kurar; o döngü asyncio alt süreçlerini (npm, dotnet, git... doğrulama
-        # komutları) başlatamaz (NotImplementedError). loop="none" varsayılan Proactor döngüsünü korur.
+        # On Windows, uvicorn's reload mode sets up a SelectorEventLoop; that loop cannot start asyncio subprocesses (npm, dotnet, git... verification
+        # commands) (NotImplementedError). loop="none" keeps the default Proactor loop.
         loop_impl = "none" if sys.platform.startswith("win") else "auto"
         uvicorn.run("server.main:app", host=SERVER_HOST, port=SERVER_PORT, reload=True, loop=loop_impl,
                     reload_dirs=[str(Path(__file__).resolve().parent)], log_level="info",
-                    timeout_graceful_shutdown=2)   # açık WebSocket'ler yeniden yüklemeyi bekletmesin
+                    timeout_graceful_shutdown=2)   # open WebSockets must not hold up the reload
         return
     asyncio.run(run_unified_server(mode=args.mode))
 

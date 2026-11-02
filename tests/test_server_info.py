@@ -1,5 +1,5 @@
-"""Sunucu kimliği ve bağımsız sunucu: hub'ın bir Claude oturumunun MCP süreci içinde barındırılması koşuyu düşürüyordu (saha: submit_step_result
-"Error executing tool"). stdio süreci web sunucusu yoksa bağımsız bir `--mode web` başlatır; eski/gömülü kip panoda uyarı olur."""
+"""Server identity and the standalone server: hosting the hub inside a Claude session's MCP process was dropping the run (field: submit_step_result
+"Error executing tool"). The stdio process starts a standalone `--mode web` if there is no web server; the old/embedded mode becomes a warning on the dashboard."""
 
 import os
 import subprocess
@@ -19,10 +19,10 @@ def test_server_info_endpoint_reports_process_mode_and_freshness(client):
 
 
 def test_code_is_stale_only_when_a_source_file_is_newer_than_the_process_start(monkeypatch):
-    monkeypatch.setattr(M, "_STARTED_AT", 0.0)                          # süreç "çok eski": her kaynak dosya daha yeni
+    monkeypatch.setattr(M, "_STARTED_AT", 0.0)                          # the process is "very old": every source file is newer
     stale = M._server_info()
     assert stale["code_stale"] is True and stale["changed_files"] and all(f.startswith(("server/", "agents/")) for f in stale["changed_files"])
-    monkeypatch.setattr(M, "_STARTED_AT", time.time() + 3600)           # süreç "gelecekte" başlamış: hiçbir dosya daha yeni değil
+    monkeypatch.setattr(M, "_STARTED_AT", time.time() + 3600)           # the process started "in the future": no file is newer
     fresh = M._server_info()
     assert fresh["code_stale"] is False and fresh["changed_files"] == []
 
@@ -57,11 +57,11 @@ def test_spawn_starts_a_detached_web_server_with_the_log_redirected(monkeypatch,
     assert _spawn(monkeypatch, tmp_path, popen) is True
     cmd, kw = calls[0]
     assert cmd == [sys.executable, "-m", "server.main", "--mode", "web"]
-    assert kw["stdin"] == subprocess.DEVNULL and kw["stderr"] == subprocess.STDOUT and kw["stdout"] is not None    # MCP stdout'u kirlenmez
+    assert kw["stdin"] == subprocess.DEVNULL and kw["stderr"] == subprocess.STDOUT and kw["stdout"] is not None    # MCP stdout is not polluted
     assert kw["env"]["PYTHONIOENCODING"] == "utf-8" and kw["env"]["OBSERVER_PORT"] == str(M.SERVER_PORT)
     assert (tmp_path / "logs" / "server.log").exists()
     if sys.platform.startswith("win"):
-        # NEW_GROUP | NO_WINDOW | BREAKAWAY; DETACHED_PROCESS (0x8) YOK: konsolsuz sunucu her git/cmd alt sürecinde yeni pencere açtırır
+        # NEW_GROUP | NO_WINDOW | BREAKAWAY; NO DETACHED_PROCESS (0x8): a console-less server makes every git/cmd child process open a new window
         assert kw["creationflags"] & 0x00000200 and kw["creationflags"] & 0x08000000 and kw["creationflags"] & 0x01000000
         assert not kw["creationflags"] & 0x00000008
     else:
@@ -83,5 +83,5 @@ def test_spawn_retries_without_job_breakaway_and_falls_back_when_it_cannot_start
     def broken(cmd, **kw):
         raise OSError("başlatılamadı")
 
-    assert _spawn(monkeypatch, tmp_path, broken) is False                 # çağıran gömülü kipe düşer
-    assert _spawn(monkeypatch, tmp_path, lambda cmd, **kw: _FakeProc(), ready=False) is False       # hazır olmadı: gömülü kip
+    assert _spawn(monkeypatch, tmp_path, broken) is False                 # the caller falls back to embedded mode
+    assert _spawn(monkeypatch, tmp_path, lambda cmd, **kw: _FakeProc(), ready=False) is False       # not ready: embedded mode

@@ -1,4 +1,4 @@
-"""Gerçek token kullanımı: Claude transkriptlerindeki usage değerleri adım pencerelerine ve ajan rollerine bağlanır."""
+"""Real token usage: the usage values in Claude transcripts are tied to step windows and agent roles."""
 import json
 import os
 import re
@@ -26,7 +26,7 @@ def _msg(mid, ts, inp, out, cw=0, cr=0, typ="assistant"):
             "message": {"id": mid, "usage": {"input_tokens": inp, "output_tokens": out, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr}}}
 
 
-async def test_kullanim_adimlara_ve_rollere_baglanir(hub, tmp_project, tmp_path, monkeypatch):
+async def test_usage_is_tied_to_steps_and_roles(hub, tmp_project, tmp_path, monkeypatch):
     root = tmp_path / "claude_projects"
     monkeypatch.setenv("FSSC_CLAUDE_PROJECTS_DIR", str(root))
     t0 = datetime(2026, 10, 14, 10, 0, 0, tzinfo=timezone.utc)
@@ -37,11 +37,11 @@ async def test_kullanim_adimlara_ve_rollere_baglanir(hub, tmp_project, tmp_path,
     hub.runs[run.run_id] = run
     _write_transcript(str(root), tmp_project, [
         _msg("m1", t0 + timedelta(minutes=1), 10, 500, 1000, 20000),
-        _msg("m1", t0 + timedelta(minutes=1, seconds=1), 10, 500, 1000, 20000),            # aynı mesajın tekrarı: bir kez sayılır
+        _msg("m1", t0 + timedelta(minutes=1, seconds=1), 10, 500, 1000, 20000),            # repeat of the same message: counted once
         _msg("m2", t0 + timedelta(minutes=2), 5, 300, 0, 21000),
-        _msg("m3", t0 + timedelta(minutes=7), 7, 900, 500, 22000),                         # PO penceresi
-        _msg("m4", t0 + timedelta(minutes=30), 1, 50, 0, 100),                             # hiçbir adımda değil
-        _msg("u1", t0 + timedelta(minutes=2), 99, 99, typ="user"),                         # asistan olmayan satır sayılmaz
+        _msg("m3", t0 + timedelta(minutes=7), 7, 900, 500, 22000),                         # PO window
+        _msg("m4", t0 + timedelta(minutes=30), 1, 50, 0, 100),                             # in no step
+        _msg("u1", t0 + timedelta(minutes=2), 99, 99, typ="user"),                         # a non-assistant line is not counted
     ])
     s = TU.summarize(hub)
     assert s["available"] and s["sessions"] == 1
@@ -51,13 +51,13 @@ async def test_kullanim_adimlara_ve_rollere_baglanir(hub, tmp_project, tmp_path,
     assert "total_tokens" in s["estimated"]
 
 
-async def test_transkript_yoksa_kullanilamaz_der(hub, tmp_project, tmp_path, monkeypatch):
+async def test_reports_unavailable_without_transcript(hub, tmp_project, tmp_path, monkeypatch):
     monkeypatch.setenv("FSSC_CLAUDE_PROJECTS_DIR", str(tmp_path / "bos"))
     s = TU.summarize(hub)
     assert s["available"] is False and s["total"]["output"] == 0
 
 
-async def test_uc_nokta(client, hub, tmp_project, tmp_path, monkeypatch):
+async def test_endpoint(client, hub, tmp_project, tmp_path, monkeypatch):
     monkeypatch.setenv("FSSC_CLAUDE_PROJECTS_DIR", str(tmp_path / "bos"))
     r = client.get("/api/usage/tokens").json()
     assert r["available"] is False and r["source"] == "claude-transcript"

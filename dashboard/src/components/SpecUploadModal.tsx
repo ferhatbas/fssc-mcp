@@ -57,7 +57,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
   const [successMessage, setSuccessMessage] = useState('');
   const [inlineStatus, setInlineStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  // Düzenleme durumu
+  // Editing state
   const [editingSpecId, setEditingSpecId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editClient, setEditClient] = useState('');
@@ -114,7 +114,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="bg-panel border border-line2 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
-        {/* Başlık */}
+        {/* Title */}
         <div className="px-6 py-4 bg-sunk border-b border-line flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-acd border border-ac/40 flex items-center justify-center">
@@ -137,7 +137,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
           </button>
         </div>
 
-        {/* İçerik */}
+        {/* Content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {successMessage && (
             <div className="p-3 bg-okd/80 border border-ok/60 rounded-lg text-ok text-xs flex items-center gap-2">
@@ -146,7 +146,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
             </div>
           )}
 
-          {/* Yeni Şartname Formu */}
+          {/* New Specification Form */}
           <form onSubmit={handleSubmit} className="space-y-4 bg-sunk/60 p-4 rounded-xl border border-line">
             <h4 className="text-xs font-bold text-ink2 uppercase tracking-wider flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 text-ac" />
@@ -194,7 +194,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
               />
             </div>
 
-            {/* Dosya Yükleme Alanı */}
+            {/* File Upload Area */}
             <div>
               <label className="block text-[11px] font-medium text-ink3 mb-1">
                 {t('run.sp.filesLabel', undefined, 'Şartname / Tasarım / Mockup Dosyaları (Word .docx, MD, TXT, JSON okunur; PNG/JPG yalnızca kasada saklanır, içeriği okunmaz)')}
@@ -233,7 +233,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
               )}
             </div>
 
-            {/* Otomatik Analiz & Jira Görevi Üretme Seçeneği */}
+            {/* Automatic Analysis & Jira Task Generation Option */}
             <label className="flex items-center gap-2 cursor-pointer bg-panel/90 border border-line p-2.5 rounded-xl hover:border-ac/50 transition">
               <input 
                 type="checkbox"
@@ -281,7 +281,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
             </div>
           </form>
 
-          {/* Mevcut Yüklenmiş Şartnameler Listesi */}
+          {/* List of Existing Uploaded Specifications */}
           <div>
             <h4 className="text-xs font-bold text-ink2 uppercase tracking-wider mb-3 flex items-center gap-2">
               <FileText className="w-3.5 h-3.5 text-ac" />
@@ -420,7 +420,7 @@ export const SpecUploadModal: React.FC<SpecUploadModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Geçmiş: bu yüklemeyi değerlendiren koşular */}
+                      {/* History: the runs that evaluated this upload */}
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
                         <span className="text-ink3">{t('run.sp.history', undefined, 'Geçmiş:')}</span>
                         <span className="px-1.5 py-0.5 rounded bg-panel border border-line text-ink2">

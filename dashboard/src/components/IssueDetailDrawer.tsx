@@ -8,9 +8,9 @@ import {
 } from '../types/telemetry';
 
 /**
- * G5 Jira+ madde detayı: alanlar (tip, durum, öncelik, sorumlu, tahmin, son tarih, sprint, etiket, bileşen, ebeveyn, izleyici),
- * yorumlar, bağlar, ekler, geçmiş ("neden bu durumda") ve kanıt (koşu/adım/commit/doğrulama/DoD/AC kapsama). Sunucu olayları
- * (JIRA_UPDATED) `issue` prop'unu tazeler; taslak alanlar (başlık/açıklama/kriter) Kaydet ile gönderilir.
+ * G5 Jira+ item detail: fields (type, status, priority, assignee, estimate, due date, sprint, label, component, parent, watcher),
+ * comments, links, attachments, history ("why is it in this state") and evidence (run/step/commit/verification/DoD/AC coverage). Server events
+ * (JIRA_UPDATED) refresh the `issue` prop; draft fields (title/description/criteria) are sent with Save.
  */
 const TYPES: JiraIssueType[] = ['EPIC', 'STORY', 'FEATURE', 'TASK', 'BUG', 'IMPROVEMENT', 'REFACTOR', 'TEST_CASE', 'TEST_RUN', 'SPIKE'];
 const STATUSES: JiraIssueStatus[] = ['BACKLOG', 'SELECTED_FOR_DEV', 'IN_PROGRESS', 'IN_REVIEW', 'DONE'];
@@ -132,7 +132,7 @@ export const IssueDetailDrawer: React.FC<Props> = ({ issue, issues, jira, sprint
     <div className="fixed inset-0 z-50 flex" onClick={onClose}>
       <div className="flex-1 bg-black/40" />
       <div className="w-[580px] max-w-full h-full bg-panel border-l border-line shadow-2xl flex flex-col" onClick={e => e.stopPropagation()}>
-        {/* Başlık */}
+        {/* Header */}
         <div className="px-4 py-3 border-b border-line bg-panel2 flex items-start gap-3 shrink-0">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[10px] font-mono text-ink3 flex-wrap">
@@ -158,7 +158,7 @@ export const IssueDetailDrawer: React.FC<Props> = ({ issue, issues, jira, sprint
           <button onClick={onClose} className="text-ink3 hover:text-ink shrink-0"><X className="w-4 h-4" /></button>
         </div>
 
-        {/* Hızlı alanlar */}
+        {/* Quick fields */}
         <div className="px-4 py-2 border-b border-line grid grid-cols-3 gap-2 text-[10px] text-ink3 shrink-0">
           <label>{t('board.issue.status', undefined, 'Durum')}
             <select value={issue.status} disabled={busy || deleted} onChange={e => run(() => jira.move(issue.id, e.target.value as JiraIssueStatus))} className={sel('w-full mt-0.5')} title={t('board.issue.moveTitle', undefined, 'Yönetici taşıması (DONE: DoD kanıtı olmadan, yönetici sorumluluğunda)')}>
@@ -195,7 +195,7 @@ export const IssueDetailDrawer: React.FC<Props> = ({ issue, issues, jira, sprint
           </label>
         </div>
 
-        {/* Etiket, bileşen, ebeveyn, izleyici */}
+        {/* Label, component, parent, watcher */}
         <div className="px-4 py-2 border-b border-line space-y-1.5 text-[10px] text-ink3 shrink-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="w-14">{t('board.issue.labels', undefined, 'Etiket')}</span>
@@ -222,7 +222,7 @@ export const IssueDetailDrawer: React.FC<Props> = ({ issue, issues, jira, sprint
           </div>
         </div>
 
-        {/* Sekmeler */}
+        {/* Tabs */}
         <div className="px-4 border-b border-line flex gap-1 text-[11px] shrink-0 overflow-x-auto">
           {tabs.map(tb => (
             <button key={tb.id} onClick={() => setTab(tb.id)} className={`px-2.5 py-2 flex items-center gap-1 border-b-2 -mb-px transition ${tab === tb.id ? 'border-ac text-ink font-semibold' : 'border-transparent text-ink3 hover:text-ink'}`}>

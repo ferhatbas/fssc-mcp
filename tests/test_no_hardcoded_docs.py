@@ -1,13 +1,13 @@
-"""F1 / A14: üretim kodunda sabit `docs/` yolu kalmadığını denetler (yol `server/paths.py` yardımcısından gelir)."""
+"""F1 / A14: checks that no hardcoded `docs/` path remains in production code (the path comes from the `server/paths.py` helper)."""
 
 import re
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parent.parent / "server"
 
-# Muaf dosyalar: yardımcının kendisi, göç (eski yolu bilmek zorunda), demo/örnek metin üreten modüller (faz raporunda belirtildi);
-# layout.py / migrate_layout.py belge klasörünün varsayılan adını tanımlar ve eski adlarla (FS-docs, docs) eşleştirir (docs/klasor-duzeni.md)
-EXEMPT = {"paths.py", "migrate_docs.py", "config.py", "telemetry.py", "layout.py", "migrate_layout.py", "project_files.py"}   # project_files: eski ve yeni belge klasörü adlarını tarar
+# Exempt files: the helper itself, migration (must know the old path), modules that produce demo/sample text (noted in the phase report);
+# layout.py / migrate_layout.py define the default name of the docs folder and match the old names (FS-docs, docs) (docs/klasor-duzeni.md)
+EXEMPT = {"paths.py", "migrate_docs.py", "config.py", "telemetry.py", "layout.py", "migrate_layout.py", "project_files.py"}   # project_files: scans both the old and new docs folder names
 
 PATTERN = re.compile(r"""(["'`])docs(/|\\)|["']docs["']|\bos\.path\.join\([^)]*["']docs["']""")
 
@@ -15,7 +15,7 @@ PATTERN = re.compile(r"""(["'`])docs(/|\\)|["']docs["']|\bos\.path\.join\([^)]*[
 def test_no_hardcoded_docs_paths_in_server():
     offenders = []
     for path in SERVER.rglob("*.py"):
-        if path.name in EXEMPT or "locales" in path.parts:      # locales: çeviri kataloğu metinleri (kod yolu değil)
+        if path.name in EXEMPT or "locales" in path.parts:      # locales: translation catalog texts (not code paths)
             continue
         for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if PATTERN.search(line):

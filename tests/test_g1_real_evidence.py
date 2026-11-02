@@ -1,14 +1,14 @@
 """
-G1 — Gerçek kanıt: sahte yeşil yollar kapalı.
+G1 — Real evidence: fake-green paths are closed.
 
-- Sıkı DoD ve Python yalıtımı varsayılan olarak açık, şablon yedeği ürün koşusunda kapalı.
-- pytest ilk hatada durmaz; junit XML'den başarısız testler ad ad düzeltme bağlamına gider; tam günlük dosyada.
-- Kabul kriteri kanıtı "kimlik anılması" değil, junit'te GEÇEN testtir.
-- Proje bağımlılıkları projenin sanal ortamına kurulur (FS-SC'nin yorumlayıcısına değil).
-- E2E: çalıştırma komutu ve sağlık adresi yoksa pano değil, FAILED (APP_NOT_CONFIGURED).
-- Erişilemeyen hedef / sağlık adresinin 5xx dönmesi "geçti" sayılmaz.
-- Geçersiz LLM çıktısı 3 denemeden sonra yer tutucu üretmez: adım FAILED, koşu sürer, sonuç 'with_failures'.
-- QA bulguları Jira'da BUG maddesi olur; mimar incelemesi kod farkını (yamayı) görür.
+- Strict DoD and Python isolation are on by default, the template fallback is off in product runs.
+- pytest does not stop at the first failure; failed tests go to the fix context by name from the junit XML; the full log is in the file.
+- Acceptance criterion evidence is not "id mentioned" but a test that PASSES in junit.
+- Project dependencies are installed into the project's virtual environment (not FS-SC's interpreter).
+- E2E: without a run command and health address it is FAILED (APP_NOT_CONFIGURED), not a dashboard test.
+- An unreachable target / a health address returning 5xx does not count as "passed".
+- Invalid LLM output does not produce a placeholder after 3 attempts: the step is FAILED, the run continues, the result is 'with_failures'.
+- QA findings become BUG items in Jira; the architect review sees the code diff (the patch).
 """
 import asyncio
 import json
@@ -42,7 +42,7 @@ def _env(from_agent: str, to_agent: str, intent: str, files, **payload) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Varsayılanlar
+# Defaults
 # ---------------------------------------------------------------------------
 async def test_fresh_hub_defaults_are_strict_isolated_and_without_template_fallback(tmp_path):
     hub = TelemetryHub(registry_path=str(tmp_path / "r.json"), default_project_path=str(tmp_path / "p"), flush_delay_s=0.0)
@@ -54,7 +54,7 @@ async def test_fresh_hub_defaults_are_strict_isolated_and_without_template_fallb
         await hub.update_settings({"python_isolation": "host", "llm_fallback": True})
         assert hub.get_settings()["python_isolation"] == "host" and hub.get_settings()["llm_fallback"] is True
         await hub.update_settings({"python_isolation": "bogus"})
-        assert hub.get_settings()["python_isolation"] == "host"      # geçersiz değer öncekini korur
+        assert hub.get_settings()["python_isolation"] == "host"      # an invalid value keeps the previous one
     finally:
         await hub.aclose()
 
@@ -64,7 +64,7 @@ def test_scm_ignores_verify_logs_and_project_venv():
 
 
 # ---------------------------------------------------------------------------
-# Doğrulama motoru
+# Verification engine
 # ---------------------------------------------------------------------------
 def test_pytest_command_does_not_stop_at_first_failure_and_emits_junit(tmp_project):
     cmd = V.pytest_command(tmp_project)
@@ -89,7 +89,7 @@ async def test_run_verification_keeps_full_log_and_names_failed_tests(tmp_projec
     assert "Başarısız testler" in excerpt and "test_ac2_fails" in excerpt and "tam günlük" in excerpt
     public = V.public_summary(res)
     assert public["failed_tests"][0]["id"].endswith("test_ac2_fails") and public["results"][-1]["log_file"] and public["tests"]["failed"] == 1
-    # Kabul kriteri kanıtı junit'e bağlıdır: AC-1'in testi geçti → kanıt; AC-2'nin testi kaldı → kanıt değil (aynı dosyada anılsa bile)
+    # Acceptance criterion evidence is tied to junit: AC-1's test passed -> evidence; AC-2's test failed -> not evidence (even if mentioned in the same file)
     ev = G.ac_evidence(tmp_project)
     assert "AC-1" in ev and "AC-2" not in ev
 
@@ -117,7 +117,7 @@ async def test_venv_isolation_creates_project_venv_and_runs_tests_inside_it(tmp_
 
 
 # ---------------------------------------------------------------------------
-# Sağlık denetimi ve E2E
+# Health check and E2E
 # ---------------------------------------------------------------------------
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
@@ -127,7 +127,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"ok")
 
-    def log_message(self, *args):  # sessiz
+    def log_message(self, *args):  # quiet
         pass
 
 
@@ -174,7 +174,7 @@ async def test_playwright_marks_unreachable_target_failed_not_passed(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# LLM çıktısı ve kalite kapıları
+# LLM output and quality gates
 # ---------------------------------------------------------------------------
 async def test_invalid_output_without_fallback_fails_the_step_and_the_run_continues(client, hub, tmp_project, monkeypatch):
     import server.engine.mcp_client as m
@@ -188,9 +188,9 @@ async def test_invalid_output_without_fallback_fails_the_step_and_the_run_contin
     assert first["status"] == "REJECTED"
     second = client.post(f"/api/runs/{rid}/steps/1/result", json={"result_json": "garbage", "client": CLIENT}).json()
     assert second["status"] == "NEXT" and second["step_failed"] is True and second["next_order"] == 2
-    assert not os.path.exists(os.path.join(tmp_project, "FS-docs", "PRD.md"))      # yer tutucu PRD YAZILMADI
+    assert not os.path.exists(os.path.join(tmp_project, "FS-docs", "PRD.md"))      # the placeholder PRD was NOT written
     r = client.get(f"/api/runs/{rid}").json()["run"]
-    assert r["steps"][0]["status"] == "FAILED" and r["failed_steps"] == 1 and r["outcome"] is None    # koşu sürüyor; sonuç bitince 'with_failures'
+    assert r["steps"][0]["status"] == "FAILED" and r["failed_steps"] == 1 and r["outcome"] is None    # the run continues; when it finishes the result is 'with_failures'
     audits = [a["action"] for a in hub.jira_issues["JIRA-1"]["audit_trail"]]
     assert "LLM_OUTPUT_FAILED" in audits and "LLM_FALLBACK" not in audits
     assert hub.jira_issues["JIRA-1"]["status"] == "IN_PROGRESS"

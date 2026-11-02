@@ -1,8 +1,8 @@
 """
-Playwright Tabanlı E2E Gerçek Kullanıcı / Tester Ajanı.
-Çalışan web servisine gerçek Chromium tarayıcısı açar, login olur,
-özellikleri test eder, ekran görüntüleri (screenshot) yakalar ve
-Team Lead için doğrulanmış test raporu üretir.
+Playwright-based E2E real-user / Tester agent.
+Opens a real Chromium browser against the running web service, logs in,
+tests the features, captures screenshots and produces
+a verified test report for the Team Lead.
 """
 
 import asyncio
@@ -14,12 +14,12 @@ import tempfile
 
 from .i18n import translate as tx
 
-# Ekran görüntüleri hedef projenin kökünde tutulur (FS-SC kökünde proje verisi oluşmaz; bkz. server/paths.py)
+# Screenshots are kept in the target project's root (no project data is created in the FS-SC root; see server/paths.py)
 SCREENSHOTS_REL = ".fs-workspace/e2e/screenshots"
 
 
 def screenshots_dir_for(project_dir: Optional[str]) -> str:
-    """Projenin ekran görüntüsü klasörü; proje yoksa geçici klasör (FS-SC kökü kullanılmaz). Klasörü oluşturur."""
+    """The project's screenshot folder; a temporary folder if there is no project (the FS-SC root is not used). Creates the folder."""
     if project_dir:
         path = os.path.join(os.path.abspath(project_dir), *SCREENSHOTS_REL.split("/"))
     else:
@@ -29,15 +29,15 @@ def screenshots_dir_for(project_dir: Optional[str]) -> str:
 
 
 class _TargetUnreachable(Exception):
-    """Hedefe ulaşılamadı ya da sayfa 4xx/5xx döndü: test koşulamadı (G1: 'geçti' sayılmaz)."""
+    """The target was unreachable or the page returned 4xx/5xx: the test could not run (G1: not counted as 'passed')."""
 
 
 class _PageError(Exception):
-    """Sayfada yakalanmamış JavaScript hatası: gerçek bir kusur (G1)."""
+    """Uncaught JavaScript error on the page: a real defect (G1)."""
 
 
 def screenshot_url(project_id: Optional[str], filename: str) -> str:
-    """Panonun gösterebileceği adres: proje başına servis yolu."""
+    """The address the dashboard can show: per-project service path."""
     return f"/api/projects/{project_id}/screenshots/{filename}" if project_id else filename
 
 
@@ -48,7 +48,7 @@ async def run_playwright_e2e_tests(
     project_dir: Optional[str] = None,
     project_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Playwright ile gerçek tarayıcı üzerinde E2E testleri koşturur, formları test kullanıcısıyla doldurur ve ekran görüntüleri alır."""
+    """Runs E2E tests on a real browser with Playwright, fills the forms with the test user and takes screenshots."""
     timestamp_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     shots_dir = screenshots_dir_for(project_dir)
     screenshots: List[str] = []
@@ -74,13 +74,13 @@ async def run_playwright_e2e_tests(
         from playwright.async_api import async_playwright
         
         async with async_playwright() as p:
-            # Chromium tarayıcısını başlat
+            # Launch the Chromium browser
             logs.append(tx("[1/5] Chromium tarayıcısı başlatılıyor..."))
             browser = await p.chromium.launch(headless=True)
             context = await browser.new_context(viewport={"width": 1280, "height": 720})
             page = await context.new_page()
 
-            # 1. Sayfaya Git — G1: ulaşılamayan hedef ya da 4xx/5xx "geçti" sayılmaz; yakalanmamış JS hataları toplanır
+            # 1. Go to the page - G1: an unreachable target or 4xx/5xx is not counted as "passed"; uncaught JS errors are collected
             page.on("pageerror", lambda exc: page_errors.append(str(exc)[:300]))
             page.on("console", lambda msg: console_errors.append(str(msg.text)[:300]) if msg.type == "error" else None)
             logs.append(tx("[2/5] Hedef sayfaya bağlanılıyor: {url}", url=target_url))
@@ -93,18 +93,18 @@ async def run_playwright_e2e_tests(
                 raise _TargetUnreachable(tx("Sayfa yüklenemedi (HTTP {status})", status=http_status))
             logs.append(tx("[✓] Sayfa yüklendi (HTTP {status})", status=http_status))
 
-            # Adım 1 Ekran Görüntüsü (Giriş Sayfası)
+            # Step 1 screenshot (login page)
             shot1_filename = f"step1_landing_{timestamp_str}.png"
             shot1_path = os.path.join(shots_dir, shot1_filename)
             await page.screenshot(path=shot1_path, full_page=True)
             screenshots.append(screenshot_url(project_id, shot1_filename))
             logs.append(tx("[✓] Ekran görüntüsü alındı (Sayfa Karşılama): {file}", file=shot1_filename))
 
-            # 2. Form Alanları ve Kimlik Bilgilerini Doldurma
+            # 2. Filling in form fields and credentials
             logs.append(tx("[3/5] Kullanıcı giriş formu taranıyor ve kimlik bilgileri işleniyor..."))
             await page.wait_for_timeout(800)
 
-            # Kullanıcı adı inputunu bul
+            # Find the username input
             user_selectors = [
                 'input[type="email"]',
                 'input[name*="user" i]',
@@ -130,7 +130,7 @@ async def run_playwright_e2e_tests(
                 await username_field.fill(test_user)
                 logs.append(tx("[✓] Kullanıcı adı alanına yazıldı: '{user}'", user=test_user))
 
-            # Şifre inputunu bul
+            # Find the password input
             pass_selectors = [
                 'input[type="password"]',
                 'input[name*="pass" i]',
@@ -152,14 +152,14 @@ async def run_playwright_e2e_tests(
                 await pass_field.fill(test_pass)
                 logs.append(tx("[✓] Şifre alanına gizli anahtar yazıldı (••••••••)"))
 
-            # Adım 2 Ekran Görüntüsü (Form Doldurulmuş Hali)
+            # Step 2 screenshot (form filled in)
             shot2_filename = f"step2_form_filled_{timestamp_str}.png"
             shot2_path = os.path.join(shots_dir, shot2_filename)
             await page.screenshot(path=shot2_path)
             screenshots.append(screenshot_url(project_id, shot2_filename))
             logs.append(tx("[✓] Form etkileşim ekran görüntüsü kaydedildi: {file}", file=shot2_filename))
 
-            # Giriş / Gönder Butonunu Bul ve Tıkla
+            # Find and click the login / submit button
             btn_selectors = [
                 'button[type="submit"]',
                 'input[type="submit"]',
@@ -186,7 +186,7 @@ async def run_playwright_e2e_tests(
             else:
                 logs.append(tx("[i] Özel login butonu tespit edilmedi, mevcut sayfa arayüz elementleri incelendi."))
 
-            # 3. Sonuç Doğrulama ve Ekran Yakalama
+            # 3. Result verification and screenshot capture
             logs.append(tx("[4/5] Sayfa başlığı, yönlendirme ve DOM durumu inceleniyor..."))
             title = await page.title()
             current_page_url = page.url
@@ -202,7 +202,7 @@ async def run_playwright_e2e_tests(
             else:
                 logs.append(tx("[✓] '{role}' rolü için kullanıcı oturum akışı başarıyla işletildi.", role=test_role))
 
-            # Adım 3 Sonuç Ekran Görüntüsü
+            # Step 3 result screenshot
             shot3_filename = f"step3_post_action_{timestamp_str}.png"
             shot3_path = os.path.join(shots_dir, shot3_filename)
             await page.screenshot(path=shot3_path)
@@ -219,12 +219,12 @@ async def run_playwright_e2e_tests(
         status, engine_error, failure_kind = "FAILED", str(e), "PAGE_ERROR"
         logs.append(f"[!] {engine_error}")
     except ImportError as e:
-        # Playwright paketi kurulu değil: test koşulamadı, "geçti" sayılmaz
+        # Playwright package is not installed: the test could not run, not counted as "passed"
         status = "SKIPPED"
         engine_error = tx("Playwright paketi bulunamadı: {error}", error=e)
         logs.append(f"[!] {engine_error}")
     except Exception as e:
-        # Tarayıcı binary'si yok, hedef erişilemiyor vb.: gerçek başarısızlık
+        # No browser binary, target unreachable, etc.: a real failure
         status = "FAILED"
         engine_error = str(e)
         logs.append(tx("[!] Playwright çalıştırma hatası: {error}", error=engine_error))

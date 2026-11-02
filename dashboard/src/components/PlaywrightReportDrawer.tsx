@@ -65,18 +65,18 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string>('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-  // Profil değiştiğinde form alanlarını doldur
+  // Fill in the form fields when the profile changes
   const handleSelectProfile = (p: TestUserProfile) => {
     setSelectedProfileId(p.id);
     if (p.target_url) setTargetUrl(p.target_url);
     if (p.username) setUsername(p.username);
-    // Şifre istemciye gelmez (has_password); boş bırakılırsa sunucu profil kaydındaki şifreyi kullanır
+    // The password is not sent to the client (has_password); if left empty the server uses the password in the profile record
     setPassword(p.password || '');
     if (p.role) setRole(p.role);
     setScenario(t('run.pw.profileScenario', { name: p.name }, `${p.name} - Form & Arayüz Doğrulama`));
   };
 
-  // İlk yüklemede veya profiller geldiğinde aktif olanı senkronize et
+  // Sync the active one on first load or when profiles arrive
   useEffect(() => {
     if (testProfiles.length > 0 && !testProfiles.find(p => p.id === selectedProfileId)) {
       handleSelectProfile(testProfiles[0]);
@@ -85,7 +85,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
 
   if (!isOpen) return null;
 
-  // Sadece Playwright E2E Testi Koştur
+  // Run only the Playwright E2E test
   const handleTriggerRun = async () => {
     setIsRunning(true);
     try {
@@ -103,7 +103,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
     }
   };
 
-  // Geliştirme Ajanları Olmadan SADECE Test Süitini (QA Lead + Playwright) Koştur
+  // Run ONLY the test suite (QA Lead + Playwright) without the development agents
   const handleTriggerQaSuite = async () => {
     if (!onRunQaSuite) return;
     setIsSuiteRunning(true);
@@ -122,7 +122,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
     }
   };
 
-  // Mevcut Profili Kaydet
+  // Save the current profile
   const handleSaveProfile = async () => {
     if (!onSaveProfile) return;
     try {
@@ -165,7 +165,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
       <div className="bg-panel border border-line2 rounded-2xl w-full max-w-5xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
-        {/* Modal Başlık */}
+        {/* Modal header */}
         <div className="px-6 py-4 bg-sunk border-b border-line flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-infod border border-info/40 flex items-center justify-center">
@@ -193,9 +193,9 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
           </button>
         </div>
 
-        {/* Modal İçerik */}
+        {/* Modal content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* 1. BÖLÜM: Hazır Test Kullanıcı Şablonları */}
+          {/* SECTION 1: Ready-made test user templates */}
           <div className="p-4 bg-sunk/70 border border-line rounded-xl space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-ink2 uppercase tracking-wider flex items-center gap-1.5">
@@ -262,7 +262,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
             </div>
           </div>
 
-          {/* 2. BÖLÜM: Hedef Web Adresi & Kimlik Bilgileri Ayarları */}
+          {/* SECTION 2: Target web address & credentials settings */}
           <div className="p-4 bg-sunk/70 border border-line rounded-xl space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-ink2 uppercase tracking-wider flex items-center gap-1.5">
@@ -277,7 +277,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-              {/* Hedef Web Adresi (URL) */}
+              {/* Target web address (URL) */}
               <div className="md:col-span-2">
                 <label className="block text-[11px] font-medium text-ink3 mb-1">
                   {t('run.pw.targetUrl', undefined, 'Hedef Web Adresi (Test Edilecek URL)')}
@@ -294,7 +294,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Kullanıcı Adı / E-posta */}
+              {/* Username / email */}
               <div className="md:col-span-1">
                 <label className="block text-[11px] font-medium text-ink3 mb-1">
                   {t('run.pw.username', undefined, 'Kullanıcı Adı / E-posta')}
@@ -311,7 +311,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Şifre */}
+              {/* Password */}
               <div className="md:col-span-1">
                 <label className="block text-[11px] font-medium text-ink3 mb-1">
                   {t('run.pw.password', undefined, 'Şifre')}
@@ -337,7 +337,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-1">
-              {/* Test Senaryosu */}
+              {/* Test scenario */}
               <div className="md:col-span-2">
                 <label className="block text-[11px] font-medium text-ink3 mb-1">
                   {t('run.pw.scenario', undefined, 'Test Senaryosu / Açıklaması')}
@@ -350,7 +350,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 />
               </div>
 
-              {/* Rol */}
+              {/* Role */}
               <div className="md:col-span-1">
                 <label className="block text-[11px] font-medium text-ink3 mb-1">
                   {t('run.pw.roleLevel', undefined, 'Rol / Yetki Seviyesi')}
@@ -368,7 +368,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 </select>
               </div>
 
-              {/* Yeni Şablon Kaydetme Butonu */}
+              {/* Save new template button */}
               <div className="md:col-span-1 flex items-end">
                 <button
                   type="button"
@@ -381,9 +381,9 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
               </div>
             </div>
 
-            {/* Çalıştırma Aksiyon Butonları (İki Seçenek) */}
+            {/* Run action buttons (two options) */}
             <div className="pt-3 border-t border-line/80 flex flex-wrap items-center justify-end gap-3">
-              {/* Aksiyon 1: Yalnızca Playwright E2E */}
+              {/* Action 1: Playwright E2E only */}
               <button
                 onClick={handleTriggerRun}
                 disabled={isRunning || isSuiteRunning}
@@ -397,7 +397,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 {isRunning ? t('run.pw.running', undefined, 'Tarayıcı Açılıyor & Form Dolduruluyor...') : t('run.pw.runE2E', undefined, '🚀 Playwright E2E Testini Koştur')}
               </button>
 
-              {/* Aksiyon 2: Geliştirme Ajanları Olmadan SADECE Test Süitini Koştur (QA Lead + Playwright E2E) */}
+              {/* Action 2: Run ONLY the test suite without the development agents (QA Lead + Playwright E2E) */}
               <button
                 onClick={handleTriggerQaSuite}
                 disabled={isRunning || isSuiteRunning}
@@ -414,7 +414,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
             </div>
           </div>
 
-          {/* 3. BÖLÜM: En Son Test Raporu & Kanıt Ekran Görüntüleri */}
+          {/* SECTION 3: Latest test report & evidence screenshots */}
           {latestReport ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -438,7 +438,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Ekran Görüntüleri Galerisi */}
+              {/* Screenshot gallery */}
               {latestReport.screenshots && latestReport.screenshots.length > 0 ? (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {latestReport.screenshots.map((shot, idx) => (
@@ -469,7 +469,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
                 </div>
               )}
 
-              {/* Terminal Log Çıktısı */}
+              {/* Terminal log output */}
               {latestReport.logs && latestReport.logs.length > 0 && (
                 <div className="bg-black/90 rounded-xl p-3.5 border border-line font-mono text-[11px] text-ink2 space-y-1 max-h-48 overflow-y-auto">
                   <div className="flex items-center gap-1.5 text-ink3 text-[10px] pb-1 border-b border-line uppercase tracking-wider">
@@ -490,7 +490,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
             </div>
           )}
 
-          {/* Geçmiş Koşular */}
+          {/* Past runs */}
           {reports.length > 1 && (
             <div>
               <h4 className="text-xs font-bold text-ink2 uppercase tracking-wider mb-2">
@@ -519,7 +519,7 @@ export const PlaywrightReportDrawer: React.FC<PlaywrightReportDrawerProps> = ({
         </div>
       </div>
 
-      {/* Ekran Görüntüsü Büyütme Modalı */}
+      {/* Screenshot enlarge modal */}
       {selectedImage && (
         <div
           onClick={() => setSelectedImage(null)}

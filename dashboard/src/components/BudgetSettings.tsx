@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../config';
 import { useI18n } from '../i18n';
 
-/** Sprint bütçe sınırları (autonomy.budget): etkin süre, token, adım, art arda başarısızlık, sprint sayısı. Sınır dolunca sprint BLOCKED olur; buradan artırılır. */
-// label/unit/hint alanları çeviri anahtarıdır (render sırasında t() ile çözülür)
+/** Sprint budget limits (autonomy.budget): active time, tokens, steps, consecutive failures, sprint count. When a limit is reached the sprint becomes BLOCKED; raise it from here. */
+// label/unit/hint fields are translation keys (resolved with t() at render time)
 const FIELDS: { key: string; label: string; unit: string; min: number; max: number; hint: string }[] = [
   { key: 'max_active_min_per_sprint', label: 'project.budget.max_active_min_per_sprint', unit: 'project.budget.unit.min', min: 30, max: 5000, hint: 'project.budget.max_active_min_per_sprint.hint' },
   { key: 'max_steps_per_sprint', label: 'project.budget.max_steps_per_sprint', unit: 'project.budget.unit.step', min: 10, max: 500, hint: 'project.budget.max_steps_per_sprint.hint' },

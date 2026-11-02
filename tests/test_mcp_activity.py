@@ -1,4 +1,4 @@
-"""Claude (MCP istemcisi) iletişim görünürlüğü: çağrı günlüğü, 'sıra kimde' ve ajan durumunun hata/çalışıyor eşlemesi."""
+"""Claude (MCP client) communication visibility: call log, 'whose turn', and the error/running mapping of agent status."""
 
 import json
 
@@ -29,7 +29,7 @@ def test_no_run_means_idle_and_no_client(client, hub):
 
 def test_claude_turn_and_call_log_follow_the_pull_loop(client, hub):
     rid = _start(client, [3])
-    # koşu kuyrukta: Claude'dan çağrı bekleniyor
+    # run is queued: a call from Claude is awaited
     assert _activity(client)["turn"]["who"] == "claude_wait"
 
     step = client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "claude-code", "version": "9.9"}}).json()
@@ -46,7 +46,7 @@ def test_claude_turn_and_call_log_follow_the_pull_loop(client, hub):
     assert sub["status"] == "WAITING_APPROVAL"
     act = _activity(client)
     assert act["calls"][0]["tool"] == "submit_step_result" and act["calls"][0]["result"] == "WAITING_APPROVAL"
-    # onay bekleyen adımda sıra yöneticidedir
+    # on a step awaiting approval the turn belongs to the manager
     assert act["turn"]["who"] == "manager" and "onay" in act["turn"]["label"].lower()
 
 
@@ -79,7 +79,7 @@ def test_call_log_is_bounded(client, hub):
 
 
 async def test_event_status_maps_to_agent_status(hub):
-    """IN_PROGRESS (ör. 'soru açıldı') hata değildir; yalnızca FAILED/ERROR ajanı ERROR yapar."""
+    """IN_PROGRESS (e.g. 'question opened') is not an error; only FAILED/ERROR makes the agent ERROR."""
     await hub.record_event("t", "DEVOPS", "MANAGER", "QUESTION_RAISED", "IN_PROGRESS", {})
     assert hub.agents["DEVOPS"]["status"] == "WORKING"
     await hub.record_event("t", "DEVOPS", "MANAGER", "SOMETHING", "FAILED", {})
@@ -89,7 +89,7 @@ async def test_event_status_maps_to_agent_status(hub):
 
 
 def test_abandoned_run_is_found_even_without_active_run_id(client, hub):
-    """Sunucu yeniden başlayınca active_run_id boşalır; koşu yine de 'Claude bekleniyor' olarak görünmelidir."""
+    """When the server restarts active_run_id is emptied; the run should still appear as 'waiting for Claude'."""
     rid = _start(client, [3])
     client.post(f"/api/runs/{rid}/next-step", json={"client": {"name": "claude-code"}})
     hub.runs[rid].finish("ABANDONED", reason="server-restart")

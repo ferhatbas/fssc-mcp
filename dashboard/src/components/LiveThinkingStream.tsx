@@ -19,9 +19,9 @@ import {
 interface LiveThinkingStreamProps {
   events: TelemetryEvent[];
   isExecuting?: boolean;
-  /** MCP istemcisinin report_thinking ile gönderdigi canli dusunce (olay kaydi uretmez) */
+  /** Live thinking the MCP client sends via report_thinking (does not produce an event record) */
   liveThinking?: LiveThinking | null;
-  /** Ajan durumları: "şu an kim çalışıyor" göstergesi için */
+  /** Agent states: for the "who is working right now" indicator */
   agents?: Array<{ id: string; status?: string }>;
 }
 
@@ -34,7 +34,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
   const scrollRef = useRef<HTMLDivElement>(null);
   const modalScrollRef = useRef<HTMLDivElement>(null);
 
-  // Modal: Esc ile kapanır; açıkken sayfa kaydırması kilitlenir
+  // Modal: closes with Esc; page scrolling is locked while it is open
   useEffect(() => {
     if (!isModalOpen) return undefined;
     const onKey = (e: KeyboardEvent) => {
@@ -49,26 +49,26 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
     };
   }, [isModalOpen]);
 
-  // Modal açıkken yeni olay gelince en alta (en yeni) kaydır
+  // When a new event arrives while the modal is open, scroll to the bottom (newest)
   useEffect(() => {
     if (isModalOpen && modalScrollRef.current) {
       modalScrollRef.current.scrollTop = modalScrollRef.current.scrollHeight;
     }
   }, [events.length, isModalOpen]);
 
-  // En son gelen anlamlı olay
-  // events dizisi YENİDEN ESKİYE sıralıdır (useTelemetryWS); en son olay ilk elemandır
+  // Latest meaningful event
+  // The events array is ordered NEWEST FIRST (useTelemetryWS); the latest event is the first element
   const latestEvent = events.length > 0 ? events[0] : null;
 
-  // Otomatik aşağı kaydırma
+  // Automatic scroll down
   useEffect(() => {
     if (isExpanded && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [events.length, isExpanded]);
 
-  // Varsayılan / Fallback durumlar
-  // Canli dusunce (MCP istemcisinden) en son olaydan daha yeniyse onu goster
+  // Default / Fallback states
+  // If the live thinking (from the MCP client) is newer than the latest event, show it
   const liveIsNewer = !!liveThinking && (!latestEvent || liveThinking.timestamp >= latestEvent.timestamp);
   const thinkingText = (liveIsNewer ? liveThinking!.text : latestEvent?.thinking) ||
     (isExecuting
@@ -84,7 +84,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
   const dialogueText = latestEvent?.friendly_dialogue || 
     (latestEvent ? t('run.lt.handshake', { from: latestEvent.from_agent, to: latestEvent.to_agent }, `${latestEvent.from_agent} ajanı ${latestEvent.to_agent} ile el sıkıştı.`) : t('run.lt.teamReady', undefined, 'Ekip hazır bekliyor.'));
 
-  // "Kim düşünüyor?": canlı düşünce (report_thinking) en yeniyse onun ajanı, değilse son olayın ajanı; ayrıca durumu çalışıyor olan tüm ajanlar
+  // "Who is thinking?": the agent of the live thinking (report_thinking) if it is the newest, otherwise the agent of the last event; plus all agents whose status is running
   const thinkerId = liveIsNewer ? liveThinking!.agent_id : (latestEvent?.from_agent || '');
   const thinkerTs = liveIsNewer ? liveThinking!.timestamp : latestEvent?.timestamp;
   const thinkerOrder = liveIsNewer ? liveThinking!.order : (latestEvent?.payload as { order?: number } | undefined)?.order;
@@ -93,7 +93,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
   const workingAgents = (agents || []).filter(a => ['WORKING', 'BUG_FIX', 'PENDING_ACTION'].includes(a?.status || '')).map(a => a.id);
   const stale = ageS != null && ageS > 180;
 
-  // Olay satırı: panel ve modal aynı görünümü kullanır; events yeniden eskiye sıralı, listede eskiden yeniye gösterilir
+  // Event row: panel and modal use the same look; events are ordered newest to oldest, shown oldest to newest in the list
   const renderEvents = (list: TelemetryEvent[], wide = false) =>
     list.slice().reverse().map((evt, idx) => (
       <div key={idx} className="pt-2 first:pt-0 space-y-1">
@@ -112,7 +112,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
           </span>
         </div>
 
-        {/* İnsansı Diyalog */}
+        {/* Human-like Dialogue */}
         {evt.friendly_dialogue && (
           <div className={`text-ac bg-acd px-2.5 py-1 rounded border border-ac/40 flex items-start gap-1.5 font-sans italic ${wide ? 'text-sm' : 'text-xs'}`}>
             <Bot className="w-3.5 h-3.5 text-ac mt-0.5 shrink-0" />
@@ -134,7 +134,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
       </div>
     ));
 
-  // Ayrıntı görünümleri için "kim aktif düşünüyor" özeti
+  // "Who is actively thinking" summary for the detail views
   const activeStrip = (
     <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-[11px] font-mono px-3 py-2 bg-panel/60 border-b border-line/80">
       <span className="text-ink3">{t('run.lt.activeThinker', undefined, 'Aktif düşünen:')}</span>
@@ -151,9 +151,9 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
 
   return (
     <div className="bg-sunk/90 border border-line rounded-xl overflow-hidden shadow-2xl backdrop-blur-md transition-all">
-      {/* Üst Canlı Çubuk (Ticker Bar) */}
+      {/* Top Live Bar (Ticker Bar) */}
       <div className="px-4 py-2.5 bg-panel2 border-b border-line/80 flex flex-wrap items-center justify-between gap-3">
-        {/* Sol: Thinking & Ne Yapıyor Özeti */}
+        {/* Left: Thinking & What It Is Doing Summary */}
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="relative p-1.5 rounded-lg bg-acd border border-ac/30 text-ac shrink-0" title={t('run.lt.streamTitle', undefined, 'LLM düşünce akışı')}>
             <Brain className={`w-3.5 h-3.5 text-ac ${isExecuting ? 'animate-pulse' : ''}`} />
@@ -192,7 +192,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
           </div>
         </div>
 
-        {/* Sağ: İnsansı Samimi Diyalog & Genişletme Butonu */}
+        {/* Right: Human-like Friendly Dialogue & Expand Button */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden lg:flex items-center gap-1.5 px-3 py-1 bg-acd/60 border border-ac/40 rounded-lg text-ac text-xs max-w-sm truncate" title={dialogueText}>
             <MessageSquare className="w-3.5 h-3.5 text-ac shrink-0" />
@@ -219,7 +219,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
         </div>
       </div>
 
-      {/* Genişletilebilir Detaylı Canlı Terminal Akışı */}
+      {/* Expandable Detailed Live Terminal Stream */}
       {isExpanded && (
         <div 
           ref={scrollRef}
@@ -238,7 +238,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
         </div>
       )}
 
-      {/* Geniş pencere: tüm olaylar, sayfanın üstünde */}
+      {/* Wide window: all events, on top of the page */}
       {isModalOpen && createPortal(
         <div
           className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
@@ -267,7 +267,7 @@ export const LiveThinkingStream: React.FC<LiveThinkingStreamProps> = ({ events, 
             </div>
 
             {activeStrip}
-            {/* Şu anki durum özeti */}
+            {/* Current status summary */}
             <div className="px-5 py-3 border-b border-line/80 bg-panel/40 text-xs space-y-1 shrink-0">
               <div className="text-ink"><strong className="text-ac font-mono">{t('run.lt.thought', undefined, 'Düşünce:')}</strong> {thinkingText}</div>
               <div className="text-ink3 font-mono">

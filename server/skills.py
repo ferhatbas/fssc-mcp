@@ -1,10 +1,10 @@
-"""Skill kütüphanesi: ajanlara tanımlarına EK olarak verilen bilgi/yöntem rehberleri (aitmpl.com/skills · davila7/claude-code-templates).
+"""Skill library: knowledge/method guides given to agents IN ADDITION to their definitions (aitmpl.com/skills · davila7/claude-code-templates).
 
-Skill ajan değildir: kimlik, sorumluluk ve çıktı sözleşmesi FS-SC'nin kendi ajan tanımındadır; skill yalnızca "nasıl yapılır" bilgisini ekler.
-- Katalog `agents/skills/catalog.json` (seçilmiş, doğrulanmış referanslar: kimlik, kategori, rol eşlemesi, kaynak). Çekirdek varsayılanlar katalogdaki `default_roles`'tür.
-- İçerik GitHub'dan indirilip yerel önbelleğe (`history/skills_cache/`) alınır; adım istemine rol başına en çok N skill ve toplam bütçe kadar ÖZET girer.
-- Skill metni üçüncü taraf içeriğidir: istemde "tavsiye niteliğinde, görev ve kabul kriterleri önceliklidir, yeni kütüphane önerme" notuyla verilir.
-- Ayar (`agent_skills`): {enabled, roles: {ROL: [skill kimlikleri]}, max_chars}; rol için liste yoksa katalog varsayılanı kullanılır.
+A skill is not an agent: identity, responsibility and output contract are in FS-SC's own agent definition; a skill only adds "how to do it" knowledge.
+- The catalog is `agents/skills/catalog.json` (selected, verified references: id, category, role mapping, source). Core defaults are the catalog's `default_roles`.
+- Content is downloaded from GitHub into a local cache (`history/skills_cache/`); a SUMMARY goes into the step prompt, at most N skills per role and a total budget.
+- Skill text is third-party content: it is given in the prompt with the note "advisory only; the task and acceptance criteria take precedence, do not propose new libraries".
+- Setting (`agent_skills`): {enabled, roles: {ROLE: [skill ids]}, max_chars}; if there is no list for a role, the catalog default is used.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .i18n import translate as tx
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CATALOG_PATH = os.path.join(REPO_ROOT, "agents", "skills", "catalog.json")
 DEFAULT_MAX_CHARS = 5000
-PROMPT_CAP_CHARS = 6000          # ayar ne olursa olsun adım istemine en çok bu kadar skill metni girer (istemci araç yanıtı sınırı)
+PROMPT_CAP_CHARS = 6000          # regardless of the setting, at most this much skill text goes into the step prompt (client tool response limit)
 MAX_PER_ROLE = 4
 PER_SKILL_CHARS = 3000
 FETCH_TIMEOUT_S = 15.0
@@ -70,7 +70,7 @@ def settings(hub) -> Dict[str, Any]:
 
 
 def sanitize_settings(value: Any) -> Dict[str, Any]:
-    """Ayar doğrulaması: yalnızca katalogdaki kimlikler, rol başına en çok MAX_PER_ROLE, bütçe 2000-20000."""
+    """Setting validation: only ids in the catalog, at most MAX_PER_ROLE per role, budget 2000-20000."""
     known = by_id()
     v = value if isinstance(value, dict) else {}
     roles: Dict[str, List[str]] = {}
@@ -92,7 +92,7 @@ def base_role(hub, agent_id: str) -> str:
 
 
 def skills_for_role(hub, agent_id: str) -> List[str]:
-    """Rolün etkin skill kimlikleri: kullanıcı seçimi (agent_id ya da temel rol için) yoksa katalog varsayılanı (agent_id, sonra temel rol)."""
+    """The role's effective skill ids: the user's selection (for agent_id or the base role) if any, otherwise the catalog default (agent_id, then base role)."""
     st = settings(hub)
     known = by_id()
     roles = st["roles"]
@@ -110,7 +110,7 @@ def skills_for_role(hub, agent_id: str) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# İçerik: indirme + önbellek
+# Content: download + cache
 # ---------------------------------------------------------------------------
 def cache_path(skill_id: str) -> str:
     return os.path.join(cache_dir(), re.sub(r"[^A-Za-z0-9._-]", "_", skill_id) + ".md")
@@ -121,7 +121,7 @@ def cached(skill_id: str) -> bool:
 
 
 def fetch(skill_id: str, timeout: float = FETCH_TIMEOUT_S) -> bool:
-    """Skill dosyasını indirip önbelleğe yazar (çevrimdışı/hata → False; çağıran sessizce atlar)."""
+    """Downloads the skill file and writes it to the cache (offline/error -> False; the caller skips silently)."""
     sk = by_id().get(skill_id)
     if sk is None:
         return False
@@ -139,7 +139,7 @@ def fetch(skill_id: str, timeout: float = FETCH_TIMEOUT_S) -> bool:
 
 
 def prefetch(skill_ids: List[str]) -> None:
-    """Eksik skill'leri arka planda indirir (adımı bekletmez); aynı kimlik iki kez denenmez."""
+    """Downloads missing skills in the background (does not hold up the step); the same id is not tried twice."""
     todo = [i for i in skill_ids if not cached(i) and i not in _INFLIGHT]
     if not todo:
         return
@@ -162,7 +162,7 @@ def _excerpt(text: str, limit: int) -> str:
 
 
 def prompt_section(hub, agent_id: str) -> str:
-    """Adım istemine eklenecek skill bölümü (boşsa boş metin). Önbellekte olmayan skill arka planda indirilir ve bu adımda atlanır."""
+    """The skill section to add to the step prompt (empty text if none). Skills not in the cache are downloaded in the background and skipped in this step."""
     st = settings(hub)
     if not st["enabled"]:
         return ""
@@ -194,7 +194,7 @@ def prompt_section(hub, agent_id: str) -> str:
 
 
 def overview(hub) -> Dict[str, Any]:
-    """Arayüz için: katalog, rol başına etkin seçim ve önbellek durumu."""
+    """For the UI: the catalog, the effective selection per role and the cache state."""
     st = settings(hub)
     agents = getattr(hub, "agents", None) or {}
     roles = []

@@ -1,4 +1,4 @@
-"""Karar 17: Word (.docx) şartnameleri okunur; görseller kasaya girer ama okunmaz."""
+"""Decision 17: Word (.docx) specs are read; images go into the vault but are not read."""
 import io
 
 from server import doc_text as D
@@ -30,4 +30,4 @@ def test_upload_reads_word_files_into_the_notes(client, hub):
                              ("files", ("mockup.png", b"\x89PNG\r\n", "image/png"))]).json()
     notes = res["spec"]["meeting_notes"]
     assert "Kullanıcılar sisteme kayıt olup giriş yapabilmeli." in notes and res["spec"]["title"] == "Müşteri Portalı"
-    assert {f["filename"] for f in res["spec"]["files"]} == {"sartname.docx", "mockup.png"}      # görsel kasada, içeriği okunmadı
+    assert {f["filename"] for f in res["spec"]["files"]} == {"sartname.docx", "mockup.png"}      # the image is in the vault, its content was not read

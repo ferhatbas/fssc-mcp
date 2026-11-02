@@ -1,12 +1,12 @@
-"""Takılan görev çözümü: aynı işe sürekli dönmek yerine yöneticiye seçenekli (ve serbest metinli) soru açılır.
+"""Stuck-task resolution: instead of returning to the same work over and over, a question with options (and free text) is opened for the manager.
 
-Tetik: API sürücüsünün durması (çıktı kesildi / aynı hata art arda / deneme sınırı) ve sunucunun adımı FAILED yapması.
-Soru: TASK_STUCK (engelleyici; süreyle varsayılana düşmez, MCP aracıyla cevaplanamaz). Seçenekler:
-  A  Mimar işi küçük alt görevlere bölsün / yaklaşımı değiştirsin (önerilen; ARCHITECT yeniden kapsamlama adımı eklenir)
-  B  Atla: iş sonraya taşınsın (adım FAILED, sprint kapanışında taşınır)
-  C  Dur: elle müdahale edeceğim (koşu duraklı kalır)
-  Serbest metin  Mimara yönerge: sorun ve yönerge ARCHITECT'e verilir, mimar böler ya da çözüm üretir (A gibi, yönergeyle).
-Bölünen işler hemen çalışan sprinte/koşuya eklenir (bkz. `sprint_flow.apply_rescope`).
+Trigger: the API driver stopping (output cut off / the same error repeatedly / attempt limit) and the server marking the step FAILED.
+Question: TASK_STUCK (blocking; does not fall back to a default after a timeout, cannot be answered through the MCP tool). Options:
+  A  The architect splits the work into smaller subtasks / changes the approach (recommended; an ARCHITECT re-scoping step is added)
+  B  Skip: the work is carried over (step FAILED, carried over at sprint closing)
+  C  Stop: I will intervene manually (the run stays paused)
+  Free text  Instruction to the architect: the problem and the instruction are given to the ARCHITECT, who splits or produces a solution (like A, with the instruction).
+Split work is immediately added to the running sprint/run (see `sprint_flow.apply_rescope`).
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ REASONS = ("output_truncated", "same_error", "rejected", "step_failed", "fix_lim
 
 
 def reason_text(reason: str, detail: str) -> str:
-    """Sorunun insan ve mimar için açıklaması (proje dilinde)."""
+    """Explanation of the problem for the human and the architect (in the project language)."""
     if reason == "output_truncated":
         return tx("Model yanıtı token sınırında kesildi: iş tek yanıta sığmayacak kadar büyük.")
     if reason == "same_error":
@@ -37,14 +37,14 @@ def reason_text(reason: str, detail: str) -> str:
     return tx("Geçerli çıktı alınamadı: {detail}", detail=detail)
 
 
-# Önce gerçek hata başlıkları (npm error / FAIL <dosya> / ✖ / ●); kaynak kodu satırlarındaki 'new Error(' gibi geçişler sonra gelir
+# Real error headings first (npm error / FAIL <file> / ✖ / ●); matches like 'new Error(' in source code lines come later
 _ERR_START = re.compile(r"^(npm (error|ERR!)|FAIL\b|✖|●|[A-Za-z]*Error:|AssertionError|Error:)")
 _ERR_LINE = re.compile(r"error|missing|cannot|can't|failed|not found|✖|✗", re.IGNORECASE)
 
 
 def failure_detail(verification: Any, fallback: str = "", limit: int = 170) -> str:
-    """Soru metni için başarısız kontrolün GERÇEK nedeni ('lint: npm error Missing script: "lint"'); geçen kontrollerin listesi değil.
-    Başarısız sonuç yoksa `fallback` (özet) kırpılarak döner."""
+    """The REAL cause of the failed check for the question text ('lint: npm error Missing script: "lint"'); not the list of passing checks.
+        If there is no failed result, `fallback` (the summary) is returned truncated."""
     v = verification if isinstance(verification, dict) else {}
     for r in v.get("results") or []:
         if isinstance(r, dict) and r.get("status") == "FAILED":
@@ -56,7 +56,7 @@ def failure_detail(verification: Any, fallback: str = "", limit: int = 170) -> s
 
 
 def diagnose(reason: str, detail: str) -> Dict[str, str]:
-    """Genel yedek teşhis: belirli hata türlerini tanımaz (teşhisi model yapar, bkz. DiagnoseHandler). Hata çıktısı varsa 'çıktıyı oku, kök nedeni düzelt' talimatı, yoksa neden bilinmiyor."""
+    """General fallback diagnosis: does not recognize specific error types (the model does the diagnosis, see DiagnoseHandler). If there is error output, the instruction is 'read the output, fix the root cause'; otherwise the cause is unknown."""
     d = str(detail or "").strip()
     if not d:
         return {"code": "unknown", "label": tx("neden belirlenemedi"), "fix": ""}
@@ -76,11 +76,11 @@ def _failed_test_files(verification: Any) -> set:
     return names
 
 
-MAX_BLOCKED_BEFORE_ASK = 3        # bir işin kırığı bu kadar farklı işi engelleyince yöneticiye sorulur
+MAX_BLOCKED_BEFORE_ASK = 3        # when one item's breakage blocks this many different items the manager is asked
 
 
 async def note_shared_blocker(hub, run: PipelineRun, owner: StepRecord, blocked: StepRecord, files: set) -> None:
-    """Başka işin kırdığı bir test birden çok işi düşürüyorsa tek tek denemek yerine kırığı çözmeyi önerir (önce o iş, diğerleri bekler)."""
+    """If a test broken by other work is knocking down several items, suggests fixing the breakage instead of trying them one by one (that work first, the others wait)."""
     from . import meetings as M
     oi = hub.jira_issues.get(owner.issue_id) or {}
     blocks = list(dict.fromkeys([*(oi.get("blocks") or []), blocked.issue_id]))
@@ -111,8 +111,8 @@ async def apply_shared_blocker(hub, q: Dict[str, Any]) -> None:
 
 
 def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any) -> Optional[StepRecord]:
-    """Doğrulama başka işin kırdığı testte düştüyse (düşen test dosyası bu teslimin dosyalarında değil VE aynı dosya daha önce BAŞKA bir işin
-    doğrulamasında da düşmüş) o işin kaydını döner. Böyle bir hatayı bu görevin düzeltme turları çözemez; tur harcanmaz, soru açılmaz."""
+    """If verification failed on a test broken by other work (the failing test file is not among this delivery's files AND the same file also failed earlier in ANOTHER item's
+        verification), returns that item's record. This task's fix rounds cannot fix such a failure; no round is spent, no question is opened."""
     failed = _failed_test_files(verification)
     if not failed:
         return None
@@ -122,23 +122,23 @@ def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any) -> 
     for s in reversed(run.steps):
         if s is record or s.issue_id == record.issue_id:
             continue
-        # düşen test dosyasını başka bir iş teslim etmişse ya da aynı dosya başka işin doğrulamasında da düşmüşse hata o işindir
+        # if another item delivered the failing test file, or the same file also failed in another item's verification, the error belongs to that item
         theirs = {str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in (s.artifacts or [])}
         if failed & theirs or (isinstance(s.verification, dict) and failed & _failed_test_files(s.verification)):
             return s
     return None
 
 
-MAX_DIAGNOSE_PER_ISSUE = 3        # aynı iş için en çok bu kadar model teşhisi (token sınırı): sonrası kural tabanlı soru
+MAX_DIAGNOSE_PER_ISSUE = 3        # at most this many model diagnoses for the same item (token limit): afterwards a rule-based question
 FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
 DIAG_KINDS = ("fix", "split", "carry", "stop")
-MAX_RESCOPES_PER_ISSUE = 2       # aynı iş bu kadar yeniden kapsamlandıktan sonra tekrar bölünmez; koşu durur
-MAX_STUCK_ANSWERS = 3             # aynı iş için bu kadar cevaplı soru sonrası yeni soru açılmaz; koşu durur
+MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
+MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
 DEV_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DEVOPS")
 
 
 def fallback_options(reason: str, detail: str) -> Dict[str, Any]:
-    """Model teşhisi alınamazsa (şablon motoru, geçersiz çıktı) kural tabanlı teşhis ve seçenekler."""
+    """Rule-based diagnosis and options when no model diagnosis can be obtained (template engine, invalid output)."""
     d = diagnose(reason, detail)
     opts: List[Dict[str, str]] = []
     if d["fix"]:
@@ -153,7 +153,7 @@ def fallback_options(reason: str, detail: str) -> Dict[str, Any]:
 
 
 def normalize_diagnosis(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Modelin teşhis çıktısını doğrular; geçersizse ValueError (model yeniden dener, sınır dolunca kural tabanlı teşhise düşülür)."""
+    """Validates the model's diagnosis output; ValueError if invalid (the model retries, when the limit is reached it falls back to the rule-based diagnosis)."""
     diagnosis = str(payload.get("diagnosis") or "").strip()
     if len(diagnosis) < 15:
         raise ValueError(tx("`diagnosis` gerçek nedeni kanıtıyla anlatmalı (en az bir cümle)."))
@@ -191,7 +191,7 @@ def diagnosis_enabled(hub, run: PipelineRun) -> bool:
 
 
 def history_summary(hub, run: PipelineRun, issue_id: str) -> str:
-    """Bu işte şimdiye kadar ne denendi ve son hata ne: sorularda ve teşhis istemlerinde 'tekrar takıldı' gibi içeriksiz mesajlar yerine gösterilir."""
+    """What has been tried so far on this work and what the last error was: shown in questions and diagnosis prompts instead of contentless messages like 'got stuck again'."""
     from . import meetings as M
     nl = chr(10)
     lines: List[str] = []
@@ -211,7 +211,7 @@ def history_summary(hub, run: PipelineRun, issue_id: str) -> str:
 
 
 async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str, final: bool = False) -> bool:
-    """Takılan iş için model teşhis adımı ekler (soru yerine): hatanın gerçek nedenini bulur, düzeltmeyi kendisi önerir. True = adım eklendi/zaten var."""
+    """Adds a model diagnosis step for the stuck work (instead of a question): finds the real cause of the error and proposes the fix itself. True = step added/already exists."""
     from . import pipeline as P
     issue = hub.jira_issues.get(record.issue_id)
     if issue is None or record.kind not in ("task", "fix", "phase", "structure"):
@@ -221,7 +221,7 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
         return True
     if final:
         if issue.get("final_diagnosis"):
-            return False                         # bu iş için son teşhis zaten istendi: kural tabanlı soruya düşülür
+            return False                         # the latest diagnosis for this item was already requested: falls back to the rule-based question
     elif len(mine) >= MAX_DIAGNOSE_PER_ISSUE:
         return False
     try:
@@ -243,8 +243,8 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
 
 
 async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payload: Dict[str, Any]) -> None:
-    """Teşhis geldi: önerilen düzeltme bu nedenle ilk kez deneniyorsa SORMADAN uygulanır; aynı düzeltme daha önce denendiyse ya da öneri bir karar gerektiriyorsa
-    modelin 3-4 seçeneğiyle yöneticiye sorulur."""
+    """Diagnosis received: if the proposed fix is being tried for the first time for this cause it is applied WITHOUT asking; if the same fix was tried before or the proposal needs a decision,
+        the manager is asked with the model's 3-4 options."""
     import hashlib
     from . import meetings as M
     issue_id = diag_record.issue_id
@@ -279,26 +279,26 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
 
 
 async def pause_repeat(hub, run: PipelineRun, issue_id: str, why: str) -> None:
-    """Aynı işe tekrar tekrar dönülmesin: koşuyu duraklatır, nedeni denetim izine ve panoya yazar (yönetici elle karar verir)."""
+    """Do not return to the same work again and again: pauses the run, writes the cause to the audit trail and the dashboard (the manager decides manually)."""
     if not run.paused:
         run.paused, run.pause_reason = True, "stuck-repeat"
         await hub.broadcast({"type": "RUN_PAUSED", "run_id": run.run_id, "reason": "stuck-repeat"})
     await hub.record_task_audit(issue_id, "SYSTEM", "STUCK_REPEAT", notes=why[:280])
     from . import conflict as CF
-    await CF.raise_repeat_pause(hub, run, issue_id, why)          # çakışma kuralı: sessizce durma, nasıl devam edileceğini sor
+    await CF.raise_repeat_pause(hub, run, issue_id, why)          # conflict rule: do not stop silently, ask how to proceed
     from . import pipeline as P
     await P.publish_run(hub, run)
 
 
 async def _manager_fix(hub, run: PipelineRun, record: Optional[StepRecord], issue_id: str, text: str, q: Dict[str, Any], force_role: Optional[str] = None) -> None:
-    """Yönetici yönergesiyle aynı işe bir düzeltme adımı ekler (geliştirici rolü); yönerge 'Yönetici notları' olarak adıma teslim edilir."""
+    """Adds a fix step for the same work with the manager's instruction (developer role); the instruction is delivered to the step as 'Manager notes'."""
     from . import pipeline as P
     last_fix = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.kind == "fix" and s.role in DEV_ROLES), None)
     role = last_fix.role if last_fix is not None else "BACKEND_DEV"
     if str((hub.jira_issues.get(issue_id) or {}).get("work_type") or "") == "DESIGN":
-        role = "DESIGNER"                       # tasarım işinin düzeltmesi geliştiriciye gitmez
+        role = "DESIGNER"                       # a design item's fix does not go to the developer
     if force_role in FIX_ROLES:
-        role = force_role                       # model teşhisi rolü belirlediyse o kullanılır
+        role = force_role                       # if the model diagnosis determined a role, that is used
     base = record if record is not None else last_fix
     if base is None:
         return
@@ -321,17 +321,17 @@ def _step_of(run: PipelineRun, order: int, issue_id: str) -> Optional[StepRecord
 
 
 async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str) -> Optional[Dict[str, Any]]:
-    """Takılan adım için seçenekli soru açar (aynı adım için açık soru varsa yenisini açmaz)."""
+    """Opens a question with options for the stuck step (does not open a new one if an open question exists for the same step)."""
     from . import meetings as M
     answered = sum(1 for x in M.all_questions(hub) if x.get("category") == CATEGORY and x.get("status") == "ANSWERED"
                    and (x.get("action") or {}).get("issue_id") == record.issue_id)
     if answered >= MAX_STUCK_ANSWERS:
         if diagnosis_enabled(hub, run) and record.kind in ("task", "fix", "phase", "structure") and await schedule_diagnosis(hub, run, record, reason, detail, final=True):
-            return None                          # soru hakkı bitti: önce model son teşhisi yapar; nedenleri ve önerileriyle yöneticiye sorulur
+            return None                          # question allowance exhausted: the model makes the final diagnosis first; the manager is asked with its causes and proposals
         await pause_repeat(hub, run, record.issue_id, tx("Bu iş için {n} takılma sorusu cevaplandı ve iş hâlâ takılıyor; yeni soru açılmadı, koşu durduruldu.", n=answered))
         return None
     if diagnosis_enabled(hub, run) and await schedule_diagnosis(hub, run, record, reason, detail):
-        return None                              # soru yerine model teşhisi: düzeltmeyi kendisi önerir ve ilk denemede uygular
+        return None                              # model diagnosis instead of a question: proposes the fix itself and applies it on the first attempt
     issue = hub.jira_issues.get(record.issue_id) or {}
     title = (record.title or issue.get("title") or record.issue_id)[:100]
     why = reason_text(reason, str(detail or "")[:200])
@@ -340,10 +340,10 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
         {"key": "B", "label": tx("Atla: iş sonraya taşınsın (adım FAILED, sprint kapanışında taşınır)")},
         {"key": "C", "label": tx("Dur: elle müdahale edeceğim (koşu duraklı kalır)")},
     ]
-    splittable = reason == "output_truncated"          # bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse işe yarar; doğrulama/ortam hatası bölünce de tekrarlar
+    splittable = reason == "output_truncated"          # splitting only helps if the work is too big for a single response; a verification/environment error repeats after splitting too
     diag = diagnose(reason, detail) if not splittable else {"code": "truncated", "label": "", "fix": ""}
     if not splittable and diag["fix"]:
-        # Teşhis var: A = bu nedene özgü somut düzeltme adımı (geliştirici/tasarımcı), bölme değil
+        # Diagnosis present: A = a concrete fix step specific to this cause (developer/designer), not a split
         opts[0]["label"] = tx("Düzeltme adımı aç: {fix}", fix=diag["fix"][:170])
     elif not splittable:
         opts[0]["label"] = tx("Mimar işi bölsün ya da yaklaşımı değiştirsin (yalnızca iş çok büyükse işe yarar; bu hata bölmekle geçmeyebilir)")
@@ -353,7 +353,7 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
     if diag["code"] not in ("truncated", "unknown", "generic"):
         text += " " + tx("Teşhis: {label}.", label=diag["label"])
     if record.kind == "rescope":
-        # Yeniden kapsamlama adımı da sonuç vermedi: "yeniden böl" seçeneği sunulmaz (böl-yeniden-böl döngüsü); önerilen güvenli seçenek taşımaktır
+        # The re-scoping step also produced no result: the "re-split" option is not offered (split-and-re-split loop); the recommended safe option is carrying over
         opts, recommended = opts[1:], "B"
         text = tx("Adım #{n} takıldı: «{title}». Yeniden kapsamlama da sonuç vermedi. {why} Nasıl ilerleyelim? (Kendi yönergenizi 'Diğer' ile yazabilirsiniz; geliştiriciye düzeltme adımı olur.)", n=record.order, title=title, why=why)
     q = await M.open_system_question(
@@ -371,13 +371,13 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
 
 
 async def apply(hub, q: Dict[str, Any]) -> None:
-    """TASK_STUCK cevabı: A / serbest metin → yeniden kapsamlama (hemen), B → atla, C → dur. A, B ve serbest metinden sonra koşu sürdürülür."""
+    """TASK_STUCK answer: A / free text → re-scoping (immediately), B → skip, C → stop. After A, B and free text the run is resumed."""
     from . import pipeline as P
     from . import sprint_flow as SPF
     act = q.get("action") or {}
     key = str(q.get("answer") or "")
     spec = (act.get("llm_options") or {}).get(key)
-    if spec:                                           # modelin teşhis seçeneği: türüne göre eski A/B/C akışlarına çevrilir
+    if spec:                                           # the model's diagnosis option: converted into the old A/B/C flows according to its type
         kind = spec.get("kind")
         if kind == "stop":
             return
@@ -398,16 +398,16 @@ async def apply(hub, q: Dict[str, Any]) -> None:
     opt = next((o for o in q.get("options", []) if o["key"] == key), {})
     manager_text = str(opt.get("label") or "") if opt.get("custom") else ""
 
-    # Takılan adım hâlâ açıksa FAILED yapılır (yer tutucu üretilmez); imleç sonraki adıma geçer
+    # If the stuck step is still open it is marked FAILED (no placeholder is produced); the cursor moves to the next step
     if record is not None and record.status in ("PENDING", "ACTIVE", "WAITING_APPROVAL") and run.current_step is record:
         await P.fail_step_without_output(hub, run, record, [str(act.get("detail") or act.get("reason") or "stuck")])
 
     rescopes = sum(1 for s in run.steps if s.kind == "rescope" and s.issue_id == issue_id and s.status in ("DONE", "FAILED"))
     remedy = str(act.get("remedy") or "") if key == "A" else ""
     if remedy and not run.is_terminal:
-        await _manager_fix(hub, run, record, issue_id, remedy, q, force_role=str(act.get("remedy_role") or "") or None)          # teşhise özgü somut düzeltme adımı (bölme değil)
+        await _manager_fix(hub, run, record, issue_id, remedy, q, force_role=str(act.get("remedy_role") or "") or None)          # concrete fix step specific to the diagnosis (not a split)
     elif manager_text and act.get("reason") in ("fix_limit", "same_error") and not run.is_terminal:
-        # Yönetici somut bir düzeltme yazdı (ör. "lint betiğini geri ekle"): mimara bölme değil, geliştiriciye doğrudan düzeltme adımı + yönerge notu
+        # The manager wrote a concrete fix (e.g. "add the lint script back"): a direct fix step + instruction note to the developer, not a split to the architect
         await _manager_fix(hub, run, record, issue_id, manager_text, q)
     elif key != "B" and not run.is_terminal and rescopes >= MAX_RESCOPES_PER_ISSUE:
         await pause_repeat(hub, run, issue_id, tx("Bu iş {n} kez yeniden kapsamlandı ve hâlâ takılıyor; aynı adımı tekrarlamak yerine koşu durduruldu.", n=rescopes))
@@ -424,11 +424,11 @@ async def apply(hub, q: Dict[str, Any]) -> None:
             cur = run.current_step
             if cur is not None and cur.status in ("ACTIVE", "WAITING_APPROVAL"):
                 run.insert_after_cursor([rec])
-            else:                                  # imleç henüz başlamamış sıradaki adımda: mimar kapsamlaması ondan ÖNCE çalışır
+            else:                                  # the cursor is on the next not-yet-started step: the architect re-scoping runs BEFORE it
                 run.steps.insert(min(run.cursor, len(run.steps)), rec)
             await P.publish_run(hub, run)
 
-    # Yönetici bu takılmaya karar verdi: art arda başarısızlık ya da ilerleme yok yüzünden BLOCKED sprint, sınırı artırmaya gerek kalmadan sürdürülür
+    # The manager decided on this stuck state: a sprint BLOCKED because of consecutive failures or no progress is resumed without having to raise the limit
     n = int((record.sprint if record is not None else 0) or 0)
     sp = None
     if n:
@@ -439,13 +439,13 @@ async def apply(hub, q: Dict[str, Any]) -> None:
         try:
             from . import driver as DRV
             await DRV.unblock_sprint(hub, n)
-        except ValueError as e:     # token/süre/adım bütçesi gerçekten dolmuşsa engel kalır; yönetici bütçeyi bilerek artırmalı
+        except ValueError as e:     # if the token/time/step budget is truly exhausted the block remains; the manager must raise the budget deliberately
             log.warning("stuck: sprint %s engeli kalkmadı: %s", n, e)
 
-    # Koşu sürdürülür (API sürücüsü açıksa yeniden başlar); sürdürülemiyorsa panodan elle sürdürülür
+    # The run is resumed (restarts if the API driver is on); if it cannot be resumed it is resumed manually from the dashboard
     if (run.paused and run.pause_reason != "stuck-repeat") or run.status == "ABANDONED":
         try:
             from .engine.api import LocalRunsApi
             await LocalRunsApi(hub).resume_run(run.run_id)
-        except Exception as e:      # noqa: BLE001 - sürdürme başarısızsa koşu duraklı kalır, soru yine de cevaplanmış sayılır
+        except Exception as e:      # noqa: BLE001 - if resuming fails the run stays paused, the question still counts as answered
             log.warning("stuck: koşu sürdürülemedi (%s): %s", run.run_id, e)

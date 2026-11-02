@@ -1,5 +1,5 @@
 """
-Ajan zaman çizelgesi: JSONL olay deposu ve /api/agents/{id}/timeline ucu.
+Agent timeline: JSONL event store and the /api/agents/{id}/timeline endpoint.
 """
 
 import json
@@ -14,10 +14,10 @@ def test_event_store_append_and_query(tmp_project):
                                    "to_agent": "ARCHITECT", "action": "X", "timestamp": f"2026-09-17T10:0{i}:00+00:00"})
     assert os.path.isfile(events_path(tmp_project))
     pm = query_events(tmp_project, "PM")
-    assert [e["id"] for e in pm] == ["evt-000004", "evt-000002", "evt-000000"]  # yeniden eskiye
+    assert [e["id"] for e in pm] == ["evt-000004", "evt-000002", "evt-000000"]  # newest to oldest
     arch = query_events(tmp_project, "ARCHITECT", since="2026-09-17T10:03:00+00:00")
     assert {e["id"] for e in arch} == {"evt-000003", "evt-000004"}
-    # fallback (bellek) ile tekilleştirme
+    # de-duplication with the fallback (memory)
     merged = query_events(tmp_project, "PM", fallback=[{"id": "evt-000004"}, {"id": "evt-000099", "from_agent": "PM", "to_agent": "QA", "timestamp": "2026-09-17T11:00:00+00:00"}])
     assert [e["id"] for e in merged][:2] == ["evt-000099", "evt-000004"]
     summary = summarize_interactions("PM", merged)
@@ -40,7 +40,7 @@ async def test_record_event_writes_jsonl_and_timeline_endpoint(client, hub, tmp_
     body = res.json()
     assert body["agent_id"] == "PM"
     actions = [e["action"] for e in body["events"]]
-    assert actions == ["DELIBERATION_SPEECH", "DISPATCH_CONTRACT", "TASK_DISPATCH"]  # QA→BACKEND_DEV dahil değil
+    assert actions == ["DELIBERATION_SPEECH", "DISPATCH_CONTRACT", "TASK_DISPATCH"]  # QA→BACKEND_DEV not included
     assert body["audits"][0]["action"] == "USER_NOTE" and body["audits"][0]["issue_id"] == "JIRA-1"
     assert len(body["deliberation"]) == 1
     assert body["interactions"]["ARCHITECT"] == {"sent": 1, "received": 1, "last_at": body["interactions"]["ARCHITECT"]["last_at"], "last_action": "DISPATCH_CONTRACT"}

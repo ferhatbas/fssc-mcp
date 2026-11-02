@@ -1,16 +1,13 @@
 import { useEffect, useState } from 'react';
 
-/**
- * localStorage'a yazılan küçük UI tercihleri (aktif sekme, görünüm segmenti, accent).
- * Depolama erişimi kısıtlıysa (gizli pencere vb.) sessizce bellek içi çalışır.
- */
+/**\n * Small UI preferences written to localStorage (active tab, view segment, accent).\n * If storage access is restricted (private window etc.) it silently works in memory only.\n */
 export function usePersistedState<T extends string>(key: string, initial: T, allowed?: readonly T[]) {
   const [value, setValue] = useState<T>(() => {
     try {
       const raw = localStorage.getItem(key);
       if (raw !== null && (!allowed || (allowed as readonly string[]).includes(raw))) return raw as T;
     } catch {
-      /* depolama yok */
+      /* no storage */
     }
     return initial;
   });
@@ -19,7 +16,7 @@ export function usePersistedState<T extends string>(key: string, initial: T, all
     try {
       localStorage.setItem(key, value);
     } catch {
-      /* depolama yok */
+      /* no storage */
     }
   }, [key, value]);
 

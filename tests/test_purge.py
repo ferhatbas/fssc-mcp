@@ -1,4 +1,4 @@
-"""Proje silme (iki adımlı onay): kapsamlar, ad onayı, korumalar."""
+"""Project deletion (two-step confirmation): scopes, name confirmation, protections."""
 import os
 
 from server import purge as P
@@ -17,7 +17,7 @@ def test_purge_requires_exact_name_and_valid_scope(client, tmp_path):
     pid, d = _add(client, tmp_path, "alpha")
     assert client.post(f"/api/projects/{pid}/purge", json={"scope": "data", "confirm_name": "yanlis"}).status_code == 400
     assert client.post(f"/api/projects/{pid}/purge", json={"scope": "all", "confirm_name": "alpha"}).status_code == 400
-    assert (d / ".fs-workspace").is_dir()                       # reddedilince hiçbir şey silinmedi
+    assert (d / ".fs-workspace").is_dir()                       # once rejected nothing was deleted
 
 
 def test_purge_data_keeps_code_and_removes_project(client, tmp_path):

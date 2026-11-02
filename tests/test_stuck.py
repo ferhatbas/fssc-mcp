@@ -180,7 +180,7 @@ async def test_same_work_is_not_rescoped_more_than_twice_and_the_run_pauses(hub,
     q = await ST.raise_question(hub, run, rec, "output_truncated", "")
     await M.answer_question(hub, q["id"], "A")
     assert run.paused and run.pause_reason == "stuck-repeat"
-    assert not [s for s in run.steps if s.kind == "rescope" and s.status == "PENDING"]            # yeni kapsamlama eklenmedi
+    assert not [s for s in run.steps if s.kind == "rescope" and s.status == "PENDING"]            # no new rescope was added
 
 
 async def test_no_new_question_for_work_with_many_answers_and_the_run_pauses(hub, tmp_project):
@@ -304,7 +304,7 @@ async def test_recommended_fix_is_applied_without_asking_the_first_time_and_aske
     await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
     diag = next(s for s in run.steps if s.kind == "diagnose")
     await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)
-    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # ilk deneme: sormadan
+    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # first attempt: without asking
     await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                           # same fix again: the manager is asked with 3-4 options
     q = next(x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK")
     assert [o["key"] for o in q["options"]] == ["A", "B", "C"] and q["recommended"] == "A" and "lint" in q["text"]
@@ -365,7 +365,7 @@ async def test_three_tasks_failing_on_the_same_test_open_a_shared_blocker_questi
     qs = [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "shared_blocker"]
     assert len(qs) == 1 and "qa_regression.test.js" in qs[0]["text"] and qs[0]["recommended"] == "A" and "JIRA-63" in qs[0]["rationale"]
     await ST.note_shared_blocker(hub, run, owner, ST.StepRecord(order=66, issue_id="JIRA-66", role="BACKEND_DEV", kind="task", sprint=1), {"qa_regression.test.js"})
-    assert len([x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "shared_blocker"]) == 1      # tekrar sorulmaz
+    assert len([x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "shared_blocker"]) == 1      # not asked again
     n_fix = len([s for s in run.steps if s.kind == "fix"])
     await M.answer_question(hub, qs[0]["id"], "A")
     assert len([s for s in run.steps if s.kind == "fix" and s.issue_id == "JIRA-61"]) >= 1 and len([s for s in run.steps if s.kind == "fix"]) == n_fix + 1

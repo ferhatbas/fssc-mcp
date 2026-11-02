@@ -1,6 +1,6 @@
-"""Kalite kapıları (F6, belge §6.3 PO/ARCHITECT, §7.3, §7.7): kriter bazında kabul ve kanıt, mimar gözden geçirme bulguları, sprint kapanış DoD raporu.
+"""Quality gates (F6, document §6.3 PO/ARCHITECT, §7.3, §7.7): acceptance and evidence per criterion, architect review findings, sprint closing DoD report.
 
-Hepsi `autonomy.strict_dod` açıkken çalışır (L2 ve L3 ön ayarları açar); kapalıyken mevcut davranış aynen kalır.
+All of them run when `autonomy.strict_dod` is on (the L2 and L3 presets turn it on); when off, existing behavior stays unchanged.
 """
 from __future__ import annotations
 
@@ -29,10 +29,10 @@ def strict(hub) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Kabul kriteri kapsamı ve kanıtı
+# Acceptance-criteria coverage and evidence
 # ---------------------------------------------------------------------------
 def sprint_acs(hub, n: int) -> List[str]:
-    """Sprintin tamamlanan işlerinin kapsadığı kabul kriterleri (PO bunların her biri için karar verir)."""
+    """The acceptance criteria covered by the sprint's completed work (the PO decides on each of them)."""
     sp = SP.get_sprint(hub, n) or {}
     out: List[str] = []
     for iid in sp.get("committed_issue_ids", []):
@@ -46,7 +46,7 @@ def sprint_acs(hub, n: int) -> List[str]:
 
 
 def evidence_for(hub, n: int, project_dir: str, last_verification_ok: bool = True) -> Dict[str, Dict[str, Any]]:
-    """AC → kanıt: test dosyalarında anılan kimlikler (proje testleri geçtiyse) ve geçen E2E senaryoları. Kanıtsız kriter kabul edilemez (§6.3 PO)."""
+    """AC → evidence: ids mentioned in test files (if the project tests passed) and passing E2E scenarios. A criterion without evidence cannot be accepted (§6.3 PO)."""
     from . import testing as TST
     files = G.ac_evidence(project_dir)
     e2e = (SP.ensure_state(hub).get("e2e_evidence") or {}).get(str(n), {})
@@ -55,13 +55,13 @@ def evidence_for(hub, n: int, project_dir: str, last_verification_ok: bool = Tru
     for ac in set(files) | set(e2e) | case_acs:
         tests = files.get(ac, []) if last_verification_ok else []
         passed = (e2e.get(ac) or {}).get("passed", [])
-        cases = TST.passing_cases_for(hub, ac)                       # G7: son sonucu PASS olan test case'ler de kanıttır
+        cases = TST.passing_cases_for(hub, ac)                       # G7: test cases whose latest result is PASS are evidence too
         ev[ac] = {"tests": tests, "e2e": passed, "cases": cases, "ok": bool(tests or passed or cases)}
     return ev
 
 
 # ---------------------------------------------------------------------------
-# UAT belgesi: sunucu kararı geçerlidir (saha: PO belgesi "APPROVED, tüm kriterler Kabul" yazarken sunucu 24/24 kriteri kanıtsız reddetmişti)
+# UAT document: the server's verdict prevails (field: the PO document said "APPROVED, all criteria Accepted" while the server rejected 24/24 criteria for lack of evidence)
 # ---------------------------------------------------------------------------
 UAT_BEGIN, UAT_END = "<!-- fssc:uat-verdict:begin -->", "<!-- fssc:uat-verdict:end -->"
 _UAT_BLOCK_RX = re.compile(re.escape(UAT_BEGIN) + r".*?" + re.escape(UAT_END) + r"\n*", re.DOTALL)
@@ -69,7 +69,7 @@ _UAT_DECISION_RX = re.compile(r"(?im)^(\s*(?:[-*]\s*)?(?:\*\*)?\s*(?:Karar|Decis
 
 
 def render_uat_verdict(n: int, required: List[str], acs: Dict[str, Any], ev: Dict[str, Dict[str, Any]]) -> str:
-    """Sunucunun kriter denetimi: kriter, karar, kanıt (test dosyası / E2E / case) ya da ret gerekçesi."""
+    """The server's criterion check: criterion, verdict, evidence (test file / E2E / case) or rejection reason."""
     rows = []
     accepted = 0
     for ac in required:
@@ -94,7 +94,7 @@ def render_uat_verdict(n: int, required: List[str], acs: Dict[str, Any], ev: Dic
 
 
 def sync_uat_document(hub, project_dir: str, n: int, required: List[str], acs: Dict[str, Any], ev: Dict[str, Dict[str, Any]], rejected: int) -> Optional[str]:
-    """PO'nun UAT belgesine sunucu denetimi bölümünü yazar/günceller (belge yoksa dokunmaz); ret varsa belgedeki "Karar: APPROVED" satırını düzeltir."""
+    """Writes/updates the server-check section in the PO's UAT document (does nothing if there is no document); if there is a rejection it fixes the "Decision: APPROVED" line in the document."""
     try:
         from .paths import hub_docs_path
         rel = hub_docs_path(hub, "uat/acceptance_criteria.md", project_dir)
@@ -108,7 +108,7 @@ def sync_uat_document(hub, project_dir: str, n: int, required: List[str], acs: D
             text = _UAT_DECISION_RX.sub(lambda m: m.group(1) + tx("REJECTED (sunucu kanıt denetimi: {rejected} kriter kanıtsız/reddedildi; PO'nun ilk kararı geçersiz)", rejected=rejected), text)
         block = render_uat_verdict(n, required, acs, ev)
         lines = text.splitlines(keepends=True)
-        at = next((i + 1 for i, ln in enumerate(lines) if ln.startswith("# ")), 0)          # ilk başlıktan hemen sonra
+        at = next((i + 1 for i, ln in enumerate(lines) if ln.startswith("# ")), 0)          # right after the first heading
         text = "".join(lines[:at]) + ("\n" if at else "") + block + "".join(lines[at:])
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
@@ -118,11 +118,11 @@ def sync_uat_document(hub, project_dir: str, n: int, required: List[str], acs: D
 
 
 # ---------------------------------------------------------------------------
-# PO: kriter bazında karar (§6.3)
+# PO: per-criterion verdict (§6.3)
 # ---------------------------------------------------------------------------
 async def apply_po_criteria(hub, run, record, payload: Dict[str, Any], result, project_dir: str, create_tasks) -> Dict[str, Any]:
-    """PO'nun `criteria[]` kararlarını sunucu kanıtıyla denetler. Kanıtsız ya da kararsız kriter REDDEDİLİR; reddedilenler iyileştirme maddesi olur.
-    `create_tasks(tasks)`: pipeline'ın görev oluşturucusu. Sonuç `result` üzerinde UAT_REJECTED'a çevrilir."""
+    """Checks the PO's `criteria[]` verdicts against the server's evidence. A criterion without evidence or without a verdict is REJECTED; the rejected ones become improvement items.
+        `create_tasks(tasks)`: the pipeline's task creator. The result is converted to UAT_REJECTED on `result`."""
     n = int(record.sprint or 0)
     required = sprint_acs(hub, n)
     last = next((s for s in reversed(run.steps) if s.sprint == n and s.verification), None)
@@ -162,7 +162,7 @@ async def apply_po_criteria(hub, run, record, payload: Dict[str, Any], result, p
                           "description": (f"{r['ac']} — {text}\n" if text else "") + r["reason"],
                           "acceptance_criteria": [(f"{r['ac']}: {text} — " if text else f"{r['ac']} ") + tx("PO tarafından kanıtla kabul edilir")], "ac_refs": [r["ac"]],
                           "story_ref": story["id"] if story else "", "depends_on": [], "files_hint": []})
-        # Kanıtsız kriterler (yalnızca test eksik) ekip gibi gruplanır: kriter başına değil, `ac_test_batch` kriter başına tek QA görevi
+        # Criteria without evidence (only the test missing) are grouped like a team: not per criterion, `ac_test_batch` makes a single QA task per criterion
         for k in range(0, len(no_ev), batch):
             grp = no_ev[k:k + batch]
             acs_ = [g["ac"] for g in grp]
@@ -189,7 +189,7 @@ async def apply_po_criteria(hub, run, record, payload: Dict[str, Any], result, p
 
 
 # ---------------------------------------------------------------------------
-# ARCHITECT gözden geçirmesi: bulgular iş maddesi olur (§7.3)
+# ARCHITECT review: findings become work items (§7.3)
 # ---------------------------------------------------------------------------
 def normalize_findings(raw: Any, roles: Optional[set] = None) -> List[Dict[str, Any]]:
     out = []
@@ -224,8 +224,8 @@ ARCH_MISSING = N_("ARCHITECT kod ve mimari gözden geçirmesi yapılmadı")
 
 
 async def settle_blocked_sprint(hub, sp: Dict[str, Any]) -> bool:
-    """Sıkı DoD kapanışında yalnızca mimar gözden geçirmesi eksik olduğu için BLOCKED (PRECONDITION_LOST) kalan sprint, gözden geçirme bitince kapanır.
-    Başka eksik kalıyorsa engel nedeni güncellenir. `current_sprint` değişmez (eski sprint kapanırken güncel sprint geriye dönmesin)."""
+    """A sprint left BLOCKED (PRECONDITION_LOST) at strict-DoD closing only because the architect review was missing closes once the review is done.
+        If something else is still missing the blocking reason is updated. `current_sprint` does not change (so the current sprint doesn't go backwards when an old sprint closes)."""
     blocked = sp.get("blocked") or {}
     if sp.get("status") != "BLOCKED" or blocked.get("reason") != "PRECONDITION_LOST":
         return False
@@ -249,14 +249,14 @@ async def settle_blocked_sprint(hub, sp: Dict[str, Any]) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Sprint kapanışı: DoD raporu (§7.7)
+# Sprint closing: DoD report (§7.7)
 # ---------------------------------------------------------------------------
 def _sprint_artifacts(run, n: int) -> List[str]:
     return [a for s in run.steps if s.sprint == n for a in (s.artifacts or [])]
 
 
 async def close_report(hub, run, sp: Dict[str, Any], project_dir: str, create_tasks) -> Dict[str, Any]:
-    """Kapanış koşulları: E2E geçti ya da hata maddesi açıldı; DevOps değiştiyse konteyner build; PO her kriter için karar verdi; mimar gözden geçirmesi; retro."""
+    """Closing conditions: E2E passed or a bug item was opened; container build if DevOps changed; the PO decided on every criterion; architect review; retro."""
     n = sp["sprint_number"]
     rep: Dict[str, Any] = {"strict": True, "checked_at": _iso()}
     bugs: List[Dict[str, Any]] = []
@@ -264,7 +264,7 @@ async def close_report(hub, run, sp: Dict[str, Any], project_dir: str, create_ta
     last_e2e = hub.playwright_reports[0] if hub.playwright_reports else None
     scen_fail = [ac for ac, v in ((SP.ensure_state(hub).get("e2e_evidence") or {}).get(str(n), {})).items() if v.get("failed")]
     if last_e2e and (last_e2e.get("status") == "FAILED" or scen_fail):
-        config_issue = last_e2e.get("verdict") in ("APP_NOT_CONFIGURED", "APP_START_FAILED", "CLIENT_NOT_CONFIGURED")     # kod hatası değil: çalıştırma komutu/sağlık adresi eksik ya da uygulama kalkmadı
+        config_issue = last_e2e.get("verdict") in ("APP_NOT_CONFIGURED", "APP_START_FAILED", "CLIENT_NOT_CONFIGURED")     # not a code defect: the run command/health address is missing or the application did not start
         bugs.append({"task_key": "E2E",
                      "title": (tx("E2E için uygulama çalıştırma ayarı eksik/hatalı (sprint {n}): {verdict}", n=n, verdict=last_e2e.get('verdict')) if config_issue
                                else tx("E2E kaldı (sprint {n}): {verdict}", n=n, verdict=last_e2e.get('verdict') or tx('senaryo hatası')))[:160],
@@ -277,7 +277,7 @@ async def close_report(hub, run, sp: Dict[str, Any], project_dir: str, create_ta
     else:
         rep["e2e"] = {"status": (last_e2e or {}).get("status", "YOK"), "bug_opened": False}
 
-    # Demo kapısı: sprint kapanışında önizleme ortamı tanımlı olmalı (yönetici o ana kadarki uygulamayı elle deneyebilsin); yoksa DevOps'a iş açılır
+    # Demo gate: a preview environment must be defined at sprint closing (so the manager can try the app built so far by hand); otherwise a DevOps item is opened
     from . import preview as PV
     pv_cfg, _src = PV.config(hub)
     pv = PV.devops_task_spec()
@@ -300,7 +300,7 @@ async def close_report(hub, run, sp: Dict[str, Any], project_dir: str, create_ta
     required = sprint_acs(hub, n)
     po = (SP.ensure_state(hub).get("po_decisions") or {}).get(str(n))
     rep["po"] = {"required": required, "decided": bool(po) or not required}
-    from . import testing as TST                      # G7: regresyon kümesi geçti; geçen case'ler bir sonraki sprint için kümeye girer
+    from . import testing as TST                      # G7: the regression set passed; the passing cases enter the set for the next sprint
     gate = TST.regression_gate(hub)
     rep["tests"] = {"coverage_pct": TST.matrix(hub, project_dir)["coverage_pct"], "regression": gate, "promoted": TST.promote_regression(hub)}
     TST.write_plan(hub, n)

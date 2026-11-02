@@ -1,4 +1,4 @@
-"""DESIGNER çekirdek ajan: varsayılan gelir, frontend'den önce tasarım görevi açılır, tasarım yönetici onayı olmadan geçmez, frontend onaylı tasarıma uyar."""
+"""DESIGNER core agent: comes by default, a design task is opened before frontend, design does not pass without manager approval, frontend follows the approved design."""
 import os
 
 from server import sprint_flow as SPF
@@ -8,19 +8,19 @@ from server.runs import PipelineRun, StepRecord
 from server.steps.tasks import TaskHandler, normalize_backlog
 
 
-def test_designer_cekirdek_ajan_olarak_varsayilan_gelir():
+def test_designer_comes_by_default_as_a_core_agent():
     ids = [a["id"] for a in DEFAULT_AGENTS]
     assert "DESIGNER" in ids and ids.index("DESIGNER") == ids.index("FRONTEND_DEV") + 1
 
 
-def test_backlog_designer_rolunu_ve_design_is_turunu_tanir():
+def test_backlog_recognizes_the_designer_role_and_the_design_work_type():
     t = normalize_backlog([{"id": "T-1", "title": "Tasarım sistemi", "role": "ui_designer", "work_type": "design"},
                            {"id": "T-2", "title": "Giriş ekranı", "role": "FRONTEND_DEV", "depends_on": ["T-1"]}])
     assert t[0]["role"] == "DESIGNER" and t[0]["work_type"] == "DESIGN" and t[1]["depends_on"] == ["T-1"]
     assert normalize_backlog([{"title": "x", "work_type": "DESIGN"}])[0]["role"] == "DESIGNER"
 
 
-async def test_arayuz_isi_varken_tasarim_gorevi_acilir_ve_frontend_ona_baglanir(hub, tmp_project):
+async def test_design_task_is_opened_when_there_is_ui_work_and_frontend_depends_on_it(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}, "design_first": True})
     await hub.update_jira_issue("JIRA-30", {"order": 30, "title": "Giriş ekranı", "kind": "task", "issue_type": "TASK", "status": "BACKLOG", "assignee": "FRONTEND_DEV", "work_type": "FEATURE"})
     out = await SPF.ensure_design_task(hub)
@@ -28,10 +28,10 @@ async def test_arayuz_isi_varken_tasarim_gorevi_acilir_ve_frontend_ona_baglanir(
     d = hub.jira_issues[out["issue_id"]]
     assert d["assignee"] == "DESIGNER" and d["work_type"] == "DESIGN" and d["priority"] == "P0"
     assert out["issue_id"] in hub.jira_issues["JIRA-30"]["depends_on"]
-    assert await SPF.ensure_design_task(hub) is None                       # ikinci kez açılmaz
+    assert await SPF.ensure_design_task(hub) is None                       # not opened a second time
 
 
-async def test_tasarim_dosyasi_ya_da_ayar_kapaliysa_gorev_acilmaz(hub, tmp_project):
+async def test_no_task_when_design_file_exists_or_setting_is_off(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}, "design_first": True})
     await hub.update_jira_issue("JIRA-30", {"order": 30, "title": "Ekran", "kind": "task", "issue_type": "TASK", "status": "BACKLOG", "assignee": "FRONTEND_DEV", "work_type": "FEATURE"})
     os.makedirs(os.path.join(tmp_project, "docs", "design"), exist_ok=True)
@@ -45,7 +45,7 @@ async def test_tasarim_dosyasi_ya_da_ayar_kapaliysa_gorev_acilmaz(hub, tmp_proje
     assert await SPF.ensure_design_task(hub) is None
 
 
-async def test_tasarim_adimi_otomatik_kipte_de_onay_bekler_sablon_kuru_kosuda_degil(hub, tmp_project):
+async def test_design_step_waits_for_approval_even_in_auto_mode_but_not_in_template_dry_run(hub, tmp_project):
     issue = {"id": "JIRA-9", "order": 9, "title": "Tasarım", "assignee": "DESIGNER", "work_type": "DESIGN", "task_key": "T-01"}
     h = TaskHandler(9, issue)
     assert h.ui_design and h.force_approval and not h.verify_after and h.next_agent_id == "FRONTEND_DEV"
@@ -64,7 +64,7 @@ async def test_tasarim_adimi_otomatik_kipte_de_onay_bekler_sablon_kuru_kosuda_de
     assert should_wait(hub, run, normal, R()) == "SKIP"
 
 
-def test_frontend_onayli_tasarim_referansi_alir(tmp_path):
+def test_frontend_receives_the_approved_design_reference(tmp_path):
     from types import SimpleNamespace
     d = tmp_path / "docs" / "design"
     (d / "screens").mkdir(parents=True)
@@ -78,7 +78,7 @@ def test_frontend_onayli_tasarim_referansi_alir(tmp_path):
     assert h._design_reference(ctx2) == ""
 
 
-async def test_yonetici_tasarimi_hemen_baslatir_gorev_acilir_ve_one_alinir(hub, tmp_project):
+async def test_manager_starts_design_immediately_task_opened_and_expedited(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}, "design_first": False})
     run = PipelineRun(project_id=hub.active_project_id)
     run.mode, run.status = "sprint", "ACTIVE"
@@ -89,20 +89,20 @@ async def test_yonetici_tasarimi_hemen_baslatir_gorev_acilir_ve_one_alinir(hub, 
     from server import sprint as SPR
     sp = SPR.new_sprint(hub, 1, "H")
     SPR.set_sprint_status(hub, sp, "IN_PROGRESS")
-    out = await SPF.start_design_now(hub)                                  # frontend işi olmasa da, ayar kapalı olsa da yönetici başlatabilir
+    out = await SPF.start_design_now(hub)                                  # the manager can start it even without frontend work or with the setting off
     d = hub.jira_issues[out["issue_id"]]
     assert d["work_type"] == "DESIGN" and d["assignee"] == "DESIGNER" and out["expedite"]["mode"] == "now"
-    assert run.steps[1].issue_id == out["issue_id"]                       # geçerli adımın hemen arkasında
-    again = await SPF.start_design_now(hub)                                # ikinci çağrı yeni görev açmaz
+    assert run.steps[1].issue_id == out["issue_id"]                       # right behind the current step
+    again = await SPF.start_design_now(hub)                                # a second call opens no new task
     assert again["issue_id"] == out["issue_id"]
 
 
-async def test_tasarim_gibi_her_is_jira_mudahale_ve_muzakereden_ayni_kuralla_acilir(hub, tmp_project):
+async def test_every_work_item_like_design_opens_by_the_same_rule_from_jira_intervention_and_deliberation(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}})
-    out = await SPF.create_manager_task(hub, "Giriş ekranı için mockup tasarla", None, urgent=False)       # müdahale / müzakere yolu
+    out = await SPF.create_manager_task(hub, "Giriş ekranı için mockup tasarla", None, urgent=False)       # intervention / deliberation path
     i = hub.jira_issues[out["issue_id"]]
     assert i["assignee"] == "DESIGNER" and i["work_type"] == "DESIGN" and i["origin"] == "MANAGER"
-    await hub.update_jira_issue("JIRA-300", {"order": 300, "title": "Kayıt ekranı çizimi", "issue_type": "TASK", "status": "BACKLOG", "assignee": "DESIGNER"})   # Jira'dan elle (kind yok)
+    await hub.update_jira_issue("JIRA-300", {"order": 300, "title": "Kayıt ekranı çizimi", "issue_type": "TASK", "status": "BACKLOG", "assignee": "DESIGNER"})   # by hand from Jira (no kind)
     from server import sprint as SPR
     SPR.adopt_manual_tasks(hub)
     assert hub.jira_issues["JIRA-300"]["work_type"] == "DESIGN" and hub.jira_issues["JIRA-300"]["kind"] == "task"
@@ -111,24 +111,24 @@ async def test_tasarim_gibi_her_is_jira_mudahale_ve_muzakereden_ayni_kuralla_aci
     assert hub.jira_issues["JIRA-301"]["work_type"] == "DEVOPS"
 
 
-async def test_frontend_tasarimdan_sonra_siralanir_tasarim_adimi_onay_kapisinda_koşuyu_tutar(hub, tmp_project):
+async def test_frontend_is_ordered_after_design_and_design_step_holds_the_run_at_the_approval_gate(hub, tmp_project):
     from server import sprint as SPR
     await hub.update_settings({"sprint": {"enabled": True}, "design_first": True})
     await hub.update_jira_issue("JIRA-30", {"order": 30, "title": "Giriş ekranı", "kind": "task", "issue_type": "TASK", "status": "BACKLOG", "assignee": "FRONTEND_DEV", "work_type": "FEATURE", "priority": "P0"})
     out = await SPF.ensure_design_task(hub)
     chosen, _ = SPR.select_items(hub, 5, 1)
     order = [c["id"] for c in chosen]
-    assert order.index(out["issue_id"]) < order.index("JIRA-30")           # tasarım önce; adımı onay kapısında beklediği için frontend adımı onaydan önce çalışmaz
-    # tasarım hiç seçilmediyse (ör. kapasite) frontend bağımlılığı sağlanmadığı için tek başına seçilmez
+    assert order.index(out["issue_id"]) < order.index("JIRA-30")           # design first; since the step waits at the approval gate, the frontend step does not run before approval
+    # if design was never selected (e.g. capacity), frontend is not selected alone because its dependency is not met
     only_fe = [c for c in SPR.select_items(hub, 1, 1)[0] if c["id"] == "JIRA-30"]
     assert only_fe == []
 
 
-async def test_claude_design_baglantisi_yalnizca_claude_ai_olabilir_ve_designer_yonergesine_girer(hub, tmp_project):
+async def test_claude_design_link_can_only_be_claude_ai_and_enters_the_designer_guidance(hub, tmp_project):
     await hub.update_settings({"claude_design_url": "https://claude.ai/artifact/abc123"})
     assert hub.get_settings()["claude_design_url"] == "https://claude.ai/artifact/abc123"
     await hub.update_settings({"claude_design_url": "https://evil.example.com/x"})
-    assert hub.get_settings()["claude_design_url"] == "https://claude.ai/artifact/abc123"             # geçersiz bağlantı kabul edilmez
+    assert hub.get_settings()["claude_design_url"] == "https://claude.ai/artifact/abc123"             # an invalid link is not accepted
     from types import SimpleNamespace
     ctx = SimpleNamespace(hub=hub, r=lambda v: v)
     h = TaskHandler(9, {"id": "JIRA-9", "order": 9, "title": "Tasarım", "assignee": "DESIGNER", "work_type": "DESIGN", "task_key": "T-01"})
@@ -138,15 +138,15 @@ async def test_claude_design_baglantisi_yalnizca_claude_ai_olabilir_ve_designer_
     assert "CLAUDE DESIGN (isteğe bağlı)" in h.output_contract(ctx) and hub.get_settings()["claude_design_url"] == ""
 
 
-async def test_tamamlanmis_tasarimdan_sonra_yonetici_yenileme_turu_acar_ve_notu_ajana_gider(hub, tmp_project):
+async def test_after_a_completed_design_the_manager_opens_a_refresh_round_and_the_note_goes_to_the_agent(hub, tmp_project):
     await hub.update_settings({"sprint": {"enabled": True}, "design_first": False})
     first = await SPF.ensure_design_task(hub, force=True)
-    await hub.update_jira_issue(first["issue_id"], {"status": "DONE"})              # ilk tasarım turu bitti
+    await hub.update_jira_issue(first["issue_id"], {"status": "DONE"})              # the first design round finished
     out = await SPF.start_design_now(hub, "Tüm ekranlar için daha profesyonel mockup ve akış istiyorum")
     d = hub.jira_issues[out["issue_id"]]
     assert out["redesign"] and out["round"] == 2 and d["work_type"] == "DESIGN" and d["redesign"] is True and d["origin"] == "MANAGER"
     assert "profesyonel mockup" in d["description"] and any("flows.md" in c for c in d["acceptance_criteria"])
-    again = await SPF.start_design_now(hub, "ikinci istek")                         # açık yenileme varken yenisi açılmaz
+    again = await SPF.start_design_now(hub, "ikinci istek")                         # no new one is opened while a refresh is open
     assert again["issue_id"] == out["issue_id"]
     from server.pipeline import make_context, handler_for
     from server.runs import PipelineRun, StepRecord

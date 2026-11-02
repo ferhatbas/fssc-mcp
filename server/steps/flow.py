@@ -1,7 +1,7 @@
-"""Sprint akış adımları (F3): sprint planı/taahhüdü, kapanış, yeniden kapsamlama ve hikâye yapılandırma devamı.
+"""Sprint flow steps (F3): sprint plan/commitment, close, re-scoping and story-structuring continuation.
 
-Plan ve kapanış sunucu tarafında koşar (`server_side=True`, bkz. `server/sprint_flow.py`); yeniden kapsamlama ve yapılandırma
-devamı ARCHITECT'in LLM adımlarıdır. Faz işleyicileri (3, 4, 8, 10) silinmez; iş türü şablonu olarak yeniden kullanılır (registry).
+Plan and close run on the server (`server_side=True`, see `server/sprint_flow.py`); re-scoping and structuring
+continuation are LLM steps of the ARCHITECT. The phase handlers (3, 4, 8, 10) are not deleted; they are reused as work-kind templates (registry).
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class SprintPlanHandler(StepHandler):
         self.order = int(order)
         self.title = tx("Sprint planı ve taahhüdü")
 
-    def template_output(self, ctx: StepContext) -> Dict[str, Any]:  # sunucu adımı: kullanılmaz
+    def template_output(self, ctx: StepContext) -> Dict[str, Any]:  # server step: not used
         return self.envelope(ctx, {"summary": tx("Sprint planlandı.")})
 
 
@@ -49,7 +49,7 @@ class SprintCloseHandler(StepHandler):
 
 
 class RescopeHandler(StepHandler):
-    """FIX_LIMIT / TOKEN_LIMIT nedeniyle taşınan işin yeniden kapsamlanması: aynı tanımla yeniden taahhüt edilemez (§7.8)."""
+    """Re-scoping of work carried over due to FIX_LIMIT / TOKEN_LIMIT: it cannot be re-committed with the same definition (§7.8)."""
 
     agent_id = "ARCHITECT"
     next_agent_id = "SCRUM_MASTER"
@@ -107,7 +107,7 @@ class RescopeHandler(StepHandler):
         i = self.issue
         key = i.get("task_key") or ctx.issue_id
         fixes: List[Dict[str, str]] = []
-        # Şablon motoru, kasıtlı bozuk dosyayı geçerli hâliyle değiştirir (bkz. TaskHandler.template_output)
+        # The template engine replaces the intentionally broken file with its valid form (see TaskHandler.template_output)
         broken = f"src/broken_{str(key).lower().replace('-', '_')}.py"
         if os.path.isfile(os.path.join(ctx.project_dir, broken)):
             fixes.append({"path": broken, "content": "def ok() -> bool:\n    return True\n"})
@@ -130,7 +130,7 @@ class RescopeHandler(StepHandler):
         result = super().render(ctx, env)
         items = env.get("payload", {}).get("rescoped")
         if (not isinstance(items, list) or not items) and env.get("payload", {}).get("files"):
-            # Mimar bölmek yerine sorunu doğrudan dosyalarla çözdü (ör. yönetici yönergesi): iş aynı kalır, yaklaşım notu eklenir
+            # The architect solved the problem directly with files instead of splitting (e.g. a manager directive): the work stays the same, an approach note is added
             items = [{"issue_id": ctx.issue_id, "title": self.issue.get("title", ""),
                       "description": (self.issue.get("description") or "") + "\n\n" + tx("Yeniden kapsamlama: mimar yaklaşımı değiştirdi, düzeltmeyi doğrudan uyguladı (bkz. rescope notu)."),
                       "acceptance_criteria": list(self.issue.get("acceptance_criteria") or []), "split": []}]
@@ -148,7 +148,7 @@ class RescopeHandler(StepHandler):
 
 
 class DiagnoseHandler(StepHandler):
-    """Takılan işin teşhisi: modelin hatanın GERÇEK nedenini bulması ve somut çözüm seçenekleri sunması. Ayrı onay istemez; sonuç soru ya da otomatik düzeltmedir."""
+    """Diagnosis of stuck work: the model finds the REAL cause of the failure and offers concrete solution options. It asks for no separate approval; the result is a question or an automatic fix."""
 
     agent_id = "ARCHITECT"
     next_agent_id = "SCRUM_MASTER"
@@ -221,7 +221,7 @@ class DiagnoseHandler(StepHandler):
 
 
 class StructureHandler(ArchitectHandler):
-    """Hikâye hikâye yapılandırma: bir ARCHITECT adımına sığmayan hikâyeler için devam adımı (karar 19b)."""
+    """Story-by-story structuring: continuation step for stories that do not fit in one ARCHITECT step (decision 19b)."""
 
     def __init__(self, order: int = 2):
         self.order = int(order)
@@ -252,7 +252,7 @@ class StructureHandler(ArchitectHandler):
 
 
 class MeetingHandler(StepHandler):
-    """Toplantı adımı (F4, §8): SCRUM_MASTER moderatörlüğünde rollerin turlarını ve yapılandırılmış sonucu üretir; tutanağı sunucu yazar."""
+    """Meeting step (F4, §8): produces the roles' turns and the structured outcome moderated by the SCRUM_MASTER; the server writes the minutes."""
 
     agent_id = "SCRUM_MASTER"
     next_agent_id = "PM"
@@ -371,7 +371,7 @@ class MeetingHandler(StepHandler):
             actions = [{"type": "PROCESS", "target": "settings.max_fix_rounds", "value": int(hub.get_settings().get("max_fix_rounds", 2) or 2) + 1,
                         "reason": tx("{ids} düzeltme limitine takıldı", ids=", ".join(c["issue_id"] for c in carried))}] \
                 if any(c["reason"] == "FIX_LIMIT" for c in carried) else []
-            if n == 1:      # şablon motoru örneği: bir PROMPT ve bir BACKLOG aksiyonu (gerçek koşuda içeriği ekip üretir)
+            if n == 1:      # template engine sample: one PROMPT and one BACKLOG action (in a real run the team produces the content)
                 actions += [{"type": "PROMPT", "target": "BACKEND_DEV", "value": tx("Her API ucu için en az bir test yaz ve testi kabul kriteri kimliğiyle (AC-n) etiketle."),
                              "reason": tx("sprint ölçümünde test kapsamını artırmak")},
                             {"type": "BACKLOG", "target": "", "value": tx("Test verisi üreteci ekle"), "reason": tx("testlerde tekrarlayan veri kurulumu")}]
@@ -397,14 +397,14 @@ class MeetingHandler(StepHandler):
 
     def render(self, ctx: StepContext, env: Dict[str, Any]) -> StepResult:
         from .. import meetings as M
-        M.normalize_payload(env.get("payload", {}), self.mtype, list(ctx.hub.agents.keys()))   # geçersizse teslim reddedilir (yazmadan önce)
+        M.normalize_payload(env.get("payload", {}), self.mtype, list(ctx.hub.agents.keys()))   # if invalid, the delivery is rejected (before writing)
         result = super().render(ctx, env)
         result.files = []
         return result
 
 
 class ReviewHandler(StepHandler):
-    """ARCHITECT'in sprint sonu kod ve mimari uygunluk gözden geçirmesi (F6, §6.3): son sprint etiketinden bu yana oluşan farkı inceler, bulguları iş maddesine çevirir."""
+    """ARCHITECT's end-of-sprint code and architecture conformance review (F6, §6.3): examines the diff since the last sprint tag and turns findings into work items."""
 
     agent_id = "ARCHITECT"
     next_agent_id = "PO"
@@ -438,11 +438,11 @@ class ReviewHandler(StepHandler):
         files = ctx.read_files_budget(["<docs>/openapi_spec.json", "<docs>/ARCHITECTURE.md"], total_budget=9000, per_file=5000)
         for rel, content in files.items():
             parts.append("\n" + tx("## Mimari: {rel}", rel=rel) + f"\n```\n{content}\n```")
-        diff = getattr(ctx, "git_diff", None) or {"base": "", "stat": "", "patch": ""}   # prepare_step eşzamansız okur
+        diff = getattr(ctx, "git_diff", None) or {"base": "", "stat": "", "patch": ""}   # prepare_step reads asynchronously
         if diff.get("stat"):
             parts.append("\n" + tx("## Fark ({base}..HEAD)", base=diff['base'][:12]) + f"\n```\n{diff['stat']}\n```")
         if diff.get("patch"):
-            # G1: inceleme dosya listesine değil KODA dayanır (yama bütçeli: scm.diff_text kırpar)
+            # G1: the review is based on the CODE, not the file list (the patch is budgeted: scm.diff_text trims)
             parts.append("\n" + tx("## Yama (sözleşme ve mimariyle karşılaştır; bulguları dosya ve satırla yaz)") + f"\n```diff\n{diff['patch'][:14000]}\n```")
         return ctx.r("\n".join(parts))
 

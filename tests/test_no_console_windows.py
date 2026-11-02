@@ -1,6 +1,6 @@
-"""Windows'ta "birçok cmd ekranı açılıp kapanıyor" (saha, 2026-10-13): konsolsuz çalışan sunucu, açtığı her konsol uygulaması (git, cmd, npm, docker) için
-yeni bir pencere açtırır. Kök neden: sunucu DETACHED_PROCESS ile başlatılıyordu ve `/api/server/info` her yoklamada `git rev-parse` çalıştırıyordu.
-Düzeltme: `server/proc.hidden()` (CREATE_NO_WINDOW), sunucu gizli bir konsolla başlar, HEAD `git` çalıştırılmadan okunur."""
+"""On Windows "many cmd windows open and close" (field, 2026-10-13): a console-less server opens a new window for every console application it launches (git, cmd, npm, docker).
+Root cause: the server was started with DETACHED_PROCESS and `/api/server/info` ran `git rev-parse` on every poll.
+Fix: `server/proc.hidden()` (CREATE_NO_WINDOW), the server starts with a hidden console, HEAD is read without running `git`."""
 
 import ast
 import subprocess
@@ -40,7 +40,7 @@ def _hides_window(call: ast.Call) -> bool:
         if kw.arg is None and isinstance(kw.value, ast.Call) and getattr(kw.value.func, "id", "") == "hidden":
             return True                                                      # **hidden()
         if kw.arg is None and isinstance(kw.value, ast.Name) and kw.value.id in {"kwargs", "base", "extra"}:
-            return True                                                      # önceden hidden() ile kurulmuş sözlük (verify/app_runner/main)
+            return True                                                      # a dict previously built with hidden() (verify/app_runner/main)
     return False
 
 
@@ -77,15 +77,15 @@ def test_git_head_follows_packed_refs_worktrees_and_detached_heads(monkeypatch, 
     git.mkdir()
     sha = "abcdef0123456789abcdef0123456789abcdef01"
     (git / "HEAD").write_text("ref: refs/heads/dal\n", encoding="utf-8")
-    assert M._git_head() == ""                                                # ref dosyası da packed-refs de yok
+    assert M._git_head() == ""                                                # neither the ref file nor packed-refs exists
     (git / "packed-refs").write_text(f"# pack-refs\n{sha} refs/heads/dal\n^{'0' * 40}\n", encoding="utf-8")
     assert M._git_head() == "abcdef0"                                         # packed-refs
     (git / "refs" / "heads").mkdir(parents=True)
     (git / "refs" / "heads" / "dal").write_text("1234567890abcdef1234567890abcdef12345678\n", encoding="utf-8")
-    assert M._git_head() == "1234567"                                         # gevşek ref, packed-refs'i geçer
+    assert M._git_head() == "1234567"                                         # a loose ref beats packed-refs
     (git / "HEAD").write_text(sha + "\n", encoding="utf-8")
-    assert M._git_head() == "abcdef0"                                         # ayrık HEAD
-    # çalışma ağacı: .git bir dosya, HEAD çalışma ağacı dizininde, dallar ortak dizinde
+    assert M._git_head() == "abcdef0"                                         # detached HEAD
+    # worktree: .git is a file, HEAD is in the worktree directory, branches are in the common directory
     wt = tmp_path / "wt"
     (wt / "server").mkdir(parents=True)
     (git / "worktrees" / "wt").mkdir(parents=True)

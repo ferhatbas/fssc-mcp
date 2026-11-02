@@ -1,10 +1,10 @@
 """
-Claude (MCP istemcisi) ile FS-SC arasındaki iletişimin görünürlüğü.
+Visibility of the communication between Claude (the MCP client) and FS-SC.
 
-FS-SC bir şey itmez: istemci (Claude Desktop / Claude Code) sunucudan araç çağrılarıyla (`get_next_step`,
-`submit_step_result`, `wait_for_approval`, `report_thinking`) iş çeker ve teslim eder. Bu modül
-- son çağrıları halka tamponda tutar (aynı `wait_for_approval` yoklaması tek satırda sayılır),
-- koşunun GERÇEK durumundan "şimdi sıra kimde" bilgisini türetir (ajan kartlarının son olaya bakan durumundan bağımsız).
+FS-SC pushes nothing: the client (Claude Desktop / Claude Code) pulls work from the server with tool calls (`get_next_step`,
+`submit_step_result`, `wait_for_approval`, `report_thinking`) and delivers it. This module
+- keeps the latest calls in a ring buffer (repeated `wait_for_approval` polling is counted on a single line),
+- derives "whose turn is it now" from the run's REAL state (independent of the agent cards' last-event-based state).
 """
 
 from __future__ import annotations
@@ -17,9 +17,9 @@ from .i18n import translate as tx, N_
 
 LOG_MAX = 200
 SNAPSHOT_CALLS = 60
-# Son çağrıdan bu yana geçen süreye göre istemci durumu
-CONNECTED_S = 120        # bu süre içinde çağrı: bağlı
-WAITING_S = 900          # bu süre içinde: bekliyor / düşünüyor olabilir; üstü: uzakta
+# client state by time elapsed since the last call
+CONNECTED_S = 120        # a call within this time: connected
+WAITING_S = 900          # within this time: may be waiting / thinking; beyond: away
 
 
 def _now() -> str:
@@ -35,7 +35,7 @@ def _log(hub) -> Deque[Dict[str, Any]]:
 
 
 async def log_call(hub, tool: str, run=None, client: Optional[Dict[str, str]] = None, **info: Any) -> Dict[str, Any]:
-    """Bir MCP araç çağrısını kaydeder ve panolara yayınlar. Art arda aynı yoklama (STILL_WAITING) tek satırda toplanır."""
+    """Records an MCP tool call and publishes it to the dashboards. Consecutive identical polling (STILL_WAITING) is collapsed into a single line."""
     log = _log(hub)
     entry: Dict[str, Any] = {
         "ts": _now(), "tool": tool, "run_id": getattr(run, "run_id", None),
@@ -63,10 +63,10 @@ def _age_s(iso: Optional[str], now: Optional[datetime] = None) -> Optional[float
 
 
 def compute_turn(hub, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """Şimdi sıra kimde? `who`: claude (üretiyor) | claude_wait (Claude'dan çağrı bekleniyor) | manager (yönetici) | server | idle."""
+    """Whose turn is it now? `who`: claude (producing) | claude_wait (waiting for a call from Claude) | manager (manager) | server | idle."""
     run = hub.runs.get(getattr(hub, "active_run_id", None) or "")
     if run is None:
-        # Etkin koşu yoksa en yeni sürdürülebilir koşu: açık olan ya da sunucu yeniden başlayınca ABANDONED olan (Claude'un çağrısıyla sürer)
+        # If there is no active run, the newest resumable run: one that is open or that became ABANDONED when the server restarted (continues with Claude's call)
         resumable = [r for r in hub.runs.values()
                      if r.project_id == hub.active_project_id and (not r.is_terminal or r.status == "ABANDONED")]
         run = max(resumable, key=lambda r: r.created_at, default=None)
@@ -87,7 +87,7 @@ def compute_turn(hub, now: Optional[datetime] = None) -> Dict[str, Any]:
     try:
         from . import sprint as SP
         sprints = SP.ensure_state(hub).get("sprints", [])
-        # Daha yeni bir sprint açıldıysa eski sprintin engeli sırayı yöneticiye vermez
+        # If a newer sprint was opened, the old sprint's blocker does not hand the turn to the manager
         sprint = next((s for s in sprints if s.get("status") == "BLOCKED"
                        and not any((o.get("sprint_number") or 0) > (s.get("sprint_number") or 0) for o in sprints)), None)
     except Exception:
@@ -119,7 +119,7 @@ def compute_turn(hub, now: Optional[datetime] = None) -> Dict[str, Any]:
 
 
 def snapshot(hub) -> Dict[str, Any]:
-    """GET /api/mcp/activity yanıtı: sıra kimde, istemci bağlantısı ve son çağrılar (yeniden eskiye)."""
+    """Response of GET /api/mcp/activity: whose turn, client connection and recent calls (newest first)."""
     now = datetime.now(timezone.utc)
     clients = sorted(hub.connected_clients.values(), key=lambda c: c.get("last_seen", ""), reverse=True)
     client = clients[0] if clients else None

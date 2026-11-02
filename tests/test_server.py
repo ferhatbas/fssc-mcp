@@ -1,5 +1,5 @@
 """
-TelemetryHub çekirdek davranış testleri (izole hub fixture'ı ile).
+TelemetryHub core behaviour tests (with the isolated hub fixture).
 """
 
 import asyncio
@@ -12,7 +12,7 @@ from agents.schemas import A2AMessage, AgentRole, MessageIntent
 
 
 class FakeWS:
-    """Gönderim başarısı/başarısızlığı ayarlanabilen sahte WebSocket."""
+    """A fake WebSocket whose send success/failure can be configured."""
 
     def __init__(self, fail: bool = False):
         self.fail = fail
@@ -28,7 +28,7 @@ class FakeWS:
 
 
 async def test_event_ids_are_unique_beyond_deque_capacity(hub):
-    """B4: 500'lük deque dolsa bile olay kimlikleri çakışmamalı."""
+    """B4: event ids must not collide even when the 500-entry deque is full."""
     from server.config import MAX_HISTORY_EVENTS
 
     ids = []
@@ -44,7 +44,7 @@ async def test_event_ids_are_unique_beyond_deque_capacity(hub):
 
 
 async def test_broadcast_drops_dead_connection_and_keeps_others(hub):
-    """B1: ölü soket yayını kesmemeli, sadece listeden düşmeli."""
+    """B1: a dead socket must not break the broadcast, it should only be dropped from the list."""
     good, dead = FakeWS(), FakeWS(fail=True)
     hub.active_connections.update({good, dead})
 
@@ -78,7 +78,7 @@ async def test_mcp_tool_functions_record_event_and_task(patched_main, hub):
 
 
 async def test_registry_is_written_to_isolated_path(hub, tmp_path):
-    """A3.1: kalıcılık yalnızca enjekte edilen yola yazılmalı."""
+    """A3.1: persistence must write only to the injected path."""
     await hub.record_event(
         trace_id="t", from_agent="PM", to_agent="ARCHITECT",
         action="TASK_DISPATCH", status="SUCCESS", payload={}
@@ -89,12 +89,12 @@ async def test_registry_is_written_to_isolated_path(hub, tmp_path):
     data = json.loads(open(hub.registry_path, encoding="utf-8").read())
     assert data["active_project_id"] in data["projects"]
     assert str(tmp_path) in hub.registry_path
-    # Atomik yazım: geçici dosya kalmamalı
+    # Atomic write: no temporary file should remain
     assert not os.path.exists(hub.registry_path + ".tmp")
 
 
 async def test_approval_gate_token_flow(hub):
-    """B2: onay token bazlı çözülmeli; yanlış token bekleyeni serbest bırakmamalı."""
+    """B2: approval must be resolved by token; a wrong token must not release the waiter."""
     waiter = asyncio.create_task(hub.wait_for_step_approval({"order": 1, "title": "x"}, timeout_s=5))
     await asyncio.sleep(0.05)
 

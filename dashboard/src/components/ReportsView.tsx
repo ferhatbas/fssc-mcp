@@ -7,7 +7,7 @@ interface SprintOpt { n: number; status: string }
 const STATUS_KEYS = ['PLANNING', 'COMMITTED', 'IN_PROGRESS', 'IN_REVIEW', 'BLOCKED', 'CLOSED', 'CANCELLED'];
 const STATUS_FALLBACK: Record<string, string> = { PLANNING: 'planlanıyor', COMMITTED: 'taahhüt edildi', IN_PROGRESS: 'sürüyor', IN_REVIEW: 'gözden geçirmede', BLOCKED: 'durdu', CLOSED: 'kapandı', CANCELLED: 'iptal' };
 
-/** PI planlama raporları ana ekranda: sprint seçilebilir (tüm proje ya da tek sprintin burndown'ı, görev listesi ve ölçümleri). Rapor sunucuda çizilir, gömülü kipte açılır. */
+/** PI planning reports on the main screen: a sprint can be selected (the whole project or a single sprint's burndown, task list and metrics). The report is rendered on the server and opened in embedded mode. */
 export const ReportsView: React.FC = () => {
   const { t } = useI18n();
   const statusLabel = (s: string) => (STATUS_KEYS.includes(s) ? t(`misc.reports.status.${s}`, undefined, STATUS_FALLBACK[s]) : s);
@@ -45,7 +45,7 @@ export const ReportsView: React.FC = () => {
         <button disabled={idx < 0 || idx >= sprints.length - 1} onClick={() => setSel(String(sprints[idx + 1].n))} aria-label={t('misc.reports.nextSprint', undefined, 'Sonraki sprint')} className="px-2 py-1 rounded-lg border border-line text-ink2 text-xs disabled:opacity-40">›</button>
         <span className="flex-1" />
         <button onClick={() => setStamp(Date.now())} className="px-2.5 py-1 rounded-lg border border-line text-ink2 text-xs hover:text-ink" title={t('misc.reports.refreshTip', undefined, 'Raporu güncel veriyle yeniden çiz')}>{t('misc.reports.refresh', undefined, 'Yenile')}</button>
-        <button onClick={() => { try { frame.current?.contentWindow?.print(); } catch { /* yoksay */ } }} className="px-2.5 py-1 rounded-lg border border-line text-ink2 text-xs hover:text-ink" title={t('misc.reports.printTip', undefined, 'Yazdır ya da PDF olarak kaydet')}>{t('misc.reports.print', undefined, 'Yazdır / PDF')}</button>
+        <button onClick={() => { try { frame.current?.contentWindow?.print(); } catch { /* ignore */ } }} className="px-2.5 py-1 rounded-lg border border-line text-ink2 text-xs hover:text-ink" title={t('misc.reports.printTip', undefined, 'Yazdır ya da PDF olarak kaydet')}>{t('misc.reports.print', undefined, 'Yazdır / PDF')}</button>
       </div>
       <iframe ref={frame} key={src} src={src} title={t('misc.reports.frameTitle', undefined, 'PI planlama raporu')} className="flex-1 w-full border-0 bg-transparent" />
     </div>

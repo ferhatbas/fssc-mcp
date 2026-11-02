@@ -11,7 +11,7 @@ interface ApprovalModeSegmentProps {
   onResolveHand: (handId: string) => Promise<any>;
 }
 
-// label/hint alanları çeviri anahtarıdır (render sırasında t() ile çözülür)
+// label/hint fields are translation keys (resolved with t() at render time)
 const MODES: { id: EngineSettings['approval_mode']; label: string; hint: string }[] = [
   { id: 'every_step', label: 'project.approval.every_step', hint: 'project.approval.every_step.hint' },
   { id: 'critical_only', label: 'project.approval.critical_only', hint: 'project.approval.critical_only.hint' },
@@ -19,7 +19,7 @@ const MODES: { id: EngineSettings['approval_mode']; label: string; hint: string 
   { id: 'auto', label: 'project.approval.auto', hint: 'project.approval.auto.hint' },
 ];
 
-/** Onay modu (tasarımdaki gibi tek düğme: "Onay: Otomatik ▾"); açılır menüde dört mod ve kaldırılan eller. */
+/** Approval mode (a single button as in the design: "Onay: Otomatik ▾"); the dropdown holds the four modes and the raised hands. */
 export const ApprovalModeSegment: React.FC<ApprovalModeSegmentProps> = ({ mode, raisedHands, onChangeMode, onInspectHand, onResolveHand }) => {
   const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);

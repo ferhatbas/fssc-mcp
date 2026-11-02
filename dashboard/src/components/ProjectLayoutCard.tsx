@@ -34,10 +34,10 @@ interface Props {
   projectName?: string;
 }
 
-// değer çeviri anahtarıdır (render sırasında t() ile çözülür)
+// the value is a translation key (resolved with t() at render time)
 const MODE_LABEL: Record<string, string> = { apps: 'project.layout.modeApps', flat: 'project.layout.modeFlat' };
 
-/** Proje klasör düzeni (talimat: meta-repo-setup.md): adlar ve rol eşlemesi ayarlardan tanımlanır; düz projeyi apps düzenine taşıma planı ve uygulaması. */
+/** Project folder layout (guide: meta-repo-setup.md): names and role mapping are defined from settings; plan and application for moving a flat project to the apps layout. */
 export const ProjectLayoutCard: React.FC<Props> = ({ projectId, projectName }) => {
   const { t } = useI18n();
   const [info, setInfo] = useState<LayoutInfo | null>(null);
@@ -205,7 +205,7 @@ export const ProjectLayoutCard: React.FC<Props> = ({ projectId, projectName }) =
             {dirty && <span className="text-[11px] text-warn font-mono">{t('project.layout.unsaved', undefined, 'kaydedilmemiş değişiklik')}</span>}
           </div>
 
-          {/* Göç: düz düzendeki proje ya da düzene uymayan kök girdileri */}
+          {/* Migration: a project in the flat layout or root entries that do not fit the layout */}
           {(info?.layout.mode === 'flat' || (info?.root_extra && info.root_extra.length > 0)) && (
             <div className="border-t border-line pt-3 space-y-2">
               <div className="text-[11px] font-bold text-ink">{t('project.layout.moveTitle', undefined, 'Mevcut dosyaları düzene taşı')}</div>

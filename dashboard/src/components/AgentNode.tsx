@@ -28,14 +28,14 @@ import { useI18n } from '../i18n';
 
 interface AgentNodeProps {
   data: {
-    /** Bağlamdan (AgentMeshContext) canlı veri okunur; bu alan yalnızca yedek/başlangıç değeridir */
+    /** Live data is read from the context (AgentMeshContext); this field is only a fallback/initial value */
     agent: Agent;
     agentId?: string;
     isActive?: boolean;
-    /** Uygulama seviyesinde seçili ajan (zaman çizelgesi çekmecesi açık) */
+    /** Agent selected at the application level (timeline drawer open) */
     isSelected?: boolean;
   };
-  /** React Flow'un kendi seçim durumu (tıklama / lasso) */
+  /** React Flow's own selection state (click / lasso) */
   selected?: boolean;
 }
 
@@ -110,7 +110,7 @@ export const STATUS_CONFIG: Record<string, { label: string; labelKey: string; co
   },
 };
 
-/** Koşunun gerçek durumundan türetilen kart rolleri (Agent.live_role): son olaya bakan eski durumdan daha belirgin ve güvenilir. */
+/** Card roles derived from the run's real state (Agent.live_role): more distinct and reliable than the old state that looks at the last event. */
 const LIVE_CONFIG: Record<'claude' | 'manager' | 'waiting', { label: string; labelKey: string; color: string; border: string; bg: string; dot: string; ringStyle: React.CSSProperties }> = {
   claude: {
     label: 'CLAUDE ÜRETİYOR', labelKey: 'agents.live.claude', color: 'text-ok font-bold', border: 'border-ok', bg: 'bg-okd', dot: 'bg-ok',
@@ -137,8 +137,8 @@ export const AgentNode = memo(({ data, selected }: AgentNodeProps) => {
   const statusCfg = liveCfg || STATUS_CONFIG[agent.status] || STATUS_CONFIG.IDLE;
   const roleIcon = ROLE_ICONS[agent.role] || ROLE_ICONS[agent.id] || <Code2 className="w-5 h-5 text-ink3" />;
 
-  // Konuşma paneli: kartın içinde, 💬 tuşuyla açılır; metne veya ×'e tıklayınca kapanır (kalabalık olmasın).
-  // Kapatılan mesaj hatırlanır; aynı ajan yeni bir şey söyleyince gösterge yeniden yanar.
+  // Conversation panel: inside the card, opened with the 💬 button; closes when the text or × is clicked (to avoid clutter).
+  // A dismissed message is remembered; when the same agent says something new the indicator lights up again.
   const [dialogueOpen, setDialogueOpen] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const dialogue = agent.current_dialogue && agent.current_dialogue !== dismissed ? agent.current_dialogue : null;
@@ -186,7 +186,7 @@ export const AgentNode = memo(({ data, selected }: AgentNodeProps) => {
         id="source-top"
         className="!w-3 !h-3 !bg-ac !border-2 !border-panel -top-1.5"
       />
-      {/* Üst hedef ve alt kaynak tutamaçları (dikey akışlar: QA→E2E, BE→FE, DEVOPS→PO) */}
+      {/* Top target and bottom source handles (vertical flows: QA→E2E, BE→FE, DEVOPS→PO) */}
       <Handle
         type="target"
         position={Position.Top}
@@ -242,7 +242,7 @@ export const AgentNode = memo(({ data, selected }: AgentNodeProps) => {
         </div>
       </div>
 
-      {/* Konuşma paneli (kart içi, açılır-kapanır; tıklayınca kapanır) */}
+      {/* Conversation panel (inside the card, expandable/collapsible; closes on click) */}
       {dialogueOpen && dialogue && (
         <div
           role="button"

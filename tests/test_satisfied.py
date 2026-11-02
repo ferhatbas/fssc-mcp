@@ -1,5 +1,5 @@
-"""“Zaten karşılanıyor” kontrolü: dosyaları commit'li ve doğrulaması geçen TEST/DEVOPS/DOCS görevi ajana verilmeden sunucuca kapanır;
-özellik görevleri ve kanıtı yetmeyenler kapanmaz (eksik dosyaların listesi ajana kanıt olarak gider)."""
+"""“Already satisfied” check: a TEST/DEVOPS/DOCS task whose files are committed and whose verification passes is closed by the server without being given to the agent;
+feature tasks and those with insufficient evidence are not closed (the list of missing files goes to the agent as evidence)."""
 import subprocess
 import sys
 
@@ -40,7 +40,7 @@ async def _setup(client, hub, project: str, *, work_type="TEST", hints=("tests/t
 async def test_task_with_committed_files_and_passing_verification_is_closed_without_an_agent(client, hub, tmp_project):
     run, rec = await _setup(client, hub, tmp_project)
     nxt = client.post(f"/api/runs/{run.run_id}/next-step", json={"client": {"name": "curl"}}).json()
-    assert nxt["status"] == "RUN_COMPLETE", nxt                                         # ajana adım verilmedi
+    assert nxt["status"] == "RUN_COMPLETE", nxt                                         # the agent was not given the step
     assert rec.status == "DONE" and rec.action == "ALREADY_SATISFIED" and rec.commit_status == "NOTHING" and all(c["ok"] for c in rec.dod)
     assert hub.jira_issues["JIRA-90"]["status"] == "DONE"
     assert any(a["action"] == "ALREADY_SATISFIED" for a in hub.jira_issues["JIRA-90"]["audit_trail"])
@@ -51,13 +51,13 @@ async def test_feature_tasks_are_never_closed_by_file_existence(client, hub, tmp
     run, rec = await _setup(client, hub, tmp_project, work_type="FEATURE")
     nxt = client.post(f"/api/runs/{run.run_id}/next-step", json={"client": {"name": "curl"}}).json()
     assert nxt["status"] == "STEP" and rec.action != "ALREADY_SATISFIED"
-    assert "Mevcut durum kanıtı" in nxt["user_context"] and "VAR  tests/test_a.py" in nxt["user_context"]        # ajana kanıt gider
+    assert "Mevcut durum kanıtı" in nxt["user_context"] and "VAR  tests/test_a.py" in nxt["user_context"]        # evidence goes to the agent
 
 
 async def test_failing_verification_or_uncommitted_files_do_not_close_the_task(client, hub, tmp_project):
     run, rec = await _setup(client, hub, tmp_project, verify_cmd=FAIL_CMD)
     nxt = client.post(f"/api/runs/{run.run_id}/next-step", json={"client": {"name": "curl"}}).json()
-    assert nxt["status"] == "STEP" and rec.status == "ACTIVE" and rec.action != "ALREADY_SATISFIED"      # doğrulama kalınca ajan çalışır
+    assert nxt["status"] == "STEP" and rec.status == "ACTIVE" and rec.action != "ALREADY_SATISFIED"      # the agent runs while verification remains
     assert any(a["action"] == "SATISFIED_CHECK_FAILED" for a in hub.jira_issues["JIRA-90"]["audit_trail"])
 
 
@@ -86,7 +86,7 @@ def test_existence_and_context_section(tmp_path):
     (tmp_path / "a.txt").write_text("x", encoding="utf-8")
     rows = SAT.existence(str(tmp_path), ["a.txt", "b.txt"])
     assert rows[0]["exists"] and rows[0]["size"] == 1 and not rows[1]["exists"]
-    assert SAT.context_section(str(tmp_path), {"files_hint": ["b.txt"]}) == ""        # hiçbiri yoksa ek bölüm yok
+    assert SAT.context_section(str(tmp_path), {"files_hint": ["b.txt"]}) == ""        # if none exist, no extra section
 
 
 def test_noop_test_placeholder_is_not_a_real_test_but_docs_only_delivery_needs_none():
@@ -96,12 +96,12 @@ def test_noop_test_placeholder_is_not_a_real_test_but_docs_only_delivery_needs_n
     assert not V.is_noop_test("cd apps/backend && npm test --silent -- --runTestsByPath src/a.spec.ts")
     noop = {"status": "PASSED", "results": [{"name": "lint", "status": "PASSED"}, {"name": "test", "status": "PASSED", "noop": True}]}
     real = {"status": "PASSED", "results": [{"name": "test", "status": "PASSED"}]}
-    assert not G.tests_ran(noop) and G.tests_ran(real)                              # boş komut "test koştu" sayılmaz
+    assert not G.tests_ran(noop) and G.tests_ran(real)                              # an empty command does not count as "tests ran"
     d = G.task_dod(noop, "COMMITTED", False, written=["apps/backend/test/e2e/README.md", "devops/Dockerfile"])
     assert all(c["ok"] for c in d) and "Test gerekmedi" in next(c["text"] for c in d if c["key"] == "tests_ran")
-    d = G.task_dod(noop, "COMMITTED", False, written=["apps/backend/src/a.ts"])        # kod değişti ama test koşmadı: DoD reddeder
+    d = G.task_dod(noop, "COMMITTED", False, written=["apps/backend/src/a.ts"])        # code changed but tests did not run: DoD rejects
     assert not next(c["ok"] for c in d if c["key"] == "tests_ran")
-    assert not all(c["ok"] for c in G.task_dod(noop, "NOTHING", False))                # try_close (written yok): boş komut kapatma kanıtı olamaz
+    assert not all(c["ok"] for c in G.task_dod(noop, "NOTHING", False))                # try_close (no written): an empty command cannot be closing evidence
 
 
 def _claim_env(evidence):

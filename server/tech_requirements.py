@@ -1,10 +1,10 @@
-"""Teknoloji gereksinimleri (F2, belge §3.2, §3.3, §7.4, §10.7).
+"""Technology requirements (F2, doc §3.2, §3.3, §7.4, §10.7).
 
-Notlardan teknoloji ifadeleri çıkarılır (kural tabanlı; LLM'siz), her kategori için `BELİRTİLMİŞ` / `EKSİK` / `ÇELİŞKİLİ`
-durumu belirlenir ve `<docs>/TECH_REQUIREMENTS.md` üretilir. Tüm kalemler `ONAYLANDI` olmadan teknoloji kapısı kapanmaz;
-kapı hiçbir onay modunda atlanmaz. Kaynak kayıt `settings.tech_requirements` alanıdır.
+Technology statements are extracted from the notes (rule-based; no LLM), a `BELİRTİLMİŞ` / `EKSİK` / `ÇELİŞKİLİ` status
+is determined for each category, and `<docs>/TECH_REQUIREMENTS.md` is produced. The technology gate does not close until all items are `ONAYLANDI`;
+the gate is skipped in no approval mode. The source record is the `settings.tech_requirements` field.
 
-Bu modül saf mantıktır (hub'a yalnızca ince bir yardımcıyla dokunur); durum geçişleri `TelemetryHub` içindedir.
+This module is pure logic (it touches the hub only through a thin helper); state transitions live in `TelemetryHub`.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ BELIRTILMIS, EKSIK, CELISKILI = "BELİRTİLMİŞ", "EKSİK", "ÇELİŞKİLİ"
 ONAY_BEKLIYOR, ONAYLANDI = "ONAY_BEKLİYOR", "ONAYLANDI"
 
 # ---------------------------------------------------------------------------
-# Çıkarma tabloları: kategori → [(aile, etiket, özgül_mü, regex)]. Farklı aileler birbiriyle çelişir.
+# Extraction tables: category -> [(family, label, specific?, regex)]. Different families contradict each other.
 # ---------------------------------------------------------------------------
 _E = re.IGNORECASE
 _PATTERNS: Dict[str, List[Tuple[str, str, bool, "re.Pattern[str]"]]] = {
@@ -89,10 +89,10 @@ _PATTERNS: Dict[str, List[Tuple[str, str, bool, "re.Pattern[str]"]]] = {
         ("pw", "Playwright", False, re.compile(r"\bplaywright\b", _E)),
     ],
 }
-# Aynı kategoride birlikte kullanılabilen aileler (çelişki sayılmaz)
+# Families that can be used together in the same category (not counted as a contradiction)
 _COMPATIBLE = {"testing": True}
 
-# Önerilen alternatiflerin artı/eksileri (karar 16: tek öneri değil, 2-3 alternatif)
+# Pros/cons of the suggested alternatives (decision 16: not a single suggestion, 2-3 alternatives)
 _NOTES: Dict[str, Tuple[str, str]] = {
     "Python / FastAPI": (N_("Hızlı geliştirme, otomatik OpenAPI, ajanlar için en güvenilir iskelet"), N_("Çok çekirdekli CPU işinde sınırlı; async disiplini ister")),
     "Node.js / NestJS": (N_("TypeScript ile istemciyle tek dil, büyük ekosistem"), N_("Daha fazla kurulum ve boilerplate")),
@@ -119,7 +119,7 @@ _NOTES: Dict[str, Tuple[str, str]] = {
 
 
 def _note(option: str) -> Tuple[str, str]:
-    """Seçeneğin artı/eksi notu (çağrı anında aktif dile çevrilir)."""
+    """Pro/con note for an option (translated into the active language at call time)."""
     pros, cons = _NOTES.get(option, ("", ""))
     return (tx(pros) if pros else "", tx(cons) if cons else "")
 
@@ -130,7 +130,7 @@ CATEGORY_LABELS = {"backend": N_("Backend dili ve çatısı"), "database": N_("V
 
 
 def dry_run_enabled() -> bool:
-    """Deneme bayrağı: yalnızca ortam değişkeniyle ve şablon motoru döngüsünde kullanılır (karar 16)."""
+    """Trial flag: used only via an environment variable and in the template engine loop (decision 16)."""
     return os.environ.get("FSSC_DRY_RUN") == "1"
 
 
@@ -144,7 +144,7 @@ def _spec_hash(text: str) -> str:
 
 
 def _same_value(a: Any, b: Any) -> bool:
-    """'PostgreSQL' ile 'PostgreSQL (+PostGIS)' aynı karar sayılır: sözcük kümelerinden biri diğerinin altkümesi."""
+    """'PostgreSQL' and 'PostgreSQL (+PostGIS)' count as the same decision: one of the word sets is a subset of the other."""
     ta = {t for t in re.split(r"[^a-z0-9.#]+", str(a or "").lower()) if t}
     tb = {t for t in re.split(r"[^a-z0-9.#]+", str(b or "").lower()) if t}
     return bool(ta and tb and (ta <= tb or tb <= ta))
@@ -161,10 +161,10 @@ def _quote_around(text: str, start: int, end: int, width: int = 90) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Çıkarma
+# Extraction
 # ---------------------------------------------------------------------------
 def _alternatives(question: Dict[str, Any], exclude: Iterable[str] = ()) -> List[Dict[str, str]]:
-    """Önerilen + sıradaki iki seçenek, artı/eksi notlarıyla (en fazla 3)."""
+    """The recommended + the next two options, with their pro/con notes (at most 3)."""
     skip = set(exclude)
     opts = [question.get("recommended")] + list(question.get("options") or [])
     seen: List[str] = []
@@ -179,20 +179,20 @@ def _alternatives(question: Dict[str, Any], exclude: Iterable[str] = ()) -> List
 
 
 def _extract_one(qid: str, question: Dict[str, Any], text: str, hints: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Tek kategori için {status, value, quote, options}. Hiçbir şey uydurmaz."""
+    """{status, value, quote, options} for a single category. Makes nothing up."""
     found: Dict[str, List[Tuple[str, bool, int, int]]] = {}
     for family, label, specific, rx in _PATTERNS.get(qid, []):
         m = rx.search(text)
         if m:
             found.setdefault(family, []).append((label, specific, m.start(), m.end()))
-    # Aile içinde özgül etiket varsa o; yoksa genel etiket
+    # Within the family the specific label if there is one; otherwise the generic label
     chosen: List[Tuple[str, str, int, int]] = []
     for family, entries in found.items():
         specifics = [e for e in entries if e[1]]
         pick = specifics or entries
         chosen.append((family, " + ".join(dict.fromkeys(e[0] for e in pick)), min(e[2] for e in pick), min(e[3] for e in pick)))
     if not chosen:
-        # Özel (PM'in eklediği) sorular: seçenek adı notlarda aynen geçiyorsa belirtilmiş sayılır
+        # Custom (PM-added) questions: counted as stated if the option name appears verbatim in the notes
         if qid not in _PATTERNS:
             hits = [(o, text.lower().find(o.lower())) for o in (question.get("options") or []) if o and len(o) > 2]
             hits = [(o, i) for o, i in hits if i >= 0]
@@ -202,7 +202,7 @@ def _extract_one(qid: str, question: Dict[str, Any], text: str, hints: List[Dict
             if len(hits) > 1:
                 return {"status": CELISKILI, "value": None, "quote": " | ".join(_quote_around(text, i, i + len(o)) for o, i in hits)[:300],
                         "conflict": [o for o, _ in hits]}
-        # LLM'in PM çıktısındaki ipucu: yalnızca alıntı notlarda gerçekten geçiyorsa kabul edilir
+        # Hint in the LLM's PM output: accepted only if the quote really appears in the notes
         for h in hints:
             if h.get("category") == qid and h.get("value") and h.get("quote") and re.sub(r"\s+", " ", str(h["quote"])).lower() in re.sub(r"\s+", " ", text).lower():
                 return {"status": BELIRTILMIS, "value": str(h["value"])[:200], "quote": str(h["quote"])[:240]}
@@ -219,14 +219,14 @@ def _extract_one(qid: str, question: Dict[str, Any], text: str, hints: List[Dict
 def extract_requirements(questions: List[Dict[str, Any]], spec_text: str, source_title: str = "",
                          hints: Optional[List[Dict[str, Any]]] = None,
                          prior_answers: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
-    """Soru setinin her kalemi için TR-n kaydı üretir (kalem durumu `ONAY_BEKLİYOR`)."""
+    """Produces a TR-n record for each item of the question set (item status `ONAY_BEKLİYOR`)."""
     items: List[Dict[str, Any]] = []
     for n, q in enumerate(questions, start=1):
         qid = q["id"]
         ex = _extract_one(qid, q, spec_text or "", hints or [])
         value = ex.get("value")
         if ex["status"] != BELIRTILMIS and (prior_answers or {}).get(qid):
-            value = prior_answers[qid]  # eski karar yalnızca öneri olarak gösterilir, onaylı sayılmaz (A4)
+            value = prior_answers[qid]  # the old decision is shown only as a suggestion, not counted as approved (A4)
         alts = _alternatives(q, exclude=[]) if ex["status"] != BELIRTILMIS else []
         if ex["status"] == CELISKILI:
             alts = [{"value": c, "pros": _note(c)[0], "cons": _note(c)[1]} for c in ex.get("conflict", [])][:3] or alts
@@ -244,7 +244,7 @@ def extract_requirements(questions: List[Dict[str, Any]], spec_text: str, source
 def build_requirements(questions: List[Dict[str, Any]], spec_text: str, source_title: str, project_dir: str,
                        hints: Optional[List[Dict[str, Any]]] = None, prior_answers: Optional[Dict[str, str]] = None,
                        existing: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Yeni kayıt kurar; `existing` varsa onaylı kalemler korunur, yeni notla çelişenler yeniden sorulur (§7.4 madde 9)."""
+    """Builds a new record; if `existing` is given, approved items are kept and those contradicting the new note are asked again (§7.4 item 9)."""
     fresh = extract_requirements(questions, spec_text, source_title, hints, prior_answers)
     h = _spec_hash(spec_text)
     if existing and existing.get("items"):
@@ -275,7 +275,7 @@ def build_requirements(questions: List[Dict[str, Any]], spec_text: str, source_t
 
 
 def open_questions(req: Dict[str, Any]) -> None:
-    """EKSİK / ÇELİŞKİLİ onaysız her kalem için engelleyici TECHNOLOGY sorusu açar (süre ve varsayılan yok)."""
+    """Opens a blocking TECHNOLOGY question for every unapproved EKSİK / ÇELİŞKİLİ item (no timeout and no default)."""
     qs: List[Dict[str, Any]] = req.setdefault("questions", [])
     by_item = {q.get("item_id"): q for q in qs if q.get("item_id")}
     for it in req["items"]:
@@ -307,10 +307,10 @@ def is_approved(req: Optional[Dict[str, Any]]) -> bool:
 
 def apply_approval(req: Dict[str, Any], *, answers: Optional[Dict[str, Any]] = None, approve_stated: bool = False,
                    accept_recommended: bool = False, by: str = "MANAGER") -> List[str]:
-    """Yönetici onayını uygular. `answers`: {kalem id ya da kategori: değer}. Dönen: bu çağrıda onaylanan kalem id'leri.
+    """Applies the manager's approval. `answers`: {item id or category: value}. Returns: the item ids approved in this call.
 
-    `approve_stated`: BELİRTİLMİŞ kalemleri topluca onaylar. EKSİK / ÇELİŞKİLİ kalem yalnızca açık cevapla (ya da
-    deneme bayrağında `accept_recommended`) onaylanır.
+    `approve_stated`: approves the BELİRTİLMİŞ items in bulk. An EKSİK / ÇELİŞKİLİ item is approved only with an explicit answer (or
+    `accept_recommended` in the trial flag).
     """
     answers = answers or {}
     changed: List[str] = []
@@ -335,9 +335,9 @@ def apply_approval(req: Dict[str, Any], *, answers: Optional[Dict[str, Any]] = N
 
 
 def parse_approved_markdown(text: str) -> Dict[str, Dict[str, Any]]:
-    """`TECH_REQUIREMENTS.md` (durum ONAYLANDI) → {TR-n: {value, by, at, adr}}. Belge git'tedir; durum kaydı (settings) kaybolursa onaylı kararlar
-    buradan geri kurulur (saha 2026-10-14: ayar dosyası sıfırlanınca kapı yedi onaylı soruyu yeniden açtı). Onaylı değilse boş döner.
-    Alıntı hücresi `|` içerebildiğinden satır baştan (id, etiket, karar) ve sondan (onay, ADR) okunur."""
+    """`TECH_REQUIREMENTS.md` (status ONAYLANDI) -> {TR-n: {value, by, at, adr}}. The doc is in git; if the state record (settings) is lost, the approved decisions
+    are rebuilt from here (field 2026-10-14: when the settings file was reset the gate reopened seven approved questions). Empty if not approved.
+    Since a quote cell may contain `|`, a row is read from the start (id, label, decision) and from the end (approval, ADR)."""
     if not any(v in (text or "") for v in I18N.variants("**Durum:** ONAYLANDI")):
         return {}
     out: Dict[str, Dict[str, Any]] = {}
@@ -356,7 +356,7 @@ def parse_approved_markdown(text: str) -> Dict[str, Dict[str, Any]]:
 
 
 def restore_approvals(req: Dict[str, Any], approved: Dict[str, Dict[str, Any]]) -> List[str]:
-    """`parse_approved_markdown` çıktısını kayda uygular (kalem onaylı, soru kapalı, ilk onay tarihi ve ADR numaraları). Döner: geri kurulan kalem id'leri."""
+    """Applies the `parse_approved_markdown` output to the record (item approved, question closed, first approval date and ADR numbers). Returns: the item ids rebuilt."""
     changed: List[str] = []
     for it in req.get("items", []):
         a = approved.get(it["id"])
@@ -376,7 +376,7 @@ def restore_approvals(req: Dict[str, Any], approved: Dict[str, Dict[str, Any]]) 
 
 
 def tech_tokens(req: Dict[str, Any]) -> Set[str]:
-    """Onaylı değerlerdeki ve kayıtlı kütüphanelerdeki adlar (bağımlılık denetimi için)."""
+    """Names in the approved values and in the registered libraries (for the dependency check)."""
     toks: Set[str] = set()
     for it in req.get("items", []):
         if it.get("status") == ONAYLANDI and it.get("value"):
@@ -389,7 +389,7 @@ def tech_tokens(req: Dict[str, Any]) -> Set[str]:
 
 
 # ---------------------------------------------------------------------------
-# Dosya üretimi (§10.7) ve ADR
+# File generation (§10.7) and ADR
 # ---------------------------------------------------------------------------
 def render_markdown(req: Dict[str, Any], project_name: str, adr_ref: Optional[str] = None) -> str:
     items = req["items"]
@@ -403,7 +403,7 @@ def render_markdown(req: Dict[str, Any], project_name: str, adr_ref: Optional[st
              tx("## 1. Teknolojiler"),
              tx("| # | Kategori | Karar | Notlardaki durum | Kaynak ve alıntı | Onay | ADR |"), "|---|---|---|---|---|---|---|"]
     cell = lambda s: str(s if s not in (None, "") else "-").replace("|", "/").replace("\n", " ")
-    shown = {BELIRTILMIS: tx("BELİRTİLMİŞ"), EKSIK: tx("EKSİK"), CELISKILI: tx("ÇELİŞKİLİ")}      # kayıtlı değer sabit kalır, yalnızca belgede proje diline çevrilir
+    shown = {BELIRTILMIS: tx("BELİRTİLMİŞ"), EKSIK: tx("EKSİK"), CELISKILI: tx("ÇELİŞKİLİ")}      # the stored value stays fixed, only translated into the project language in the doc
     for it in items:
         status = shown.get(it["extracted_status"], it["extracted_status"]) + (f" → {it['question_id']}" if it.get("question_id") and it["extracted_status"] != BELIRTILMIS else "")
         quote = f"{it['source'] + ': ' if it.get('source') else ''}\"{it['quote']}\"" if it.get("quote") else tx("Notlarda yok")
@@ -463,7 +463,7 @@ def render_adr(number: str, title: str, items: List[Dict[str, Any]], context: st
 def write_documents(req: Dict[str, Any], project_dir: str, docs_rel: str, project_name: str,
                     adr_title: Optional[str] = None, adr_items: Optional[List[Dict[str, Any]]] = None,
                     adr_context: str = "", by: str = "MANAGER") -> List[str]:
-    """TECH_REQUIREMENTS.md'yi (ve gerekirse ADR'yi) proje klasörüne yazar; yazılan göreli yolları döner."""
+    """Writes TECH_REQUIREMENTS.md (and the ADR if needed) to the project folder; returns the relative paths written."""
     written = []
     base = os.path.abspath(project_dir)
     if adr_title and adr_items:
@@ -487,7 +487,7 @@ def write_documents(req: Dict[str, Any], project_dir: str, docs_rel: str, projec
 
 
 # ---------------------------------------------------------------------------
-# Bağımlılık denetimi (§7.4 madde 8)
+# Dependency check (§7.4 item 8)
 # ---------------------------------------------------------------------------
 _MANIFEST_RX = re.compile(r"(^|/)(requirements[^/]*\.txt|pyproject\.toml|package\.json|composer\.json|go\.mod|dockerfile[^/]*|docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml)$", re.IGNORECASE)
 _IGNORED = {"python", "php", "pip", "setuptools", "wheel", "npm", "node", "go", "ext-json", "ext-mbstring", "scratch", "alpine"}
@@ -502,7 +502,7 @@ def is_manifest(rel: str) -> bool:
 
 
 def parse_dependencies(rel: str, content: str) -> Set[str]:
-    """Manifestten bağımlılık / imaj adlarını çıkarır (dış kütüphane kullanmaz)."""
+    """Extracts dependency / image names from the manifest (uses no external library)."""
     r = rel.replace("\\", "/").lower()
     base = r.rsplit("/", 1)[-1]
     out: Set[str] = set()
@@ -543,7 +543,7 @@ def parse_dependencies(rel: str, content: str) -> Set[str]:
             for m in re.finditer(r"^\s*FROM\s+(?:--platform=\S+\s+)?([^\s:@]+)", content, re.IGNORECASE | re.MULTILINE):
                 out.add(_norm(m.group(1).rsplit("/", 1)[-1]))
         elif "compose" in base:
-            # Servis blokları (2 boşluk girintili anahtarlar): `build:` olan servisin `image:` adı yerelde derlenen imajın etiketidir, dış bağımlılık değildir
+            # Service blocks (keys indented 2 spaces): the `image:` name of a service that has `build:` is the tag of a locally built image, not an external dependency
             blocks = re.split(r"(?m)^(?=  [A-Za-z0-9_.-]+:\s*$)", content)
             for b in (blocks if len(blocks) > 1 else [content]):
                 if len(blocks) > 1 and re.search(r"(?m)^\s+build:", b):
@@ -570,9 +570,9 @@ def _allowed(name: str, tokens: Set[str]) -> bool:
 
 
 def audit_dependencies(req: Optional[Dict[str, Any]], project_dir: str, files: List[Dict[str, Any]]) -> List[Dict[str, str]]:
-    """Teslimde yeni eklenen ama onaylı teknolojilerde / kayıtlı kütüphanelerde olmayan bağımlılıklar.
+    """Dependencies newly added in the delivery but absent from the approved technologies / registered libraries.
 
-    Kayıt yoksa (eski proje, kapı hiç kurulmadı) denetim atlanır. Önceden diskte olan bağımlılıklar yeni sayılmaz.
+    If there is no record (old project, the gate was never set up) the check is skipped. Dependencies already on disk do not count as new.
     """
     if not req or not is_approved(req):
         return []
