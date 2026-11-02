@@ -255,6 +255,9 @@ class TaskHandler(StepHandler):
         if self.agent_id == "FRONTEND_DEV":
             from ..ui_screens import CONTRACT_HINT
             extra = tx(CONTRACT_HINT)
+        if self.agent_id == "DEVOPS":
+            from ..preview import PREVIEW_HINT
+            extra += "\n" + tx(PREVIEW_HINT)
         if self.ui_design:
             url = str((ctx.hub.get_settings() or {}).get("claude_design_url") or "").strip()
             if self.issue.get("redesign"):

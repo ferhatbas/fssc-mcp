@@ -6,6 +6,7 @@ durumları `hub.sprint_state` (kalıcı: `.fs-workspace/sprint_state.json`) ve `
 from __future__ import annotations
 
 import asyncio
+import logging
 
 NL = chr(10)
 from datetime import datetime, timezone
@@ -21,6 +22,8 @@ from . import sprint as SP
 from .paths import hub_docs_path
 from .runs import PipelineRun, StepRecord
 from .steps import SERVER_SIDE_ORDERS
+
+log = logging.getLogger("fssc.sprint_flow")
 
 REVIEW_GATES = (5, 6, 7, 9)   # sözleşme uyumu, QA, E2E, PO kabulü (§7.3); ARCHITECT gözden geçirmesi F6'da eklenir
 
@@ -543,6 +546,11 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
     else:
         retro_rel = f"{docs_rel}/meetings/{date}_sprint-{n}-review-retro.md"
         sp["meetings"]["review_retro"] = SP._write(project_dir, retro_rel, SP.retro_markdown(sp, hub.jira_issues))
+    try:
+        from . import preview as PV
+        await PV.refresh_after_sprint(hub)          # demo kapısı: önizleme ortamı sprintin son değişiklikleriyle yeniden derlenir (arka planda)
+    except Exception:                               # önizleme hatası sprint kapanışını bozmasın
+        log.warning("preview refresh failed", exc_info=True)
     if hub.get_settings().get("auto_commit", True):
         await SCM.commit_all(project_dir, tx("chore(sprint-{n}): sprint {n} kapanışı ve review-retro", n=n))
         tag = await SCM.tag(project_dir, f"fssc/sprint-{n}", sp["goal"])

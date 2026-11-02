@@ -1646,6 +1646,37 @@ async def approve_step_endpoint(body: Dict[str, Any] = {}):
     return JSONResponse(status_code=status_code, content=result)
 
 
+@app.get("/api/preview")
+async def preview_status():
+    """Önizleme ortamı: tanım, servis durumları, adresler ve (tanım yoksa) algılanan öneri."""
+    from . import preview as PV
+    return JSONResponse(content=await PV.status(hub))
+
+
+@app.post("/api/preview/{action}")
+async def preview_action(action: str, body: Dict[str, Any] = {}):
+    """start | stop | rebuild | config (tanımı kaydet) | detect-save (algılanan öneriyi kaydet)."""
+    from . import preview as PV
+    if action in ("start", "rebuild"):
+        res = await PV.start(hub, rebuild=(action == "rebuild"))
+    elif action == "stop":
+        res = await PV.stop(hub)
+    elif action == "config":
+        res = await PV.save(hub, (body or {}).get("config") or body)
+    elif action == "detect-save":
+        res = await PV.save(hub, PV.detect(PV.project_dir(hub)))
+    else:
+        return JSONResponse(status_code=404, content={"error": "unknown action"})
+    code = 200 if res.get("status") in ("STARTING", "STOPPED", "SAVED") else (400 if res.get("status") in ("INVALID", "REFUSED") else 409)
+    return JSONResponse(status_code=code, content=res)
+
+
+@app.get("/api/preview-logs/{name}")
+async def preview_logs(name: str, limit: int = 4000):
+    from . import preview as PV
+    return JSONResponse(content={"name": name, "log": PV.logs(hub, name, max(200, min(int(limit), 20000)))})
+
+
 @app.post("/api/pipeline/reset-step")
 async def reset_step_endpoint(body: Dict[str, Any] = {}):
     """Onay bekleyen adımı sıfırlar: önceki geri bildirimler ve teslim yok sayılır, adım yeni talimatla baştan üretilir."""

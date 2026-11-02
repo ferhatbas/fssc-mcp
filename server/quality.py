@@ -277,6 +277,19 @@ async def close_report(hub, run, sp: Dict[str, Any], project_dir: str, create_ta
     else:
         rep["e2e"] = {"status": (last_e2e or {}).get("status", "YOK"), "bug_opened": False}
 
+    # Demo kapısı: sprint kapanışında önizleme ortamı tanımlı olmalı (yönetici o ana kadarki uygulamayı elle deneyebilsin); yoksa DevOps'a iş açılır
+    from . import preview as PV
+    pv_cfg, _src = PV.config(hub)
+    pv_title = tx("Önizleme ortamını tanımla: servisler, komutlar, portlar, sağlık adresleri")
+    pv_open = any(str(i.get("title") or "").startswith(pv_title[:30]) and i.get("status") != "DONE" and not i.get("deleted") for i in hub.jira_issues.values())
+    if not pv_cfg["services"] and not pv_open:
+        bugs.append({"task_key": "PREVIEW", "title": pv_title[:160], "role": "DEVOPS", "work_type": "DEVOPS", "priority": "P1",
+                     "description": tx("Yönetici o ana kadar geliştirilen uygulamayı elle deneyebilmeli. Teslim zarfındaki `payload.preview` alanına önizleme tanımını yaz "
+                                       "(servisler: backend, web arayüzü; her biri için `run`, `port`, `health_path`, gerekiyorsa `install`/`build` ve `cwd`; ayrıca test kullanıcısı). "
+                                       "Var olan package.json betiklerini kullan; web arayüzünün başlatma betiği yoksa ekle."),
+                     "acceptance_criteria": [tx("Önizleme tanımı kayıtlı; panodan Başlat'a basınca her servisin sağlık adresi yanıt verir")],
+                     "ac_refs": [], "depends_on": [], "story_ref": "", "files_hint": ["devops/preview.json"]})
+
     changed = [a for a in _sprint_artifacts(run, n) if os.path.basename(a).lower() in DOCKER_FILES]
     if changed:
         res = await asyncio.to_thread(G.container_verify, project_dir, "")

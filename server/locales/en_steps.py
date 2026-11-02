@@ -772,4 +772,28 @@ EN = {
         'UI scenarios failed and no verification.client_run / client_url is defined for the web client: the UI was never started.',
     'verification.client_run ve client_url tanımlı; web arayüzü başlar ve adresi yanıt verir':
         'verification.client_run and client_url are defined; the web client starts and its address responds',
+    'Önizleme tanımı kaydedildi; panodan başlatılabilir.':
+        'The preview definition was saved; it can be started from the dashboard.',
+    'Önizleme tanımı yok: DevOps tanımlasın ya da önerilen tanımı kaydedin.':
+        'There is no preview definition: let DevOps define it or save the suggested one.',
+    'Geçerli servis yok: her servis için `run` komutu ve `port` zorunlu.':
+        'No valid service: every service needs a `run` command and a `port`.',
+    'Komut izin listesinde değil: {cmd}':
+        'Command is not on the allowlist: {cmd}',
+    'Süreç beklenmedik biçimde kapandı.':
+        'The process exited unexpectedly.',
+    'Zaman aşımı ({secs} sn)':
+        'Timed out ({secs} s)',
+    'docker compose başarısız: {out}':
+        'docker compose failed: {out}',
+    '{step} başarısız: {out}':
+        '{step} failed: {out}',
+    'Önizleme ortamını tanımla: servisler, komutlar, portlar, sağlık adresleri':
+        'Define the preview environment: services, commands, ports, health URLs',
+    'Yönetici o ana kadar geliştirilen uygulamayı elle deneyebilmeli. Teslim zarfındaki `payload.preview` alanına önizleme tanımını yaz (servisler: backend, web arayüzü; her biri için `run`, `port`, `health_path`, gerekiyorsa `install`/`build` ve `cwd`; ayrıca test kullanıcısı). Var olan package.json betiklerini kullan; web arayüzünün başlatma betiği yoksa ekle.':
+        "The manager must be able to try the app built so far by hand. In the delivery envelope's `payload.preview` field write the preview definition (services: backend, web client; for each `run`, `port`, `health_path`, if needed `install`/`build` and `cwd`; also a test user). Use the existing package.json scripts; add a start script for the web client if it has none.",
+    "Önizleme tanımı kayıtlı; panodan Başlat'a basınca her servisin sağlık adresi yanıt verir":
+        "The preview definition is saved; pressing Start on the dashboard makes every service's health URL respond",
+    '`payload.preview` (isteğe bağlı, DevOps): yöneticinin uygulamayı elle deneyebileceği önizleme ortamı tanımı: {"services":[{"name":"backend","cwd":"apps/backend","install":"npm install","build":"","run":"npm start","port":3000,"health_path":"/health"},{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. Her servis için `run` ve `port` zorunlu; `run` var olan betikleri kullansın (package.json\'da olmayan betik yazma); servis PORT ortam değişkenini okumalı.':
+        '`payload.preview` (optional, DevOps): definition of the preview environment in which the manager can try the app by hand: {"services":[{"name":"backend","cwd":"apps/backend","install":"npm install","build":"","run":"npm start","port":3000,"health_path":"/health"},{"name":"web","cwd":"apps/web","install":"npm install","run":"npm run dev -- --port 5173 --host 127.0.0.1","port":5173,"health_path":"/"}],"test_user":{"username":"...","password":"...","role":"..."},"mode":"auto","auto_refresh":true}. `run` and `port` are required for every service; `run` must use existing scripts (do not write a script that is not in package.json); the service must read the PORT environment variable.',
 }

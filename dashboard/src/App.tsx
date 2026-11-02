@@ -26,6 +26,7 @@ import { ModelSwitcherModal } from './components/ModelSwitcherModal';
 import { QueuedRunBanner } from './components/QueuedRunBanner';
 import { ProjectPausedBanner } from './components/ProjectPausedBanner';
 import { IdleRunBanner } from './components/IdleRunBanner';
+import { PreviewPanel } from './components/PreviewPanel';
 import { SprintBlockedBanner } from './components/SprintBlockedBanner';
 import { GoalsStrip } from './components/GoalsStrip';
 import { ProjectSettingsModal } from './components/ProjectSettingsModal';
@@ -69,13 +70,14 @@ import {
   BookOpenText,
   FolderTree,
   BarChart3,
+  MonitorPlay,
   Terminal,
   Palette,
 } from 'lucide-react';
 import { Agent, KanbanState, KanbanTask, JiraIssueStatus, StepApprovalInfo, JiraIssue, PipelineRun, StepRecord } from './types/telemetry';
 import { DEFAULT_TARGET_URL } from './config';
 
-type ActiveView = 'MESH_VIEW' | 'JIRA_VIEW' | 'REPORTS_VIEW';
+type ActiveView = 'MESH_VIEW' | 'JIRA_VIEW' | 'REPORTS_VIEW' | 'PREVIEW_VIEW';
 
 /** Pixel-art "Ofis" görünümü şimdilik gizli; açmak için true yapın (bileşen ve kod yerinde duruyor). */
 const SHOW_PIXEL_OFFICE = false;
@@ -206,7 +208,7 @@ export function App() {
   const [isRunHistoryOpen, setIsRunHistoryOpen] = useState<boolean>(false);
 
   // Görünüm Tabı (Topoloji Ağı veya Jira Tahtası)
-  const [activeView, setActiveView] = usePersistedState<ActiveView>('ag_active_view', 'MESH_VIEW', ['MESH_VIEW', 'JIRA_VIEW', 'REPORTS_VIEW'] as const);
+  const [activeView, setActiveView] = usePersistedState<ActiveView>('ag_active_view', 'MESH_VIEW', ['MESH_VIEW', 'JIRA_VIEW', 'REPORTS_VIEW', 'PREVIEW_VIEW'] as const);
   // Ağ Görünümü İçi Segment (Ofis vs Topoloji)
   const [meshViewSaved, setMeshView] = usePersistedState<'ofis' | 'topoloji' | 'petek'>('ag_mesh_view', 'topoloji', ['ofis', 'topoloji', 'petek'] as const);
   // Pixel-art ofis görünümü şimdilik gizli (SHOW_PIXEL_OFFICE); daha önce seçilmişse topolojiye düşer
@@ -713,6 +715,7 @@ export function App() {
               title: t('menu.runTestsOnlyTitle'), disabled: isExecuting, onClick: handleRunTestsOnly },
           ]}
         />
+        <RailButton label={t('rail.preview', undefined, 'Önizleme')} active={activeView === 'PREVIEW_VIEW'} onClick={() => setActiveView('PREVIEW_VIEW')} title={t('rail.previewTitle', undefined, 'Önizleme ortamı: uygulamayı elle dene')} icon={<MonitorPlay />} />
         <RailButton label={t('rail.reports')} active={activeView === 'REPORTS_VIEW'} onClick={() => setActiveView('REPORTS_VIEW')} title={t('rail.reportsTitle')} icon={<BarChart3 />} />
         <div className="flex-1" />
         <ToolbarMenu
@@ -905,7 +908,9 @@ export function App() {
 
       {/* 4. Ana Çalışma Alanı */}
       <div className="flex-1 flex overflow-hidden gap-3.5 min-h-0">
-        {activeView === 'REPORTS_VIEW' ? (
+        {activeView === 'PREVIEW_VIEW' ? (
+          <PreviewPanel />
+        ) : activeView === 'REPORTS_VIEW' ? (
           <ReportsView />
         ) : activeView === 'MESH_VIEW' ? (
           /* Görünüm 1: Ajan Ağı / Ofis + Kanban + Olay Akışı */

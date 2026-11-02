@@ -898,6 +898,12 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         inserted += await expand_backlog(hub, run, record, payload)
     if record.kind == "rescope":
         await _apply_rescope(hub, run, record, payload)
+    if isinstance(payload.get("preview"), dict) and record.kind in ("task", "fix", "phase"):
+        from . import preview as _PV
+        saved = await _PV.save(hub, payload["preview"])           # DevOps önizleme tanımı teslim etti
+        result.extra["preview"] = saved.get("status")
+        if saved.get("status") == "SAVED":
+            result.summary = f"{result.summary} " + tx("Önizleme tanımı kaydedildi; panodan başlatılabilir.")
     if record.kind == "diagnose":
         from . import stuck as _ST
         await _ST.resolve_diagnosis(hub, run, record, payload)

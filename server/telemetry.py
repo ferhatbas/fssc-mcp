@@ -85,6 +85,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "design_first": True,            # arayüz işi var, tasarım yoksa: DESIGNER görevi (tasarım sistemi + ilk ekranlar, yönetici onaylı) frontend'den önce açılır
     "skip_satisfied_tasks": True,    # görevin dosyaları commit'li ve doğrulama geçiyorsa (TEST/DEVOPS/DOCS) ajana iş verilmeden sunucuca kapatılır
     "verify_light": True,            # artımlı adımlarda build de atlanır (lint + değişen testler); build her 5. adımdaki tam doğrulamada koşar
+    "preview": {},                     # önizleme ortamı tanımı (bkz. server/preview.py): DevOps yazar, yönetici panodan başlatır/durdurur/yeniden derler
     "stuck_diagnosis": True,           # takılan işte soru yerine önce model teşhisi: nedeni bulur, düzeltmeyi ilk seferde kendisi uygular, tekrarında 3-4 seçenekle sorar
     "design_concepts": 3,              # tasarım adımında yöneticiye sunulacak konsept sayısı (0 = kapalı, en fazla 4); seçim kalıcı karar olur
     "verify_scope": "incremental",   # 'incremental': görev/düzeltme adımlarında yalnızca değişen dosyaların testleri (her 5. adımda ve faz adımlarında tam paket); 'full': hep tam paket
@@ -2742,6 +2743,9 @@ class TelemetryHub:
             elif key == "api_reasoning_effort" and isinstance(value, str):
                 from .llm.model_api import EFFORTS
                 merged[key] = value.strip().lower() if value.strip().lower() in EFFORTS else ""
+            elif key == "preview":
+                from .preview import sanitize as _preview_sanitize
+                merged[key] = _preview_sanitize(value) if isinstance(value, dict) and value else {}
             elif key == "design_concepts":
                 try:
                     merged[key] = max(0, min(int(value), 4))

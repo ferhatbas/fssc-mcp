@@ -124,7 +124,7 @@ def resolve_run_cmd(project_dir: str, run_cmd: str) -> str:
 
 
 async def start_app(project_dir: str, run_cmd: str, health_url: str, log_dir: Optional[str] = None,
-                    timeout_s: float = APP_START_TIMEOUT_S) -> Dict[str, Any]:
+                    timeout_s: float = APP_START_TIMEOUT_S, extra_env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
     Uygulamayı başlatır ve sağlık adresini bekler.
     Dönüş: {'ok': bool, 'app': RunningApp|None, 'status': int|None, 'error': str|None, 'log': str}
@@ -134,7 +134,7 @@ async def start_app(project_dir: str, run_cmd: str, health_url: str, log_dir: Op
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, "app_run.log")
     from .verify import subprocess_env
-    env = {**subprocess_env(), "BROWSER": "none"}
+    env = {**subprocess_env(), "BROWSER": "none", **(extra_env or {})}
     try:
         log_fh = open(log_path, "wb")
         kwargs: Dict[str, Any] = hidden()                  # Windows: pencere açma (uygulamanın alt süreçleri gizli konsolu devralır)
