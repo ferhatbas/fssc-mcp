@@ -547,6 +547,12 @@ export interface EngineSettings {
   /** 'client': an MCP client pulls the run (Claude Desktop, Muse Code…); 'api': the in-server driver generates via the model API (key in the MODEL_API_KEY environment variable) */
   api_token_budget?: number;
   api_reasoning_effort?: '' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+  /** chars of a rejected output fed back to the model (0 = whole output) */
+  api_reject_context_chars?: number;
+  /** comma-separated hosts the API base URL may point to (empty = any https host) */
+  api_allowed_hosts?: string;
+  /** per agent role reasoning level, e.g. { DOCUMENTOR: 'minimal' }; empty = the global level */
+  api_reasoning_by_role?: Record<string, string>;
   execution_driver?: 'client' | 'api';
   api_base_url?: string;
   api_model?: string;

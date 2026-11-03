@@ -1686,6 +1686,9 @@ CHUNKS.push({
     'apiu.lastReject': 'Son red',
     'apiu.chars': 'karakter',
     'apiu.truncated': 'çıktı kesildi',
+    'apiu.lastCall': 'Son çağrı',
+    'apiu.truncatedCount': 'kesilen',
+    'apiu.attempts': 'deneme',
   },
   en: {
     'run.cp.agoNow': 'just now',
@@ -1932,6 +1935,9 @@ CHUNKS.push({
     'apiu.lastReject': 'Last rejection',
     'apiu.chars': 'chars',
     'apiu.truncated': 'output truncated',
+    'apiu.lastCall': 'Last call',
+    'apiu.truncatedCount': 'cut off',
+    'apiu.attempts': 'attempts',
   },
   es: {
     'run.cp.agoNow': 'justo ahora',
@@ -2178,6 +2184,9 @@ CHUNKS.push({
     'apiu.lastReject': 'Último rechazo',
     'apiu.chars': 'caracteres',
     'apiu.truncated': 'salida truncada',
+    'apiu.lastCall': 'Última llamada',
+    'apiu.truncatedCount': 'cortadas',
+    'apiu.attempts': 'intentos',
   },
   de: {
     'run.cp.agoNow': 'gerade eben',
@@ -2424,6 +2433,9 @@ CHUNKS.push({
     'apiu.lastReject': 'Letzte Ablehnung',
     'apiu.chars': 'Zeichen',
     'apiu.truncated': 'Ausgabe abgeschnitten',
+    'apiu.lastCall': 'Letzter Aufruf',
+    'apiu.truncatedCount': 'abgeschnitten',
+    'apiu.attempts': 'Versuche',
   },
 });
 
