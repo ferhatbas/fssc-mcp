@@ -154,6 +154,12 @@ async def lifespan(_app: FastAPI):
         except Exception:
             logging.getLogger("fssc.stuck").warning("stuck: auto-resolve at startup failed", exc_info=True)
         try:
+            from . import pipeline as P
+            if await P.start_next_sprint_if_idle(hub):
+                logging.getLogger("fssc.chain").info("chain: next sprint started at server start (the previous run had ended)")
+        except Exception:
+            logging.getLogger("fssc.chain").warning("chain: could not continue at startup", exc_info=True)
+        try:
             CB.bridge(hub).sync_auto_runner()     # G3: automatic runner loop if the setting is on
         except Exception:
             pass

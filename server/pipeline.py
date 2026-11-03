@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1837,6 +1838,43 @@ async def ensure_decisions(hub, run: PipelineRun, record: StepRecord) -> Optiona
     return token
 
 
+async def continue_chain_if_pending(hub, run: PipelineRun) -> bool:
+    """A sprint-chain resume decided while this run was still finishing starts the next sprint now that it has ended."""
+    st = SP.ensure_state(hub)
+    pend = st.get("chain_pending")
+    if not pend or run.mode != "sprint" or run.project_id != hub.active_project_id:
+        return False
+    st["chain_pending"] = None
+    hub.mark_dirty()
+    try:
+        from . import conflict as CF
+        await CF.resume_chain(hub, str((pend or {}).get("note") or ""), str((pend or {}).get("question_id") or ""))
+        return True
+    except Exception:  # noqa: BLE001
+        logging.getLogger("fssc.chain").warning("chain: could not start the next sprint after %s", run.run_id, exc_info=True)
+        return False
+
+
+async def start_next_sprint_if_idle(hub) -> bool:
+    """Server start: an ACTIVE sprint project with auto_chain on, no run in flight and its last sprint CLOSED continues by itself (the chain broke with the restart)."""
+    pid = hub.active_project_id
+    if not pid or not SP.enabled(hub) or not SP.cfg(hub)["auto_chain"]:
+        return False
+    st = SP.ensure_state(hub)
+    if st.get("project_status") != "ACTIVE" or st.get("pause_reason"):
+        return False
+    sprints = st.get("sprints") or []
+    if not sprints or sprints[-1].get("status") != "CLOSED":
+        return False
+    live = hub.active_run_for(pid)
+    if live is not None and not live.is_terminal:
+        return False
+    from .engine.api import LocalRunsApi
+    api = getattr(hub, "_runs_api", None) or LocalRunsApi(hub)
+    res = await api.start_sprint_run(project_id=pid, with_intake=False)
+    return str(res.get("status") or "").upper() in ("STARTED", "QUEUED", "ACTIVE", "RESUMED")
+
+
 async def finalize_run(hub, run: PipelineRun, status: Optional[str] = None, reason: str = ""):
     if status:
         run.finish(status, reason)
@@ -1847,6 +1885,7 @@ async def finalize_run(hub, run: PipelineRun, status: Optional[str] = None, reas
         hub.auto_proceed_run_id = None
     await hub.settle_agents_after_run(completed=(run.status == "COMPLETED"))
     await publish_run(hub, run)
+    await continue_chain_if_pending(hub, run)
     await hub.broadcast({
         "type": "JIRA_BATCH_COMPLETED",
         "run_id": run.run_id,

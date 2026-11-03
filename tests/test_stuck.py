@@ -866,3 +866,24 @@ async def test_open_questions_with_a_model_recommendation_are_resolved_by_fssc_i
     assert done == [q1["id"]]
     assert q1["status"] == "ANSWERED" and q1["answered_by"] == "SYSTEM" and q1["answer"] == "A" and any(s.kind == "fix" for s in run.steps)
     assert q2["status"] == "OPEN"                                                            # escalated by the model: stays with the manager
+
+
+async def test_a_chain_resume_decided_while_the_run_still_runs_starts_the_next_sprint_when_it_ends(hub, tmp_project, monkeypatch):
+    from server import conflict as CF
+    from server import pipeline as P
+    from server import sprint as SP
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    started = []
+
+    class FakeApi:
+        async def start_sprint_run(self, **kw):
+            started.append(kw)
+            return {"status": "STARTED", "run": {"run_id": "run-next"}}
+    hub._runs_api = FakeApi()
+    await CF.resume_chain(hub, "note", "Q-9")                                  # the closing run is still active
+    assert not started and SP.ensure_state(hub)["chain_pending"]["question_id"] == "Q-9"
+    run.finish("COMPLETED", reason="test")
+    assert await P.continue_chain_if_pending(hub, run) is True
+    assert len(started) == 1 and SP.ensure_state(hub)["chain_pending"] is None

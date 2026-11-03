@@ -151,6 +151,12 @@ async def resume_chain(hub, note: str = "", question_id: str = "") -> None:
     from .engine.api import LocalRunsApi
     st = SP.ensure_state(hub)
     st["project_status"], st["pause_reason"] = "ACTIVE", None
+    live = hub.active_run_for(hub.active_project_id)
+    if live is not None and not live.is_terminal:
+        # the decision came while the closing run is still finishing (the circuit-break diagnosis runs inside it): the next sprint starts when that run ends
+        st["chain_pending"] = {"note": note, "question_id": question_id}
+        hub.mark_dirty()
+        return
     hub.mark_dirty()
     api = getattr(hub, "_runs_api", None) or LocalRunsApi(hub)
     res = await api.start_sprint_run(project_id=hub.active_project_id, with_intake=False)

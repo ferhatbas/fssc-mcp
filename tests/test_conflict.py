@@ -73,6 +73,7 @@ async def test_circuit_breaker_asks_and_answer_A_starts_the_next_sprint_by_itsel
     monkeypatch.setattr(API, "start_sprint_run", fake_start)
     await CF.apply_resume_chain(hub, {**q, "answer": "B"})
     assert not started and st["project_status"] == "PAUSED"                 # B: stays paused
+    run.finish("COMPLETED", reason="test")                                   # the closing run has ended: the chain resumes at once
     await CF.apply_resume_chain(hub, {**q, "answer": "A"})
     assert len(started) == 1 and st["project_status"] == "ACTIVE" and st["pause_reason"] is None      # A: FS-SC started the next sprint by itself
 
