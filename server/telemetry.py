@@ -74,6 +74,9 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "api_reasoning_effort": "low",      # API driver: reasoning level (minimal|low|medium|high|xhigh; empty = API default). Reasoning takes room from the output budget and is billed
     "api_token_budget": 600000,         # API driver: total token cap per run (0 = unlimited); the run pauses when it fills
     "api_model": "",                    # empty: the model chosen in the dashboard if the project provider is Meta, otherwise muse-spark-1.3
+    "api_reject_context_chars": 6000,   # API driver: after a rejected delivery the previous output is fed back clipped to this many chars (0 = whole output, the old behaviour)
+    "api_allowed_hosts": "",            # API driver: comma-separated hosts the base URL may point to (empty = any https host, the old behaviour)
+    "api_reasoning_by_role": {},        # API driver: {"DOCUMENTOR": "minimal"} overrides api_reasoning_effort per agent role (empty = global level for every role)
     "approval_mode": "every_step",      # 'auto' | 'critical_only' | 'every_step' | 'note_and_continue'
     "pacing": "natural",                # 'instant' | 'natural'
     # Full lifecycle (see server/pipeline.py, server/verify.py, server/scm.py)
@@ -2738,8 +2741,21 @@ class TelemetryHub:
             elif key in ("e2e_target_url",) and isinstance(value, str):
                 merged[key] = value
             elif key == "api_base_url" and isinstance(value, str):
-                from .llm.model_api import sanitize_base_url
-                merged[key] = "" if not value.strip() else sanitize_base_url(value)
+                from .llm.model_api import parse_allowed_hosts, sanitize_base_url
+                hosts = parse_allowed_hosts(merged.get("api_allowed_hosts"))
+                merged[key] = "" if not value.strip() else sanitize_base_url(value, hosts)
+            elif key == "api_allowed_hosts" and isinstance(value, (str, list)):
+                from .llm.model_api import parse_allowed_hosts
+                merged[key] = ",".join(parse_allowed_hosts(value))[:300]
+            elif key == "api_reject_context_chars":
+                try:
+                    merged[key] = max(0, min(int(value), 200_000))
+                except (TypeError, ValueError):
+                    pass
+            elif key == "api_reasoning_by_role" and isinstance(value, dict):
+                from .llm.model_api import EFFORTS
+                merged[key] = {re.sub(r"[^A-Z0-9_]", "", str(k).upper())[:40]: str(v).strip().lower() for k, v in value.items()
+                               if re.sub(r"[^A-Z0-9_]", "", str(k).upper()) and str(v).strip().lower() in EFFORTS}
             elif key == "api_reasoning_effort" and isinstance(value, str):
                 from .llm.model_api import EFFORTS
                 merged[key] = value.strip().lower() if value.strip().lower() in EFFORTS else ""

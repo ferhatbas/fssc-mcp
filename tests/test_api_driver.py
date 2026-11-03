@@ -139,10 +139,11 @@ async def test_token_budget_exhausted_pauses_the_run(hub, tmp_project, monkeypat
     monkeypatch.setattr(mcp_client, "MAX_STEP_ATTEMPTS", 99)
     api = LocalRunsApi(hub)
     rid = await _start(hub, api)
-    await hub.update_settings({"api_token_budget": 10})
-    llm = FakeLlm(texts=["json değil"] * 10)                     # every call is 14 tokens
+    await hub.update_settings({"api_token_budget": 20000})
+    spent = MA.Completion(text="json değil", tokens_in=5, tokens_out=20000)       # one call uses up the whole budget
+    llm = FakeLlm(texts=[spent] * 10)
     assert await AD.drive(api, rid, llm) == "ERROR"
-    assert len(llm.calls) == 1 and "bütçesi" in AD.last_error[rid]
+    assert len(llm.calls) == 1 and "bütçesi doldu" in AD.last_error[rid]          # the budget filled by the call stops the next one
 
 
 async def test_server_side_rejection_loop_after_delivery_is_capped_too(hub, tmp_project, monkeypatch):

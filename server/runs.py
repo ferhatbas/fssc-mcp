@@ -104,6 +104,7 @@ class PipelineRun:
     # Manager intervention: notes and revision requests left from the dashboard (put into the next step's context)
     manager_notes: List[Dict[str, Any]] = field(default_factory=list)
     last_decision: str = ""          # last approval decision (if 'REVISE' the client gets the same step again)
+    api_usage: Dict[str, int] = field(default_factory=dict)   # API driver counters including rejected/truncated calls (tokens_in/tokens_out/calls/rejected): the budget does not refill after a restart
 
     # ------------------------------------------------------------------
     # Helpers
