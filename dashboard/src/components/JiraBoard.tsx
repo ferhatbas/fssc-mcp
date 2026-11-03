@@ -1546,8 +1546,8 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                                     </div>
 
                                     {/* Right-side actions in two rows: action links on top, sprint/approval badges with assignee and status below */}
-                                    <div className="flex flex-col items-end gap-1 shrink-0 w-[440px]">
-                                      <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5 w-full min-h-[18px] opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                    <div className="flex flex-col items-end gap-1 shrink-0 w-[540px]">
+                                      <span className="flex flex-nowrap whitespace-nowrap items-center justify-end gap-x-2 w-full min-h-[18px] opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                                       {renderRunControls(task.order)}
 
                                       {onInspectTask && (
