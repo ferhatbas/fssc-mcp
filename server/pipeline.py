@@ -1742,9 +1742,23 @@ def skip_deleted_steps(hub, run: PipelineRun) -> List[int]:
     return skipped
 
 
+def requeue_orphan_steps(run: PipelineRun) -> List[int]:
+    """A PENDING step left behind the cursor (a late delivery inserted its diagnosis after the cursor while a skip had already moved it) would never run:
+    it is moved to the cursor so it is the next step. Housekeeping, not a decision (real run: the manager's JIRA-113 was passed over)."""
+    orphans = [s for s in run.steps[:run.cursor] if s.status == "PENDING"]
+    if not orphans:
+        return []
+    for s in orphans:
+        run.steps.remove(s)
+    run.cursor -= len(orphans)
+    run.steps[run.cursor:run.cursor] = orphans
+    return [s.order for s in orphans]
+
+
 async def advance_run(hub, run: PipelineRun):
     run.approval_token = None
     run.advance()
+    requeue_orphan_steps(run)
     skip_deleted_steps(hub, run)
     if run.is_terminal:
         await finalize_run(hub, run)

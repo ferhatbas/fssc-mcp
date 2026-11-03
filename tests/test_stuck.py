@@ -830,3 +830,18 @@ async def test_one_root_cause_one_decision_items_failing_on_a_covered_test_wait_
     # the evidence pack names the covering task when a diagnosis does run
     hub.jira_issues["JIRA-113"]["status"] = "BACKLOG"
     assert "JIRA-113" in ST.build_evidence(hub, run, rec)
+
+
+async def test_a_pending_step_left_behind_the_cursor_is_requeued_as_the_next_step(hub, tmp_project):
+    """Real run 2026-11-03: JIRA-113 (expedited by the manager) ended up PENDING behind the cursor and was never run."""
+    from server import pipeline as P
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    await hub.update_jira_issue("JIRA-113", {"kind": "task", "title": "stock fix", "status": "BACKLOG"})
+    orphan = ST.StepRecord(order=113, issue_id="JIRA-113", role="BACKEND_DEV", kind="task")
+    run.steps.insert(0, orphan)                      # pending, but behind the cursor
+    run.cursor += 1
+    rec.status = "DONE"
+    await P.advance_run(hub, run)
+    assert run.current_step is orphan and orphan.status == "PENDING"
+    assert all(s.status != "PENDING" for s in run.steps[:run.cursor])
