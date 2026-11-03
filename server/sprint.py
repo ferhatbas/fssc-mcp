@@ -25,7 +25,7 @@ TASK_ROLES = {"BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA", "ARCHIT
 DEFAULT_ROLE = {"SCAFFOLD": "BACKEND_DEV", "FEATURE": "BACKEND_DEV", "TEST": "QA", "E2E_SCENARIO": "QA", "DEVOPS": "DEVOPS",
                 "DOCS": "DOCUMENTOR", "DESIGN": "DESIGNER", "BUG": "BACKEND_DEV", "IMPROVEMENT": "BACKEND_DEV", "REFACTOR": "BACKEND_DEV",
                 "TEST_DESIGN": "QA", "SECURITY_TEST": "QA", "PERF_SMOKE": "QA"}
-CARRY_REASONS = ("FIX_LIMIT", "UAT_OVERFLOW", "NOT_STARTED", "TOKEN_LIMIT", "E2E")
+CARRY_REASONS = ("FIX_LIMIT", "UAT_OVERFLOW", "NOT_STARTED", "TOKEN_LIMIT", "E2E", "BLOCKED_BY_OTHER")
 RESCOPE_REASONS = ("FIX_LIMIT", "TOKEN_LIMIT")
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
 RECOVERY_CAPACITY = 3                 # sprint capacity when the last sprints completed nothing (velocity 0)
@@ -647,9 +647,11 @@ def summarize(hub, run, n: int) -> Dict[str, Any]:
             completed.append(iid)
             continue
         started = any(s.issue_id == iid and s.sprint == n and s.status in ("DONE", "FAILED", "ACTIVE", "WAITING_APPROVAL") for s in run.steps)
-        reason = ("TOKEN_LIMIT" if issue.get("token_limit_sprint") == n else "FIX_LIMIT" if issue.get("fix_limit_sprint") == n
-                  else ("NOT_STARTED" if not started else "FIX_LIMIT"))
-        carried.append({"issue_id": iid, "reason": reason, "count": int((issue.get("carry_over") or {}).get("count", 0) or 0) + 1})
+        blocked_by_other = any(s.issue_id == iid and s.sprint == n and getattr(s, "blocked_by_other", None) for s in run.steps)
+        reason = ("TOKEN_LIMIT" if issue.get("token_limit_sprint") == n else "BLOCKED_BY_OTHER" if blocked_by_other
+                  else "FIX_LIMIT" if issue.get("fix_limit_sprint") == n else ("NOT_STARTED" if not started else "FIX_LIMIT"))
+        # an item that only failed on another item's broken test did not fail by itself: it is not re-scoped and the carry does not count toward quarantine
+        carried.append({"issue_id": iid, "reason": reason, "count": int((issue.get("carry_over") or {}).get("count", 0) or 0) + (0 if reason == "BLOCKED_BY_OTHER" else 1)})
     steps = [s for s in run.steps if s.sprint == n]
     fixes = [s for s in steps if s.kind == "fix"]
     fixed = {s.issue_id for s in fixes}

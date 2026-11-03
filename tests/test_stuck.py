@@ -717,3 +717,15 @@ async def test_server_made_tasks_are_flagged_for_the_planning_meeting_to_clarify
     run.mode = "sprint"
     new_id = await ST.file_followup_task(hub, run, rec.issue_id, {"role": "BACKEND_DEV", "priority": "P0", "title": "Fix the broken test", "instruction": "Export emitOrderStatusChanged from the module."}, "FAIL x", "t")
     assert hub.jira_issues[new_id]["needs_grooming"] is True
+
+
+async def test_item_blocked_only_by_another_items_broken_test_is_carried_without_rescoping_or_counting_toward_quarantine(hub, tmp_project):
+    from server import sprint as SP
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    rec.sprint, rec.status, rec.blocked_by_other = 8, "DONE", "JIRA-84"
+    sp = SP.new_sprint(hub, 8, "g")
+    sp["committed_issue_ids"] = [rec.issue_id]
+    await hub.update_jira_issue(rec.issue_id, {"status": "IN_PROGRESS", "fix_limit_sprint": 8, "carry_over": {"count": 1}})
+    carried = SP.summarize(hub, run, 8)["carried"][0]
+    assert carried["reason"] == "BLOCKED_BY_OTHER" and carried["count"] == 1 and carried["reason"] not in SP.RESCOPE_REASONS
