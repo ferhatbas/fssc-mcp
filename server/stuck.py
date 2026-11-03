@@ -150,6 +150,8 @@ DIAG_KINDS = ("fix", "task", "split", "carry", "stop")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
 MAX_FOREIGN_TASKS_PER_RUN = 3     # hard cap of follow-up tasks per run, whoever proposes them (each one costs model calls)
+MAX_FIX_STEPS_PER_ITEM = 4        # hard cap of fix steps per item per run, whoever asks for them (fix rounds + remedies); beyond it the item is carried over
+MAX_DIAGNOSES_PER_ITEM_RUN = 3    # hard cap of diagnosis steps per item per run, final ones included
 MAX_FINAL_DIAGNOSES = 3           # hard cap of model "final diagnosis" steps per item (each is a paid call)
 
 
@@ -320,6 +322,9 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
     mine = [s for s in run.steps if s.kind == "diagnose" and s.issue_id == record.issue_id]
     if any(s.status in ("PENDING", "ACTIVE") for s in mine):
         return True
+    if len(mine) >= MAX_DIAGNOSES_PER_ITEM_RUN:
+        await _cap_reached(hub, run, record.issue_id, tx("Bu koşuda bu iş için teşhis tavanı ({n}) doldu; iş sprint kapanışında taşınacak.", n=MAX_DIAGNOSES_PER_ITEM_RUN))
+        return True      # handled: no more paid calls for this item in this run
     if await attach_to_root_cause(hub, run, record):
         return True
     from . import meetings as M
@@ -427,6 +432,17 @@ async def pause_repeat(hub, run: PipelineRun, issue_id: str, why: str) -> None:
     await P.publish_run(hub, run)
 
 
+async def _cap_reached(hub, run: PipelineRun, issue_id: str, why: str) -> None:
+    """A per-item cost cap is reached: the item is marked for carry-over at sprint close, the reason goes to the audit trail and the learning log, nothing else runs for it."""
+    from . import lessons as LS
+    rec = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.sprint), None)
+    fields: Dict[str, Any] = {"audit_action": "COST_CAP_REACHED", "audit_notes": why[:280]}
+    if rec is not None and rec.sprint:
+        fields["fix_limit_sprint"] = rec.sprint
+    await hub.update_jira_issue(issue_id, fields)
+    LS.record(hub, run, issue_id, "cap_reached", reason=why)
+
+
 async def _manager_fix(hub, run: PipelineRun, record: Optional[StepRecord], issue_id: str, text: str, q: Dict[str, Any], force_role: Optional[str] = None) -> None:
     """Adds a fix step for the same work with the manager's instruction (developer role); the instruction is delivered to the step as 'Manager notes'."""
     from . import pipeline as P
@@ -438,6 +454,9 @@ async def _manager_fix(hub, run: PipelineRun, record: Optional[StepRecord], issu
         role = force_role                       # if the model diagnosis determined a role, that is used
     base = record if record is not None else last_fix
     if base is None:
+        return
+    if sum(1 for s in run.steps if s.issue_id == issue_id and s.kind == "fix") >= MAX_FIX_STEPS_PER_ITEM:
+        await _cap_reached(hub, run, issue_id, tx("Bu koşuda bu iş için düzeltme adımı tavanı ({n}) doldu; iş sprint kapanışında taşınacak.", n=MAX_FIX_STEPS_PER_ITEM))
         return
     await P.add_manager_note(hub, run, tx("[{id}] {text}", id=q.get("id"), text=text))
     fix = StepRecord(order=base.order, issue_id=issue_id, role=role, kind="fix", fix_round=P._fix_count(run, issue_id, base.sprint) + 1,

@@ -792,6 +792,10 @@ EN = {
         '- An open task already exists for these test(s): {id} "{title}" ({status}); do not repeat that fix here, propose linking to it.',
     'Teşhis: {diag} → önerilen seçenek ({kind}) uygulandı, soru sorulmadı.':
         'Diagnosis: {diag} -> the recommended option ({kind}) was applied, nobody was asked.',
+    'Bu koşuda bu iş için teşhis tavanı ({n}) doldu; iş sprint kapanışında taşınacak.':
+        'The diagnosis cap ({n}) for this item in this run is reached; it will be carried over at sprint close.',
+    'Bu koşuda bu iş için düzeltme adımı tavanı ({n}) doldu; iş sprint kapanışında taşınacak.':
+        'The fix-step cap ({n}) for this item in this run is reached; it will be carried over at sprint close.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

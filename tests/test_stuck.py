@@ -887,3 +887,21 @@ async def test_a_chain_resume_decided_while_the_run_still_runs_starts_the_next_s
     run.finish("COMPLETED", reason="test")
     assert await P.continue_chain_if_pending(hub, run) is True
     assert len(started) == 1 and SP.ensure_state(hub)["chain_pending"] is None
+
+
+async def test_hard_caps_stop_the_fix_and_diagnosis_loop_for_one_item(hub, tmp_project):
+    """Real run 2026-11-04: #91 went fix r6..r9 with a paid diagnosis between each; ~100k tokens in ten minutes."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode, rec.sprint = "sprint", 12
+    for n in range(ST.MAX_FIX_STEPS_PER_ITEM):
+        run.steps.append(ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="BACKEND_DEV", kind="fix", fix_round=n + 1, status="FAILED", sprint=12))
+    before = len(run.steps)
+    await ST._manager_fix(hub, run, rec, rec.issue_id, "one more remedy", {"id": "t"})
+    assert len(run.steps) == before                                                          # no fifth fix step
+    assert hub.jira_issues[rec.issue_id]["fix_limit_sprint"] == 12
+    for n in range(ST.MAX_DIAGNOSES_PER_ITEM_RUN):
+        run.steps.append(ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="ARCHITECT", kind="diagnose", status="DONE", sprint=12))
+    before = len(run.steps)
+    assert await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True) is True
+    assert len(run.steps) == before                                                          # no fourth diagnosis, even a "final" one
