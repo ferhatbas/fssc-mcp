@@ -466,6 +466,12 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
         if run.mode != "sprint":
             run.insert_after_cursor(recs)
             await P.publish_run(hub, run)
+        else:
+            # sprint mode: the fix for what blocks the running sprint joins it right away (scope change is recorded), like a re-scoped item does
+            from . import sprint_flow as SPF
+            base = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.sprint), None)
+            if base is not None and not run.is_terminal:
+                await SPF.schedule_now(hub, run, base, [new_id])
     else:
         await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": (note + " " + tx("(aynı iş zaten açık ya da yeni iş açılamadı)"))[:280]})
     return new_id

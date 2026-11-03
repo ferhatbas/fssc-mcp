@@ -569,3 +569,36 @@ def test_items_already_carried_over_past_the_limit_count_as_parked_even_without_
     assert SP.is_quarantined(hub, {"carry_over": {"count": 6}}) and SP.is_quarantined(hub, {"carry_over": {"count": 2}})
     assert not SP.is_quarantined(hub, {"carry_over": {"count": 1}}) and not SP.is_quarantined(hub, {})
     assert not SP.is_quarantined(hub, {"carry_over": {"count": 6}, "quarantine_released": True})
+
+
+def _backlog_item(hub_, iid, order, carry=0, prio="P1"):
+    hub_.jira_issues[iid] = {"id": iid, "order": order, "kind": "task", "status": "BACKLOG", "priority": prio, "title": iid, "assignee": "BACKEND_DEV",
+                              "work_type": "FEATURE", "carry_over": {"count": carry} if carry else None}
+
+
+def test_zero_velocity_gets_a_recovery_capacity_and_carried_work_cannot_fill_the_whole_sprint(hub):
+    from server import sprint as SP
+    st = SP.ensure_state(hub)
+    st["sprints"] = [{"sprint_number": n, "status": "CLOSED", "metrics": {"x": 1}, "completed_issue_ids": [], "committed_issue_ids": ["a"]} for n in (1, 2, 3)]
+    cap, basis = SP.capacity(hub)
+    assert cap == SP.RECOVERY_CAPACITY == 3 and "toparlanma" in basis or "recovery" in basis
+    for n in range(1, 4):
+        _backlog_item(hub, f"C-{n}", n, carry=1)                 # three carried-over items (below the quarantine limit)
+    for n in range(4, 8):
+        _backlog_item(hub, f"F-{n}", n)                              # fresh work
+    chosen, _ = SP.select_items(hub, cap)
+    ids = [i["id"] for i in chosen]
+    assert len(ids) == 3 and sum(1 for i in ids if i.startswith("C-")) == 1       # at most max(1, cap // 2) carried
+
+
+async def test_followup_task_for_a_sprint_blocker_joins_the_running_sprint_at_once(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode, rec.sprint = "sprint", 8
+    from server import sprint as SP
+    SP.ensure_state(hub)["sprints"].append({"sprint_number": 8, "status": "IN_PROGRESS", "committed_issue_ids": [rec.issue_id]})
+    new_id = await ST.file_followup_task(hub, run, rec.issue_id, {"role": "BACKEND_DEV", "priority": "P0", "title": "Fix the broken test", "instruction": "Export emitOrderStatusChanged from the realtime module."}, "FAIL x.test.js", "t")
+    assert new_id
+    added = [s for s in run.steps if s.issue_id == new_id]
+    assert len(added) == 1 and added[0].sprint == 8 and added[0].status == "PENDING"                 # in the running sprint, not left for the next one
+    assert hub.jira_issues[new_id]["sprint"] == 8

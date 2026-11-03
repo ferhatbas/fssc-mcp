@@ -114,6 +114,7 @@ EN = {
     "{id} ({count}. taşıma)": "{id} (carry-over #{count})",
     "Sıkı DoD kapanış koşulu eksik: ": "Strict DoD closing condition missing: ",
     "chore(sprint-{n}): sprint {n} kapanışı ve review-retro": "chore(sprint-{n}): close sprint {n} and review-retro",
+    "Son {n} sprintte hiçbir iş tamamlanmadı; kapasite 1'e düşmesin diye toparlanma kapasitesi = {cap}": "No item was completed in the last {n} sprints; recovery capacity = {cap} so that capacity does not drop to 1",
     "Sprint {n} ENGELLENDİ: taşıma limiti aşıldı: {done}/{total} iş tamamlandı.": "Sprint {n} BLOCKED: carry-over limit exceeded: {done}/{total} items completed.",
     "Sprint {n} kapandı: {done}/{total} iş tamamlandı.": "Sprint {n} closed: {done}/{total} items completed.",
     "Sprint {n}: {done}/{total} tamamlandı, {carried} taşındı": "Sprint {n}: {done}/{total} completed, {carried} carried over",

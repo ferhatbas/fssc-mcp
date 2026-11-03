@@ -28,6 +28,7 @@ DEFAULT_ROLE = {"SCAFFOLD": "BACKEND_DEV", "FEATURE": "BACKEND_DEV", "TEST": "QA
 CARRY_REASONS = ("FIX_LIMIT", "UAT_OVERFLOW", "NOT_STARTED", "TOKEN_LIMIT", "E2E")
 RESCOPE_REASONS = ("FIX_LIMIT", "TOKEN_LIMIT")
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2}
+RECOVERY_CAPACITY = 3                 # sprint capacity when the last sprints completed nothing (velocity 0)
 
 
 def plan_order(n: int) -> int:
@@ -263,6 +264,10 @@ def capacity(hub) -> Tuple[int, str]:
     last = closed[-3:]
     avg = sum(len(s["completed_issue_ids"]) for s in last) / len(last)
     cap = max(1, min(c["max_tasks"], int(avg) + 1))
+    if avg < 1 and len(last) >= 2 and cap < min(RECOVERY_CAPACITY, c["max_tasks"]) and not c["min_tasks"]:
+        # nothing was completed in the recent sprints: a capacity of 1 would put the one failing item in every sprint and starve the rest of the backlog
+        cap = min(RECOVERY_CAPACITY, c["max_tasks"])
+        return cap, tx("Son {n} sprintte hiçbir iş tamamlanmadı; kapasite 1'e düşmesin diye toparlanma kapasitesi = {cap}", n=len(last), cap=cap)
     if c["min_tasks"] and cap < c["min_tasks"]:
         return c["min_tasks"], tx("Son {n} sprintte tamamlanan ortalama {avg:.1f} (hız kapasitesi {cap}); sprint.min_tasks tabanı = {min_tasks}", n=len(last), avg=avg, cap=cap, min_tasks=c["min_tasks"])
     return cap, tx("Son {n} sprintte tamamlanan ortalama {avg:.1f}; min({max_tasks}, {avg_int} + 1) = {cap}", n=len(last), avg=avg, max_tasks=c["max_tasks"], avg_int=int(avg), cap=cap)
@@ -426,6 +431,8 @@ def select_items(hub, cap: int, sprint_number: Optional[int] = None) -> Tuple[Li
             for i in pool:
                 if i["id"] in chosen_ids:
                     continue
+                if respect_limit and int((i.get("carry_over") or {}).get("count", 0) or 0) > 0 and cap > 1                         and sum(1 for c in chosen if int((c.get("carry_over") or {}).get("count", 0) or 0) > 0) >= max(1, cap // 2):
+                    continue                  # carried-over work takes at most half the sprint: one stubborn item must not starve fresh work
                 if respect_limit and is_test_work(i) and sum(1 for c in chosen if is_test_work(c)) >= limit:
                     continue
                 if respect_limit and is_quality_work(i):
