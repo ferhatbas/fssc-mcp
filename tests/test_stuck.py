@@ -729,3 +729,33 @@ async def test_item_blocked_only_by_another_items_broken_test_is_carried_without
     await hub.update_jira_issue(rec.issue_id, {"status": "IN_PROGRESS", "fix_limit_sprint": 8, "carry_over": {"count": 1}})
     carried = SP.summarize(hub, run, 8)["carried"][0]
     assert carried["reason"] == "BLOCKED_BY_OTHER" and carried["count"] == 1 and carried["reason"] not in SP.RESCOPE_REASONS
+
+
+async def test_foreign_failure_follow_ups_cannot_chain_duplicate_or_exceed_the_cap(hub, tmp_project):
+    """Real run 2026-11-03: each 'fix the broken test' task failed on the same tests, was blamed on the previous fix task and spawned another one (JIRA-100..110)."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    files = {"orderEvents.test.js"}
+    v = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● x")
+    owner = ST.StepRecord(order=84, issue_id="JIRA-84", role="BACKEND_DEV", kind="task", status="DONE", artifacts=["apps/backend/src/realtime/__tests__/orderEvents.test.js"])
+    await hub.update_jira_issue("JIRA-84", {"kind": "task", "title": "emitter", "status": "BACKLOG"})
+    run.steps.insert(0, owner)
+    t1 = await ST.file_foreign_failure_task(hub, run, rec, owner, files, v)
+    assert t1 and hub.jira_issues[t1]["foreign_files"] == ["orderEvents.test.js"]
+    # 1) the follow-up itself fails on the same files: it must not spawn another one (it is the owner or the blocked item)
+    t1_rec = ST.StepRecord(order=hub.jira_issues[t1]["order"], issue_id=t1, role="BACKEND_DEV", kind="task", status="DONE", sprint=9)
+    run.steps.append(t1_rec)
+    assert await ST.file_foreign_failure_task(hub, run, t1_rec, owner, files, v) is None
+    other = ST.StepRecord(order=90, issue_id="JIRA-90", role="BACKEND_DEV", kind="task", status="DONE")
+    await hub.update_jira_issue("JIRA-90", {"kind": "task", "title": "other", "status": "IN_PROGRESS"})
+    assert await ST.file_foreign_failure_task(hub, run, other, t1_rec, files, v) is None
+    # 2) another item failing on the same files waits for the open follow-up instead of filing a second one
+    assert await ST.file_foreign_failure_task(hub, run, other, owner, files, v) is None
+    assert t1 in hub.jira_issues["JIRA-90"]["depends_on"]
+    assert len([i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS"]) == 1
+    # 3) hard cap per run
+    for n in range(ST.MAX_FOREIGN_TASKS_PER_RUN):
+        hub.jira_issues[f"CAP-{n}"] = {"id": f"CAP-{n}", "origin": "DIAGNOSIS", "run_id": run.run_id, "foreign_files": [f"f{n}.test.js"], "status": "DONE"}
+    blocked3 = ST.StepRecord(order=91, issue_id="JIRA-91", role="BACKEND_DEV", kind="task", status="DONE")
+    await hub.update_jira_issue("JIRA-91", {"kind": "task", "title": "third", "status": "IN_PROGRESS"})
+    assert await ST.file_foreign_failure_task(hub, run, blocked3, owner, {"brandnew.test.js"}, _vf("FAIL src/x/brandnew.test.js")) is None

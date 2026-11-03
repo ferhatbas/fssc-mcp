@@ -149,6 +149,7 @@ FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
 DIAG_KINDS = ("fix", "task", "split", "carry", "stop")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
+MAX_FOREIGN_TASKS_PER_RUN = 3     # hard cap of server-filed "fix the broken test" tasks per run (each one costs model calls)
 MAX_FINAL_DIAGNOSES = 3           # hard cap of model "final diagnosis" steps per item (each is a paid call)
 
 
@@ -498,6 +499,18 @@ async def file_foreign_failure_task(hub, run: PipelineRun, blocked: StepRecord, 
     if any(s.issue_id == owner.issue_id and s.status in ("PENDING", "ACTIVE") for s in run.steps):
         return None
     issue = hub.jira_issues.get(blocked.issue_id) or {}
+    # Loop guards (a runaway chain of "fix the test broken by the previous fix task" cost real tokens): a follow-up never spawns another one, the owner being a follow-up
+    # itself means these files are already being fixed, one open follow-up per failing file, and a hard cap per run.
+    if str(issue.get("origin") or "") == "DIAGNOSIS" or str((hub.jira_issues.get(owner.issue_id) or {}).get("origin") or "") == "DIAGNOSIS":
+        return None
+    open_same = next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") != "DONE"
+                      and set(i.get("foreign_files") or []) & set(files)), None)
+    if open_same is not None:
+        if open_same["id"] not in (issue.get("depends_on") or []):
+            await hub.update_jira_issue(blocked.issue_id, {"depends_on": [*(issue.get("depends_on") or []), open_same["id"]]})      # wait for the fix that already exists
+        return None
+    if sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and i.get("foreign_files")) >= MAX_FOREIGN_TASKS_PER_RUN:
+        return None
     names = ", ".join(sorted(files))[:160] or owner.issue_id
     if names in (issue.get("foreign_tasks_filed") or []):
         return None
@@ -513,6 +526,8 @@ async def file_foreign_failure_task(hub, run: PipelineRun, blocked: StepRecord, 
         excerpt = ""
     new_id = await file_followup_task(hub, run, blocked.issue_id, spec, (detail or names) + ((chr(10) + excerpt) if excerpt else ""), tx("başka işin kırığı"))
     await hub.update_jira_issue(blocked.issue_id, {"foreign_tasks_filed": [*(issue.get("foreign_tasks_filed") or []), names]})
+    if new_id:
+        await hub.update_jira_issue(new_id, {"foreign_files": sorted(files)})
     return new_id
 
 
