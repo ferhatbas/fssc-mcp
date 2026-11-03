@@ -780,9 +780,11 @@ def _proposal(hub, n: int, cap: int):
             else:
                 out.append({"issue_id": iid, "reason": "BAĞIMLILIK"})
         chosen = SP.execution_order(chosen) if chosen else chosen          # execution order follows the manager's priority, not the meeting's list
-        if chosen and sum(1 for c in chosen if SP.is_test_work(c)) <= SP.test_cap(hub, cap) and sum(1 for c in chosen if SP.is_quality_work(c)) <= SP.quality_limit(hub, cap):
-            if len(chosen) < min(cap, max(1, cap // 2, SP.cfg(hub)["min_tasks"])) and not hub.get_settings().get("product_first"):      # product first: the meeting's narrow commitment is not padded with other work
-                # The meeting committed to less than half the capacity: it is topped up with work chosen by the server's balanced selection (dependency-satisfied) (so the sprint doesn't end up with a single item)
+        if chosen:
+            # The meeting's commitment is the model's decision: it is honoured even when the test/quality share is exceeded (the shares are told to the planner as limits).
+            # The server only tops it up to the manager's configured floor (`min_tasks`), never by its own rule.
+            if len(chosen) < min(cap, SP.cfg(hub)["min_tasks"]) and not hub.get_settings().get("product_first"):      # product first: the meeting's narrow commitment is not padded with other work
+                # The meeting committed to fewer than the configured floor: it is topped up with dependency-satisfied work from the server's balanced selection
                 have = {c["id"] for c in chosen}
                 done = {k for k, v in hub.jira_issues.items() if v.get("status") == "DONE"}
                 for extra in SP.select_items(hub, cap, n)[0]:
@@ -792,7 +794,7 @@ def _proposal(hub, n: int, cap: int):
                         chosen.append(extra)
                         have.add(extra["id"])
             return chosen, out
-        # if the test/quality share is exceeded, falls back to the server's balanced selection (feature stories should not be left behind test and refactor work)
+        # nothing valid in the commitment: the server's balanced selection
     return SP.select_items(hub, cap, n)
 
 # ---------------------------------------------------------------------------

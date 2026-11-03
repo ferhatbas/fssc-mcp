@@ -1537,10 +1537,16 @@ async def _create_task_issues(hub, run: PipelineRun, tasks: List[Dict[str, Any]]
                               issue_type: str = "TASK") -> List[StepRecord]:
     """Writes the backlog tasks to Jira and produces the step records to add to the run."""
     from . import goals as GL
-    if GL.blocks_new_work(hub, origin):             # no new work from the architect/PO/decision section while an open manager goal exists
-        await hub.record_task_audit(parent_id, origin, "GOAL_BLOCKED_NEW_WORK",
-                                    notes=tx("Açık hedef varken {n} yeni görev açılmadı: {titles}", n=len(tasks), titles="; ".join(str(t.get("title")) for t in tasks)[:200]))
-        return []
+    if GL.blocks_new_work(hub, origin):             # no new feature work from the architect/PO/decision section while an open manager goal exists
+        # Defects are never dropped: a bug found by QA/E2E/review stays visible even when it is off-goal (the quality report already counts it as opened)
+        bugs = [t for t in tasks if str(t.get("work_type") or "").upper() == "BUG"]
+        dropped = [t for t in tasks if t not in bugs]
+        if dropped:
+            await hub.record_task_audit(parent_id, origin, "GOAL_BLOCKED_NEW_WORK",
+                                        notes=tx("Açık hedef varken {n} yeni görev açılmadı: {titles}", n=len(dropped), titles="; ".join(str(t.get("title")) for t in dropped)[:200]))
+        tasks = bugs
+        if not tasks:
+            return []
     records: List[StepRecord] = []
     key_to_issue: Dict[str, str] = {}
     order = _next_jira_order(hub)

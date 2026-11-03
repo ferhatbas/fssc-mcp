@@ -677,3 +677,23 @@ async def test_shared_blocker_in_sprint_mode_goes_to_the_model(hub, tmp_project)
         await ST.note_shared_blocker(hub, run, owner, ST.StepRecord(order=n, issue_id=f"JIRA-{n}", role="BACKEND_DEV", kind="task", sprint=1), {"qa_regression.test.js"})
     assert not [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "shared_blocker"]
     assert [s for s in run.steps if s.kind == "diagnose" and s.issue_id == "JIRA-61"]
+
+
+async def test_bugs_are_not_dropped_by_the_goal_gate_but_other_new_work_still_is(hub, tmp_project):
+    from server import pipeline as P
+    from server.runs import PipelineRun
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    hub.jira_issues.setdefault("GOAL-1", {})
+    from server import goals as GL
+    monkey_open = GL.open_goals
+    GL.open_goals = lambda h: [{"id": "G-1"}]                      # an open manager goal: the gate is active
+    try:
+        tasks = [{"task_key": "B1", "title": "[QA] BUG-1: login fails", "role": "BACKEND_DEV", "work_type": "BUG", "priority": "P0", "description": "d",
+                  "acceptance_criteria": ["x"], "ac_refs": [], "story_ref": "", "depends_on": [], "files_hint": []},
+                 {"task_key": "F1", "title": "New feature nobody asked for", "role": "BACKEND_DEV", "work_type": "FEATURE", "priority": "P1", "description": "d",
+                  "acceptance_criteria": ["x"], "ac_refs": [], "story_ref": "", "depends_on": [], "files_hint": []}]
+        recs = await P._create_task_issues(hub, run, tasks, parent_id=rec.issue_id, origin="QA", issue_type="BUG")
+    finally:
+        GL.open_goals = monkey_open
+    assert [hub.jira_issues[r.issue_id]["title"] for r in recs] == ["[QA] BUG-1: login fails"]       # the defect stays visible, the off-goal feature is dropped

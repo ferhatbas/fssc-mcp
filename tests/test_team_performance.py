@@ -156,14 +156,14 @@ def test_quality_tasks_fill_empty_slots_when_no_features_left(hub):
     assert len(SP.select_items(hub, 4, 1)[0]) == 4
 
 
-async def test_meeting_choosing_under_half_capacity_is_topped_up(hub):
+async def test_meeting_choosing_under_half_capacity_is_not_padded_by_the_server(hub):
     from server import sprint_flow as SPF
     await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 6}})
     for k in range(6):
         _issue(hub, f"F{k}", 30 + k, f"Özellik {k}", work_type="FEATURE")
     SP.ensure_state(hub)["meeting_commitments"]["1"] = {"items": ["F0"], "out_of_scope": []}
     chosen, _ = SPF._proposal(hub, 1, 6)
-    assert [c["id"] for c in chosen][0] == "F0" and len(chosen) == 6          # it does not stay with a single task: the server fills in with a balanced selection
+    assert [c["id"] for c in chosen] == ["F0"]          # the meeting's (model's) commitment is honoured; the server pads only up to the configured `min_tasks` floor
 
 
 async def test_stalled_project_continues_when_sprint_budget_increases(hub):
@@ -217,7 +217,7 @@ def test_ac_lookup_and_endpoint(client, hub):
 
 async def test_min_tasks_capacity_floor_and_top_up(hub):
     from server import sprint_flow as SPF
-    await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 16, "min_tasks": 12}})
+    await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 16, "min_tasks": 12}, "product_first": False})        # padding to the floor only when product-first is off
     assert SP.cfg(hub)["min_tasks"] == 12 and SP.cfg(hub)["max_tasks"] == 16
     st = SP.ensure_state(hub)
     for n in (1, 2, 3):                                                                 # velocity is low: 3 tasks finished in the sprint
