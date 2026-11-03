@@ -461,6 +461,19 @@ export function App() {
       verification: found?.step.verification || null,
       commit: found?.step.commit || null,
     });
+    // The run record keeps only the paths: the panel loads each file's current content from the project folder (read-only, capped by the server)
+    artifactsFromRecord.forEach(async (a) => {
+      try {
+        const r = await fetch(`/api/project/file?path=${encodeURIComponent(a.path)}`);
+        if (!r.ok) return;
+        const j = await r.json();
+        const text = typeof j?.content === 'string' ? j.content : typeof j?.text === 'string' ? j.text : '';
+        if (!text) return;
+        setSelectedStepInfo(prev => prev && prev.issue_id === issue.id
+          ? { ...prev, artifacts: (prev.artifacts || []).map(x => x.path === a.path ? { ...x, content: text + (j?.truncated ? '\n// … (truncated)' : '') } : x) }
+          : prev);
+      } catch { /* the file may be gone (deleted or moved by a later step) */ }
+    });
     setIsStepModalOpen(true);
   };
 

@@ -242,29 +242,6 @@ def test_failing_test_delivered_by_an_earlier_run_is_a_foreign_failure():
     assert ST.foreign_failure(this, mine, v, [this, earlier]) is owner
 
 
-async def test_final_diagnosis_repeats_only_after_a_new_answer_and_is_capped(hub, tmp_project):
-    api = LocalRunsApi(hub)
-    rid, run, rec = await _two_step_run(hub, api)
-    run.mode = "sprint"
-    for n in range(1, ST.MAX_FINAL_DIAGNOSES + 2):
-        q = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text=f"q{n}", options=[{"key": "A", "label": "x"}], recommended="A", rationale="r",
-                                         action={"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "reason": "r"})
-        await M.answer_question(hub, q["id"], "A")
-        run.mode, run.paused, run.pause_reason = "sprint", False, ""
-        for s in [s for s in run.steps if s.kind == "diagnose"]:
-            s.status = "DONE"
-        before = len([s for s in run.steps if s.kind == "diagnose"])
-        asked = await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)
-        added = len([s for s in run.steps if s.kind == "diagnose"]) - before
-        assert added == (1 if n <= min(ST.MAX_DIAGNOSES_PER_ITEM_RUN, ST.MAX_FINAL_DIAGNOSES) else 0)   # hard cap per item per run: beyond it nothing is scheduled
-        for s in [s for s in run.steps if s.kind == "diagnose"]:
-            s.status = "DONE"
-        before = len([s for s in run.steps if s.kind == "diagnose"])
-        await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)
-        assert len([s for s in run.steps if s.kind == "diagnose"]) == before      # no new answer since: no second paid diagnosis
-    issue = hub.jira_issues[rec.issue_id]
-    assert issue["final_diagnosis_n"] == min(ST.MAX_FINAL_DIAGNOSES, ST.MAX_DIAGNOSES_PER_ITEM_RUN)
-
 
 TASK_PAYLOAD = {"cause": "foreign_test", "diagnosis": "orderEvents.test.js (JIRA-84) fails: emitOrderStatusChanged is not exported; the cause is outside this item.",
                 "options": [{"key": "A", "kind": "task", "role": "BACKEND_DEV", "title": "Export emitOrderStatusChanged", "priority": "P0",

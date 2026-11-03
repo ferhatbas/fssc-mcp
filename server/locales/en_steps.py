@@ -796,6 +796,18 @@ EN = {
         'The diagnosis cap ({n}) for this item in this run is reached; it will be carried over at sprint close.',
     'Bu koşuda bu iş için düzeltme adımı tavanı ({n}) doldu; iş sprint kapanışında taşınacak.':
         'The fix-step cap ({n}) for this item in this run is reached; it will be carried over at sprint close.',
+    '## Yönetici talimatı (bu sprint için, bağlayıcı; {id})':
+        '## Manager instruction (for this sprint, binding; {id})',
+    '- Bu sprintte düşen testler: {files}':
+        '- Tests failing in this sprint: {files}',
+    '- {file} için açık düzeltme görevi: {ids}':
+        '- Open fix task for {file}: {ids}',
+    '## Devre kesici kanıtı (aynı sorun sprintler boyunca sürüyor: {detail})':
+        '## Circuit-breaker evidence (the same problem persists across sprints: {detail})',
+    'Bu sprintin taahhüdü önce bu kök nedeni kapatmalı; kök nedeni çözen açık görevler varsa onları al, yeni özellik alma.':
+        "This sprint's commitment must close that root cause first; take the open tasks that fix it, no new feature.",
+    'Aynı sorun sprintler boyunca sürüyor: kanıt sonraki planlama toplantısına girdi olarak verildi.':
+        'The same problem persists across sprints: the evidence was given to the next planning meeting as input.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

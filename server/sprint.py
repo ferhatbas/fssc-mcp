@@ -130,9 +130,9 @@ def repeat_check(hub, n: int, window: int = 3) -> Optional[str]:
     if len(last) < window:
         return None
     if len({_norm_goal(x.get("goal")) for x in last}) == 1 and all(len(x.get("committed_issue_ids") or []) <= 2 for x in last):
-        return f"Sprint {last[0]['sprint_number']}-{last[-1]['sprint_number']}: aynı hedef ({str(last[-1].get('goal') or '')[:100]}) {window} sprint boyunca tekrarlandı"
+        return tx("Sprint {a}-{b}: aynı hedef ({goal}) {n} sprint boyunca tekrarlandı", a=last[0]['sprint_number'], b=last[-1]['sprint_number'], goal=str(last[-1].get('goal') or '')[:100], n=window)
     if all(((x.get("dod") or {}).get("e2e") or {}).get("status") == "FAILED" for x in last):
-        return f"Sprint {last[0]['sprint_number']}-{last[-1]['sprint_number']}: E2E {window} sprint art arda kaldı"
+        return tx("Sprint {a}-{b}: E2E {n} sprint art arda kaldı", a=last[0]['sprint_number'], b=last[-1]['sprint_number'], n=window)
     return None
 
 

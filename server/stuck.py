@@ -576,6 +576,39 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
     return new_id
 
 
+def sprint_failure_evidence(hub, run: PipelineRun, sprint: int, limit: int = 1200) -> str:
+    """What failed in this sprint and which open tasks claim to fix it: failing test files of the sprint's task/fix/phase steps, their owners, and the open
+        follow-up tasks (origin DIAGNOSIS) whose `foreign_files` cover them. Facts only; the planning meeting decides."""
+    nl = chr(10)
+    failing: Dict[str, int] = {}
+    for s in run.steps:
+        if s.sprint == sprint and isinstance(s.verification, dict) and s.verification.get("status") == "FAILED":
+            for f in _failed_test_files(s.verification):
+                failing[f] = failing.get(f, 0) + 1
+    if not failing:
+        return ""
+    lines = [tx("- Bu sprintte düşen testler: {files}", files=", ".join(f"{f} (x{n})" for f, n in sorted(failing.items(), key=lambda kv: -kv[1]))[:400])]
+    for f in sorted(failing):
+        covering = [i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") != "DONE" and f in (i.get("foreign_files") or [])]
+        if covering:
+            lines.append(tx("- {file} için açık düzeltme görevi: {ids}", file=f, ids=", ".join(f"{i['id']} ({i.get('status')})" for i in covering[:4])))
+    return nl.join(lines)[:limit]
+
+
+async def resolve_leftover_chain_questions(hub) -> List[str]:
+    """Static circuit-break questions left open by the old rule are closed by FS-SC itself (answer A by SYSTEM): the chain decision belongs to the planning meeting now."""
+    from . import meetings as M
+    done: List[str] = []
+    for q in list(M.all_questions(hub)):
+        if q.get("status") == "OPEN" and (q.get("action") or {}).get("type") == "resume_chain":
+            try:
+                await M.answer_question(hub, q["id"], "A", by="SYSTEM")
+                done.append(q["id"])
+            except Exception as e:  # noqa: BLE001
+                log.warning("stuck: could not resolve leftover chain question %s: %s", q.get("id"), e)
+    return done
+
+
 async def advise_circuit_break(hub, run: PipelineRun, detail: str, sprint: int) -> None:
     """The same problem persists across sprints. The model proposes the way out (a diagnosis of the newest failing step, with the evidence pack) and the manager answers or writes free text;
         any answer except stop starts the next sprint. Without a model the fixed question of `conflict.raise_circuit_break` is the fallback."""

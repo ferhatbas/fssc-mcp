@@ -265,7 +265,9 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
               title={`${t('board.jira.lastRun', { id: last.run.run_id, engine: last.run.engine === 'mcp_client' ? t('board.jira.engineMcp', undefined, 'MCP İstemcisi') : t('board.jira.engineTemplate', undefined, 'Şablon'), status: last.step.status }, 'Son koşu {id} ({engine}) • {status}')}${last.step.summary ? `\n${last.step.summary}` : ''}${last.step.error ? `\n${t('board.jira.errorPrefix', undefined, 'Hata:')} ${last.step.error}` : ''}`}
               className={`${chip} ${STEP_CHIP[last.step.status] || STEP_CHIP.PENDING}`}
             >
-              {t(`board.jira.step.${last.step.status}`, undefined, STEP_LABEL[last.step.status] || last.step.status)}
+              {last.step.status === 'DONE' && (v?.status === 'FAILED' || issues.find(i => i.order === order)?.status !== 'DONE')
+                ? t('board.jira.step.DELIVERED', undefined, 'Teslim edildi')     // code submitted, but not verified green / not closed: not "Completed"
+                : t(`board.jira.step.${last.step.status}`, undefined, STEP_LABEL[last.step.status] || last.step.status)}
             </span>
             {last.step.kind === 'fix' && last.step.status !== 'DONE' && (
               <span className={`${chip} bg-warnd text-warn border-warn/40`} title={t('board.jira.fixInProgress', undefined, 'Düzeltme turu sürüyor')}>{t('board.jira.fixRoundChip', { n: last.step.fix_round || 1 }, 'düzeltme {n}. tur')}</span>
@@ -543,7 +545,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     workItems.forEach(i => { c[i.status] = (c[i.status] || 0) + 1; });
     return c;
   }, [issues]);
-  const isDone = (i: JiraIssue) => i.status === 'DONE' || lastStepRecord(runs, i.order)?.step.status === 'DONE';
+  const isDone = (i: JiraIssue) => i.status === 'DONE';          // a delivered step whose verification failed is not done (the server carries it over)
   // Status tone: completed ones are passive (faded, revealed on hover), in-progress ones are active (warm color accent)
   const isActive = (i: JiraIssue) => i.status === 'IN_PROGRESS' && !isDone(i);
   const passiveCls = (i: JiraIssue) => (isDone(i) ? 'opacity-70 saturate-75 hover:opacity-90' : '');

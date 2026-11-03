@@ -157,6 +157,8 @@ async def resume_chain(hub, note: str = "", question_id: str = "") -> None:
         st["chain_pending"] = {"note": note, "question_id": question_id}
         hub.mark_dirty()
         return
+    if note:
+        st["planning_note"] = {"text": note, "question_id": question_id}       # consumed by the next planning meeting
     hub.mark_dirty()
     api = getattr(hub, "_runs_api", None) or LocalRunsApi(hub)
     res = await api.start_sprint_run(project_id=hub.active_project_id, with_intake=False)

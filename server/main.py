@@ -149,6 +149,7 @@ async def lifespan(_app: FastAPI):
         try:
             from . import stuck as ST
             resolved = await ST.autoresolve_open_stuck_questions(hub)      # FS-SC applies the model's recommendation itself; the manager keeps only escalations
+            resolved += await ST.resolve_leftover_chain_questions(hub)
             if resolved:
                 logging.getLogger("fssc.stuck").info("stuck: auto-resolved %s with the model's recommendation", ", ".join(resolved))
         except Exception:

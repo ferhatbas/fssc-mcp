@@ -508,6 +508,8 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
 
     metrics = summary["metrics"]
     sp.update({"completed_issue_ids": completed, "carried_over": carried, "metrics": metrics, "closed_at": now})
+    SP.ensure_state(hub)["planning_note"] = None                      # the manager's chain-resume instruction applied to this sprint only
+    SP.ensure_state(hub)["circuit_evidence"] = None                   # rebuilt below if the problem persists
 
     # Learning loop (§8.5): first test the prompt changes written in the previous sprint against this sprint's measurement (drop → revert), then apply this retro's actions
     await L.evaluate_prompt_changes(hub, run, sp)
@@ -586,14 +588,15 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         await P.advance_run(hub, run)
         return P.StepOutcome(status="RUN_COMPLETE" if run.is_terminal else "NEXT", message=record.summary + " " + tx("Ürün tamamlandı."))
     repeat = SP.repeat_check(hub, n)
-    if repeat:                                       # circuit breaker: the same work repeats sprint after sprint; the chain stops, the manager resolves the cause and continues
-        st["project_status"] = "PAUSED"
-        st["pause_reason"] = {"code": "REPEATING_SPRINTS", "detail": repeat, "since": _iso()}
-        await hub.broadcast({"type": "SPRINTS_REPEATING", "detail": repeat})
-        from . import conflict as CF
+    if repeat:
+        # Circuit breaker (owner rule 2026-11-04): nobody is asked. The evidence (what fails every sprint, which open tasks fix it) becomes the first input of the
+        # next planning meeting, where the model decides. The chain goes on with auto_chain; without it the project waits idle for "Start next sprint".
         from . import stuck as ST
-        await ST.advise_circuit_break(hub, run, repeat, n)          # the model proposes the way out (fixed question only without a model); conflict rule: do not stop silently; present the cause + recommendation, and the next sprint starts by itself once answered
-    elif len(st["sprints"]) >= min(c["max_sprints"], M.autonomy(hub)["budget"]["max_sprints"]):
+        st["circuit_evidence"] = {"detail": repeat, "since": _iso(), "sprint": n, "evidence": ST.sprint_failure_evidence(hub, run, n)}
+        await hub.broadcast({"type": "SPRINTS_REPEATING", "detail": repeat})
+        await hub.record_event(trace_id=run.run_id, from_agent="SCRUM_MASTER", to_agent="PM", action="CIRCUIT_EVIDENCE", status="IN_PROGRESS",
+                               payload={"sprint": n, "detail": repeat}, friendly_dialogue=tx("Aynı sorun sprintler boyunca sürüyor: kanıt sonraki planlama toplantısına girdi olarak verildi."))
+    if len(st["sprints"]) >= min(c["max_sprints"], M.autonomy(hub)["budget"]["max_sprints"]):
         st["project_status"] = "PAUSED"
         await hub.broadcast({"type": "BUDGET_EXCEEDED", "limit": "max_sprints"})
     elif c["auto_chain"]:

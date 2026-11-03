@@ -308,6 +308,13 @@ class MeetingHandler(StepHandler):
             SP.adopt_manual_tasks(ctx.hub)
             SP.merge_duplicates(ctx.hub)
             items, out = SP.select_items(ctx.hub, cap, n)
+            ce = SP.ensure_state(ctx.hub).get("circuit_evidence") or {}
+            if ce.get("detail"):
+                parts.append("\n" + tx("## Devre kesici kanıtı (aynı sorun sprintler boyunca sürüyor: {detail})", detail=str(ce.get("detail"))[:160]) + "\n" + str(ce.get("evidence") or "")
+                             + "\n" + tx("Bu sprintin taahhüdü önce bu kök nedeni kapatmalı; kök nedeni çözen açık görevler varsa onları al, yeni özellik alma."))
+            pn = (SP.ensure_state(ctx.hub).get("planning_note") or {}) if hasattr(SP, "ensure_state") else {}
+            if pn.get("text"):
+                parts.append("\n" + tx("## Yönetici talimatı (bu sprint için, bağlayıcı; {id})", id=pn.get("question_id") or "-") + "\n" + str(pn["text"]))
             parts.append("\n" + tx("## Taahhüt adayları (kapasite {cap}: {basis})", cap=cap, basis=basis))
             parts += [tx("- {id} · {wt} · {title} · {assignee} · {prio} · bağımlılık: {deps} · AC: {ac}", id=i['id'], wt=i.get('work_type'), title=i.get('title'),
                          assignee=i.get('assignee'), prio=i.get('priority'), deps=', '.join(i.get('depends_on') or []) or '-', ac=', '.join(i.get('ac_refs') or []) or '-')
