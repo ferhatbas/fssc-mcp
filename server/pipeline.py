@@ -1773,6 +1773,7 @@ async def advance_run(hub, run: PipelineRun):
     run.advance()
     requeue_orphan_steps(run)
     skip_deleted_steps(hub, run)
+    skip_settled_steps(hub, run)
     if run.is_terminal:
         await finalize_run(hub, run)
     else:
@@ -1842,6 +1843,35 @@ async def ensure_decisions(hub, run: PipelineRun, record: StepRecord) -> Optiona
     await hub.broadcast({"type": "DECISIONS_REQUESTED", "run_id": run.run_id, "questions": questions, "approval_token": token})
     await publish_run(hub, run)
     return token
+
+
+def item_settled(hub, run: PipelineRun, issue_id: str) -> bool:
+    """Done is done: the item is DONE in Jira, or its latest task/fix step in this run was verified PASSED."""
+    if (hub.jira_issues.get(issue_id) or {}).get("status") == "DONE":
+        return True
+    last = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.kind in ("task", "fix") and isinstance(s.verification, dict)
+                 and s.verification.get("status") in ("PASSED", "FAILED")), None)
+    return last is not None and last.verification.get("status") == "PASSED"
+
+
+def skip_settled_steps(hub, run: PipelineRun) -> List[int]:
+    """Pending fix/diagnose steps of an item that already passed are skipped (owner rule 2026-11-04: done is done; real run: #127 got r2, r3, r4 after r1 passed)."""
+    skipped: List[int] = []
+    while not run.is_terminal:
+        cur = run.current_step
+        if cur is None or cur.status != "PENDING" or cur.kind not in ("fix", "diagnose") or not item_settled(hub, run, cur.issue_id):
+            break
+        cur.status = "SKIPPED"
+        cur.summary = tx("İş zaten geçti; adım atlandı (done is done).")
+        skipped.append(cur.order)
+        run.advance()
+    return skipped
+
+
+def prepare_run_steps(hub, run: PipelineRun) -> None:
+    """Housekeeping before a step is handed out: steps of deleted items and leftover fix/diagnose steps of items that already passed are skipped."""
+    skip_deleted_steps(hub, run)
+    skip_settled_steps(hub, run)
 
 
 async def continue_chain_if_pending(hub, run: PipelineRun) -> bool:

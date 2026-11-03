@@ -319,6 +319,8 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
     issue = hub.jira_issues.get(record.issue_id)
     if issue is None or record.kind not in ("task", "fix", "phase", "structure"):
         return False
+    if P.item_settled(hub, run, record.issue_id):
+        return True                                      # done is done: nothing more for an item that already passed
     mine = [s for s in run.steps if s.kind == "diagnose" and s.issue_id == record.issue_id]
     if any(s.status in ("PENDING", "ACTIVE") for s in mine):
         return True
@@ -374,6 +376,10 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
         diag = normalize_diagnosis(payload)
     except ValueError:
         diag = fallback_options(str(ctx.get("reason") or ""), str(ctx.get("detail") or ""))
+    from . import pipeline as P
+    if P.item_settled(hub, run, issue_id):
+        await hub.update_jira_issue(issue_id, {"audit_action": "DIAGNOSIS_IGNORED", "audit_notes": tx("İş zaten geçti; teşhis uygulanmadı (done is done).")[:280]})
+        return
     rec_opt = next(o for o in diag["options"] if o["key"] == diag["recommended"])
     from . import lessons as LS
     sig = hashlib.sha1(f"{rec_opt['kind']}|{rec_opt['role']}|{rec_opt['instruction']}".encode("utf-8")).hexdigest()[:12]
@@ -453,8 +459,8 @@ async def _manager_fix(hub, run: PipelineRun, record: Optional[StepRecord], issu
     if force_role in FIX_ROLES:
         role = force_role                       # if the model diagnosis determined a role, that is used
     base = record if record is not None else last_fix
-    if base is None:
-        return
+    if base is None or P.item_settled(hub, run, issue_id):
+        return                                       # done is done
     if sum(1 for s in run.steps if s.issue_id == issue_id and s.kind == "fix") >= MAX_FIX_STEPS_PER_ITEM:
         await _cap_reached(hub, run, issue_id, tx("Bu koşuda bu iş için düzeltme adımı tavanı ({n}) doldu; iş sprint kapanışında taşınacak.", n=MAX_FIX_STEPS_PER_ITEM))
         return

@@ -808,6 +808,8 @@ EN = {
         "This sprint's commitment must close that root cause first; take the open tasks that fix it, no new feature.",
     'Aynı sorun sprintler boyunca sürüyor: kanıt sonraki planlama toplantısına girdi olarak verildi.':
         'The same problem persists across sprints: the evidence was given to the next planning meeting as input.',
+    'İş zaten geçti; teşhis uygulanmadı (done is done).':
+        'The item already passed; the diagnosis was not applied (done is done).',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

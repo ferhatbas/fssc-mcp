@@ -887,3 +887,21 @@ async def test_hard_caps_stop_the_fix_and_diagnosis_loop_for_one_item(hub, tmp_p
     before = len(run.steps)
     assert await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True) is True
     assert len(run.steps) == before                                                          # no fourth diagnosis, even a "final" one
+
+
+async def test_done_is_done_no_fix_or_diagnosis_after_a_passed_verification(hub, tmp_project):
+    """Real run 2026-11-04: #127 passed at fix r1 and was committed, then a queued diagnosis opened r2, r3 and r4."""
+    from server import pipeline as P
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    rec.verification = {"status": "PASSED", "results": []}
+    assert P.item_settled(hub, run, rec.issue_id)
+    before = len(run.steps)
+    await ST._manager_fix(hub, run, rec, rec.issue_id, "one more", {"id": "t"})
+    assert await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x") is True and len(run.steps) == before      # nothing added
+    leftover = ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="BACKEND_DEV", kind="fix", fix_round=2)
+    run.steps.insert(run.cursor + 1, leftover)
+    rec.status = "DONE"
+    await P.advance_run(hub, run)
+    assert leftover.status == "SKIPPED"                                                       # a leftover fix of a passed item is skipped

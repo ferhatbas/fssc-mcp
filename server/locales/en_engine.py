@@ -1,5 +1,6 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    "İş zaten geçti; adım atlandı (done is done).": "The item already passed; step skipped (done is done).",
     "İş silindiği için adım atlandı.": "Step skipped because its item was deleted.",
     "Kurumsal Çok Katmanlı Servis ve Modern Arayüz Çözümü":
         "Enterprise Multi-Tier Service and Modern UI Solution",

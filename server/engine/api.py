@@ -329,6 +329,8 @@ class LocalRunsApi:
     async def _next_step_unlocked(self, run_id: str, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         run = self._run(run_id)
         await self.client_seen(client)
+        if not run.is_terminal:
+            P.prepare_run_steps(self.hub, run)          # housekeeping: skip steps of deleted or already-passed items before handing one out
         if run.engine != "mcp_client":
             raise RunsApiError(tx("Bu koşu şablon motoru tarafından yürütülüyor; adım çekilemez."), 409)
         if run.project_id != self.hub.active_project_id:

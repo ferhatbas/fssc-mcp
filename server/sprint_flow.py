@@ -253,7 +253,7 @@ def rescope_records(hub) -> List[StepRecord]:
     """ARCHITECT re-scoping steps for work carried over by FIX_LIMIT / TOKEN_LIMIT (mandatory before commitment)."""
     out = []
     for i in sorted(hub.jira_issues.values(), key=lambda x: int(x.get("order", 0) or 0)):
-        if str(i.get("kind", "")).lower() == "task" and i.get("needs_rescope") and i.get("status") == "BACKLOG" and not SP.is_quarantined(hub, i):
+        if str(i.get("kind", "")).lower() == "task" and i.get("needs_rescope") and i.get("status") == "BACKLOG" and not i.get("deleted") and not SP.is_quarantined(hub, i):
             out.append(StepRecord(order=int(i["order"]), issue_id=i["id"], role="ARCHITECT", kind="rescope",
                                   title=tx("Yeniden kapsamlama: {title}", title=i.get("title", ""))[:140], work_type=i.get("work_type") or ""))
     return out
