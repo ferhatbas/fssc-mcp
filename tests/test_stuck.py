@@ -262,6 +262,63 @@ async def test_final_diagnosis_repeats_only_after_a_new_answer_and_is_capped(hub
     assert issue["final_diagnosis_n"] == ST.MAX_FINAL_DIAGNOSES
 
 
+TASK_PAYLOAD = {"cause": "foreign_test", "diagnosis": "orderEvents.test.js (JIRA-84) fails: emitOrderStatusChanged is not exported; the cause is outside this item.",
+                "options": [{"key": "A", "kind": "task", "role": "BACKEND_DEV", "title": "Export emitOrderStatusChanged", "priority": "P0",
+                             "label": "File a P0 bug for the realtime exports", "instruction": "In apps/backend/src/realtime/orderEvents.js export emitOrderStatusChanged."}],
+                "recommended": "A", "rationale": "single root cause"}
+
+
+async def test_single_task_diagnosis_files_a_linked_p0_bug_notes_the_reasons_and_carries_the_item_without_a_question(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    diag = ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="ARCHITECT", kind="diagnose")
+    await hub.update_jira_issue(rec.issue_id, {"stuck_context": {"reason": "fix_limit", "detail": "FAIL orderEvents.test.js", "order": rec.order, "run_id": run.run_id, "final": False}})
+    before = set(hub.jira_issues)
+    await ST.resolve_diagnosis(hub, run, diag, TASK_PAYLOAD)
+    new = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
+    assert len(new) == 1 and new[0]["issue_type"] == "BUG" and new[0]["priority"] == "P0" and new[0]["origin"] == "DIAGNOSIS"
+    assert "emitOrderStatusChanged" in new[0]["description"] and rec.issue_id in new[0]["description"] and new[0]["parent_id"] == rec.issue_id
+    stuck = hub.jira_issues[rec.issue_id]
+    assert new[0]["id"] in stuck["depends_on"]                                                    # the stuck item waits for the new task
+    assert any(a.get("action") == "FOLLOWUP_TASK_FILED" and new[0]["id"] in str(a.get("notes")) for a in stuck.get("audit_trail", []))
+    assert rec.status == "FAILED"                                                                  # carried over
+    assert not [x for x in M.all_questions(hub) if x["status"] == "OPEN"]                          # applied without asking
+
+
+async def test_diagnosis_and_manager_answer_are_written_to_the_learning_log_and_fed_to_the_next_diagnosis(hub, tmp_project):
+    import json
+    import os
+    from server import lessons as LS
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    await hub.update_jira_issue(rec.issue_id, {"stuck_context": {"reason": "fix_limit", "detail": "lint", "order": rec.order, "run_id": run.run_id, "final": False}})
+    diag = ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="ARCHITECT", kind="diagnose")
+    await ST.resolve_diagnosis(hub, run, diag, TASK_PAYLOAD)                                  # auto task
+    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "recommended": "B"})               # asked
+    q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
+    await M.answer_question(hub, q["id"], "B")
+    rows = [json.loads(ln) for ln in open(LS.path_for(hub, run), encoding="utf-8")]
+    assert [r["event"] for r in rows] == ["diagnosed", "diagnosed", "answered"]
+    assert rows[0]["action"] == "auto_task" and rows[0]["cause"] == "foreign_test" and "emitOrderStatusChanged" in rows[0]["diagnosis"]
+    assert rows[1]["action"] == "asked" and rows[2]["answer"] == "B" and rows[2]["action"] == "carry"
+    assert "foreign_test" in LS.prompt_section(hub, run)                                       # shown to the next diagnosis
+    assert os.path.basename(os.path.dirname(LS.path_for(hub, run))) == ".fs-workspace"
+
+
+def test_learning_log_never_raises_when_the_path_is_unwritable(hub, tmp_project, monkeypatch):
+    from server import lessons as LS
+    monkeypatch.setattr(LS, "path_for", lambda h, r: "\0:/nope/lessons.jsonl")
+    LS.record(hub, type("R", (), {"run_id": "x"})(), "JIRA-1", "diagnosed", cause="c")        # must not raise
+
+
+def test_task_option_needs_role_and_instruction():
+    for bad in ({"key": "A", "kind": "task", "role": "KİMSE", "label": "x", "instruction": "y" * 30}, {"key": "A", "kind": "task", "role": "BACKEND_DEV", "label": "x", "instruction": "kısa"}):
+        with pytest.raises(ValueError):
+            ST.normalize_diagnosis({**TASK_PAYLOAD, "options": [bad]})
+    assert ST.normalize_diagnosis({**TASK_PAYLOAD, "options": [{**TASK_PAYLOAD["options"][0], "priority": "urgent"}]})["options"][0]["priority"] == "P0"
+
+
 async def test_stuck_rescope_step_offers_no_split_option_and_recommends_carry_over(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
@@ -307,7 +364,8 @@ PAYLOAD = {"cause": "missing_script", "diagnosis": "apps/backend/package.json'da
 def test_model_diagnosis_is_validated_and_rejected_when_invalid():
     ok = ST.normalize_diagnosis(PAYLOAD)
     assert ok["recommended"] == "A" and [o["key"] for o in ok["options"]] == ["A", "B", "C"] and ok["options"][0]["role"] == "BACKEND_DEV"
-    for bad in ({**PAYLOAD, "diagnosis": "kısa"}, {**PAYLOAD, "options": PAYLOAD["options"][:1]},
+    assert ST.normalize_diagnosis({**PAYLOAD, "options": PAYLOAD["options"][:1]})["recommended"] == "A"          # a single solution is enough
+    for bad in ({**PAYLOAD, "diagnosis": "kısa"}, {**PAYLOAD, "options": PAYLOAD["options"][1:2]},
                 {**PAYLOAD, "options": [{"key": "A", "kind": "fix", "role": "KİMSE", "label": "x", "instruction": "y" * 30}, *PAYLOAD["options"][1:]]},
                 {**PAYLOAD, "options": [{"key": "A", "kind": "uydur", "label": "x"}, *PAYLOAD["options"][1:]]}):
         try:

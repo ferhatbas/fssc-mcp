@@ -143,7 +143,7 @@ def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any, oth
 
 MAX_DIAGNOSE_PER_ISSUE = 3        # at most this many model diagnoses for the same item (token limit): afterwards a rule-based question
 FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
-DIAG_KINDS = ("fix", "split", "carry", "stop")
+DIAG_KINDS = ("fix", "task", "split", "carry", "stop")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
 MAX_FINAL_DIAGNOSES = 3           # hard cap of model "final diagnosis" steps per item (each is a paid call)
@@ -176,8 +176,8 @@ def normalize_diagnosis(payload: Dict[str, Any]) -> Dict[str, Any]:
     if len(diagnosis) < 15:
         raise ValueError(tx("`diagnosis` gerçek nedeni kanıtıyla anlatmalı (en az bir cümle)."))
     raw = payload.get("options")
-    if not isinstance(raw, list) or not 2 <= len(raw) <= 4:
-        raise ValueError(tx("`options[]` 3-4 (en az 2, en çok 4) somut seçenek içermeli."))
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 4:
+        raise ValueError(tx("`options[]` 3-4 (en az 1, en çok 4) somut seçenek içermeli."))
     opts: List[Dict[str, str]] = []
     for o in raw:
         o = o if isinstance(o, dict) else {}
@@ -192,14 +192,16 @@ def normalize_diagnosis(payload: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(tx("Seçenek `kind` değeri {kinds} olmalı.", kinds=" | ".join(DIAG_KINDS)))
         if not label:
             raise ValueError(tx("Her seçeneğin `label` metni olmalı."))
-        if kind == "fix" and (role not in FIX_ROLES or len(instruction) < 15):
-            raise ValueError(tx("`fix` seçeneği için `role` ({roles}) ve somut bir `instruction` (ne düzeltilecek) zorunlu.", roles=" | ".join(FIX_ROLES)))
-        opts.append({"key": key, "kind": kind, "role": role if kind == "fix" else "", "label": label[:260], "instruction": instruction[:1200]})
-    if not any(o["kind"] == "fix" for o in opts) and not any(o["kind"] == "stop" for o in opts):
-        raise ValueError(tx("En az bir seçenek hatayı doğrudan çözen `fix` ya da `stop` olmalı."))
+        if kind in ("fix", "task") and (role not in FIX_ROLES or len(instruction) < 15):
+            raise ValueError(tx("`fix` ve `task` seçeneği için `role` ({roles}) ve somut bir `instruction` (ne düzeltilecek) zorunlu.", roles=" | ".join(FIX_ROLES)))
+        prio = str(o.get("priority") or "P0").strip().upper()
+        opts.append({"key": key, "kind": kind, "role": role if kind in ("fix", "task") else "", "label": label[:260], "instruction": instruction[:1200],
+                     "priority": prio if prio in ("P0", "P1", "P2") else "P0", "title": str(o.get("title") or label).strip()[:140]})
+    if not any(o["kind"] in ("fix", "task") for o in opts) and not any(o["kind"] == "stop" for o in opts):
+        raise ValueError(tx("En az bir seçenek hatayı doğrudan çözen `fix`/`task` ya da `stop` olmalı."))
     rec = str(payload.get("recommended") or "").strip().upper()[:1]
     if rec not in {o["key"] for o in opts}:
-        rec = next((o["key"] for o in opts if o["kind"] == "fix"), opts[0]["key"])
+        rec = next((o["key"] for o in opts if o["kind"] in ("fix", "task")), opts[0]["key"])
     return {"cause": str(payload.get("cause") or "")[:120], "diagnosis": diagnosis[:600], "options": opts, "recommended": rec,
             "rationale": str(payload.get("rationale") or "")[:500]}
 
@@ -277,25 +279,41 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     except ValueError:
         diag = fallback_options(str(ctx.get("reason") or ""), str(ctx.get("detail") or ""))
     rec_opt = next(o for o in diag["options"] if o["key"] == diag["recommended"])
+    from . import lessons as LS
     sig = hashlib.sha1(f"{rec_opt['kind']}|{rec_opt['role']}|{rec_opt['instruction']}".encode("utf-8")).hexdigest()[:12]
     tried = list(issue.get("auto_remedies") or [])
     stuck_rec = next((s for s in reversed(run.steps) if s.order == int(ctx.get("order") or diag_record.order) and s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
     final = bool(ctx.get("final"))
     if rec_opt["kind"] == "fix" and sig not in tried and not run.is_terminal and not final:
+        LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_fix", options=[o["kind"] for o in diag["options"]],
+                  instruction=rec_opt["instruction"], reason=ctx.get("reason"))
         await _manager_fix(hub, run, stuck_rec or diag_record, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
         await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig], "audit_action": "AUTO_REMEDY",
                                                "audit_notes": tx("Teşhis: {diag} → düzeltme adımı otomatik açıldı (soru sorulmadı).", diag=diag["diagnosis"][:200])})
         return
+    if rec_opt["kind"] == "task" and sig not in tried and not run.is_terminal and not final:
+        # the cause lies outside this item: a linked, prioritized task is filed (reasons noted on this item) and this item waits; no question
+        LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_task", options=[o["kind"] for o in diag["options"]],
+                  instruction=rec_opt["instruction"], reason=ctx.get("reason"))
+        await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig]})
+        spec = {"kind": "task", "role": rec_opt["role"], "instruction": rec_opt["instruction"], "priority": rec_opt["priority"], "title": rec_opt["title"]}
+        await apply(hub, {"id": tx("otomatik teşhis"), "answer": rec_opt["key"], "options": [{"key": rec_opt["key"], "label": rec_opt["label"]}],
+                          "action": {"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
+                                     "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300],
+                                     "diagnosis": diag["diagnosis"], "llm_options": {rec_opt["key"]: spec}}})
+        return
+    LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="asked", options=[o["kind"] for o in diag["options"]],
+              reason=ctx.get("reason"), final=final)
     title = (diag_record.title or issue.get("title") or issue_id)[:100]
     text = tx("Adım #{n} takıldı: «{title}». Teşhis: {diag} Nasıl ilerleyelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz.)", n=diag_record.order, title=title, diag=diag["diagnosis"])
-    llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"]} for o in diag["options"]}
+    llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
     q = await M.open_system_question(
         hub, category=CATEGORY, raised_by="ARCHITECT", sprint=diag_record.sprint, text=text,
         options=[{"key": o["key"], "label": o["label"]} for o in diag["options"]], recommended=diag["recommended"],
         rationale=((diag["rationale"] or tx("Aynı düzeltme daha önce denendi ya da öneri bir karar gerektiriyor; karar yöneticinindir.")) +
                    ((chr(10) + tx("Şimdiye kadar denenenler:") + chr(10) + str(ctx.get("history") or "")) if final else "")),
         action={"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
-                "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "llm_options": llm})
+                "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm})
     if q is not None:
         await hub.record_task_audit(issue_id, "SYSTEM", "TASK_STUCK", notes=(diag["diagnosis"][:240] + f" ({q['id']})")[:280])
 
@@ -306,6 +324,8 @@ async def pause_repeat(hub, run: PipelineRun, issue_id: str, why: str) -> None:
         run.paused, run.pause_reason = True, "stuck-repeat"
         await hub.broadcast({"type": "RUN_PAUSED", "run_id": run.run_id, "reason": "stuck-repeat"})
     await hub.record_task_audit(issue_id, "SYSTEM", "STUCK_REPEAT", notes=why[:280])
+    from . import lessons as LS
+    LS.record(hub, run, issue_id, "repeat_pause", reason=why, history=history_summary(hub, run, issue_id))
     from . import conflict as CF
     await CF.raise_repeat_pause(hub, run, issue_id, why)          # conflict rule: do not stop silently, ask how to proceed
     from . import pipeline as P
@@ -392,6 +412,29 @@ async def raise_question(hub, run: PipelineRun, record: StepRecord, reason: str,
     return q
 
 
+async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[str, Any], why: str, source: str) -> Optional[str]:
+    """The cause of the stuck item lies elsewhere: files a linked BUG task with the diagnosis as its description (priority from the model, default P0),
+        notes the reasons on the stuck item and makes it depend on the new task. In sprint mode the task goes to the backlog (scope is fixed after commitment) and the planner takes P0 first."""
+    from . import pipeline as P
+    issue = hub.jira_issues.get(issue_id) or {}
+    title = str(spec.get("title") or "").strip() or tx("Kök neden düzeltmesi: {title}", title=str(issue.get("title") or issue_id))
+    task = {"task_key": "FOLLOWUP-1", "title": f"[FS-SC] {title}"[:160], "role": spec.get("role") or "BACKEND_DEV", "work_type": "BUG", "priority": spec.get("priority") or "P0",
+            "description": str(spec.get("instruction") or "") + chr(10) * 2 + tx("Neden ({id} takıldı): {why}", id=issue_id, why=str(why or "-")[:600]),
+            "acceptance_criteria": [tx("{id} işinin doğrulaması bu sebeple artık düşmez", id=issue_id)], "ac_refs": [], "story_ref": "", "depends_on": [], "files_hint": []}
+    recs = await P._create_task_issues(hub, run, [task], parent_id=issue_id, origin="DIAGNOSIS", issue_type="BUG")
+    new_id = recs[0].issue_id if recs else None
+    note = tx("Takılma sebebi ({source}): {why}", source=source or "-", why=str(why or "-")[:300])
+    if new_id:
+        deps = list(dict.fromkeys([*(issue.get("depends_on") or []), new_id]))
+        await hub.update_jira_issue(issue_id, {"depends_on": deps, "audit_action": "FOLLOWUP_TASK_FILED", "audit_notes": (note + f" -> {new_id} ({task['priority']})")[:280]})
+        if run.mode != "sprint":
+            run.insert_after_cursor(recs)
+            await P.publish_run(hub, run)
+    else:
+        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": (note + " " + tx("(aynı iş zaten açık ya da yeni iş açılamadı)"))[:280]})
+    return new_id
+
+
 async def apply(hub, q: Dict[str, Any]) -> None:
     """TASK_STUCK answer: A / free text → re-scoping (immediately), B → skip, C → stop. After A, B and free text the run is resumed."""
     from . import pipeline as P
@@ -399,6 +442,12 @@ async def apply(hub, q: Dict[str, Any]) -> None:
     act = q.get("action") or {}
     key = str(q.get("answer") or "")
     spec = (act.get("llm_options") or {}).get(key)
+    _run0 = hub.runs.get(str(act.get("run_id")))
+    if _run0 is not None and str(q.get("id")) != tx("otomatik teşhis"):
+        from . import lessons as LS
+        _opt0 = next((o for o in q.get("options", []) if o.get("key") == key), {})
+        LS.record(hub, _run0, str(act.get("issue_id") or ""), "answered", question=q.get("id"), answer=key, action=(spec or {}).get("kind") or ("custom" if _opt0.get("custom") else key),
+                  manager_text=str(_opt0.get("label") or "") if _opt0.get("custom") else "", cause=str(act.get("reason") or ""), diagnosis=str(act.get("diagnosis") or act.get("detail") or ""))
     if spec:                                           # the model's diagnosis option: converted into the old A/B/C flows according to its type
         kind = spec.get("kind")
         if kind == "stop":
@@ -409,6 +458,11 @@ async def apply(hub, q: Dict[str, Any]) -> None:
             key = "A"
         elif kind == "fix":
             key, act = "A", {**act, "remedy": spec.get("instruction") or "", "remedy_role": spec.get("role") or ""}
+        elif kind == "task":
+            trun = hub.runs.get(str(act.get("run_id")))
+            if trun is not None and not trun.is_terminal:
+                await file_followup_task(hub, trun, str(act.get("issue_id") or ""), spec, str(act.get("diagnosis") or act.get("detail") or ""), str(q.get("id") or ""))
+            key = "B"                                  # this item is carried over; the new task is its prerequisite
     if key == "C":
         return
     run = hub.runs.get(str(act.get("run_id")))

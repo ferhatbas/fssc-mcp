@@ -180,7 +180,8 @@ class DiagnoseHandler(StepHandler):
             tx("İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; "
                "doğrulama/ortam/yol/betik hatasını bölmek çözmez."),
             tx("Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). "
-               "Başka işin kırdığı testte düşüyorsa `carry` ya da o işe bağlı çözüm sun. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
+               "Başka işin kırdığı testte düşüyorsa (kök neden bu işin dışında) `task` sun: ilişkili, öncelikli yeni bir hata görevi (`role`, `instruction`, `priority` P0-P2, kısa `title`); bu iş ona bağlanıp beklemeye alınır. "
+               "`recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Tek bir çözüm varsa tek seçenek yeter. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
             nl + tx("## Başarısızlık (sunucu)") + nl + f"reason={sc.get('reason')} · {sc.get('detail')}",
         ]
         if sc.get("final"):
@@ -196,6 +197,10 @@ class DiagnoseHandler(StepHandler):
             parts.append(nl + tx("## Son izler") + nl + nl.join(f"- {a.get('action')}: {str(a.get('notes'))[:300]}" for a in trail))
         if i.get("auto_remedies"):
             parts.append(nl + tx("Daha önce otomatik denenen düzeltme sayısı: {n}. Aynı düzeltmeyi tekrar önerme; farklı bir kök neden ya da yaklaşım bul.", n=len(i["auto_remedies"])))
+        from .. import lessons as LS
+        lessons = LS.prompt_section(ctx.hub, ctx.run)
+        if lessons:
+            parts.append(lessons)
         snap = ctx.project_snapshot_md(max_entries=120)
         if snap:
             parts.append(nl + snap)

@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from . import sprint as SP
 
 KINDS = ("screens", "free")
-PASS_ORIGINS = {"MANAGER", "DESIGNER", "HUMAN"}         # those that may open work even while a goal is open (manager manually, design/fidelity tasks)
+PASS_ORIGINS = {"MANAGER", "DESIGNER", "HUMAN", "DIAGNOSIS"}         # those that may open work even while a goal is open (manager manually, design/fidelity tasks)
 
 
 def _goals(hub) -> List[Dict[str, Any]]:

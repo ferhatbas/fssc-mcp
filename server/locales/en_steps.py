@@ -646,8 +646,8 @@ EN = {
         '# Stuck diagnosis: {title} ({issue})',
     'İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; doğrulama/ortam/yol/betik hatasını bölmek çözmez.':
         'The work still fails after several attempts. Your task: find the REAL cause of the error and present real solutions as options. Splitting the work is a solution only when the work is too big for one response; splitting does not fix a verification/environment/path/script error.',
-    'Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). Başka işin kırdığı testte düşüyorsa `carry` ya da o işe bağlı çözüm sun. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster.':
-        'Rules: give 3-4 options. At least one must be a `fix` that solves the error directly (`role` and a concrete `instruction` for the developer: which file changes how). If it fails on a test another task broke, offer `carry` or a fix tied to that task. `recommended` must be the option that really solves the error, not the easiest one. Do not guess without evidence: show the cause with a line from the output.',
+    'Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). Başka işin kırdığı testte düşüyorsa (kök neden bu işin dışında) `task` sun: ilişkili, öncelikli yeni bir hata görevi (`role`, `instruction`, `priority` P0-P2, kısa `title`); bu iş ona bağlanıp beklemeye alınır. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Tek bir çözüm varsa tek seçenek yeter. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster.':
+        'Rules: give 3-4 options. At least one must be a `fix` that solves the error directly (`role` and a concrete `instruction` for the developer: which file changes how). If the root cause is outside this item (it fails on a test another task broke), offer a `task`: a linked, prioritized new bug task (`role`, `instruction`, `priority` P0-P2, short `title`); this item is tied to it and put on hold. `recommended` must be the option that really solves the error, not the easiest one. One option is enough when there is a single solution. Do not guess without evidence: show the cause with a line from the output.',
     'Takılma teşhis edildi: {diag}':
         'Stuck work diagnosed: {diag}',
     'Hatanın nedenini inceledim ve seçenekleri hazırladım.':
@@ -700,10 +700,10 @@ EN = {
         'Skip: carry the work over (carried over at sprint close)',
     '`diagnosis` gerçek nedeni kanıtıyla anlatmalı (en az bir cümle).':
         '`diagnosis` must explain the real cause with evidence (at least one sentence).',
-    '`options[]` 3-4 (en az 2, en çok 4) somut seçenek içermeli.':
-        '`options[]` must contain 3-4 (at least 2, at most 4) concrete options.',
-    'En az bir seçenek hatayı doğrudan çözen `fix` ya da `stop` olmalı.':
-        'At least one option must be a `fix` that solves the error directly, or a `stop`.',
+    '`options[]` 3-4 (en az 1, en çok 4) somut seçenek içermeli.':
+        '`options[]` must contain 3-4 (at least 1, at most 4) concrete options.',
+    'En az bir seçenek hatayı doğrudan çözen `fix`/`task` ya da `stop` olmalı.':
+        'At least one option must be a `fix`/`task` that solves the error directly, or a `stop`.',
     'Teşhis: {label}.':
         'Diagnosis: {label}.',
     'Mimar işi bölsün ya da yaklaşımı değiştirsin':
@@ -714,8 +714,20 @@ EN = {
         'Option `kind` must be {kinds}.',
     'Her seçeneğin `label` metni olmalı.':
         'Every option needs a `label` text.',
-    '`fix` seçeneği için `role` ({roles}) ve somut bir `instruction` (ne düzeltilecek) zorunlu.':
-        'A `fix` option requires a `role` ({roles}) and a concrete `instruction` (what to fix).',
+    '`fix` ve `task` seçeneği için `role` ({roles}) ve somut bir `instruction` (ne düzeltilecek) zorunlu.':
+        'A `fix` or `task` option requires a `role` ({roles}) and a concrete `instruction` (what to fix).',
+    '## Bu projede daha önce takılanlar (aynı çıkmaz sokağı önerme)':
+        '## Earlier stuck cases in this project (do not propose the same dead end)',
+    'Kök neden düzeltmesi: {title}':
+        'Root cause fix: {title}',
+    'Neden ({id} takıldı): {why}':
+        'Why ({id} got stuck): {why}',
+    '{id} işinin doğrulaması bu sebeple artık düşmez':
+        'The verification of {id} no longer fails for this reason',
+    'Takılma sebebi ({source}): {why}':
+        'Reason it got stuck ({source}): {why}',
+    '(aynı iş zaten açık ya da yeni iş açılamadı)':
+        '(the same work is already open or no new task could be opened)',
     'Takılma nedeni modele teşhis ettiriliyor: {detail}':
         'Having the model diagnose why the work is stuck: {detail}',
     'otomatik teşhis':
