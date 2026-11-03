@@ -142,12 +142,19 @@ async def apply_resume_chain(hub, q: Dict[str, Any]) -> None:
     if key == "B":
         return
     opt = next((o for o in q.get("options", []) if o["key"] == key), {})
+    await resume_chain(hub, str(opt.get("label") or "") if opt.get("custom") else "", str(q.get("id") or ""))
+
+
+async def resume_chain(hub, note: str = "", question_id: str = "") -> None:
+    """The project continues and FS-SC starts the next sprint run; a manager note (free text answer) is delivered to its first step."""
+    from . import sprint as SP
+    from .engine.api import LocalRunsApi
     st = SP.ensure_state(hub)
     st["project_status"], st["pause_reason"] = "ACTIVE", None
     hub.mark_dirty()
     api = getattr(hub, "_runs_api", None) or LocalRunsApi(hub)
     res = await api.start_sprint_run(project_id=hub.active_project_id, with_intake=False)
     run = hub.runs.get(str((res.get("run") or {}).get("run_id") or ""))
-    if opt.get("custom") and run is not None:
+    if note and run is not None:
         from . import pipeline as P
-        await P.add_manager_note(hub, run, f"[{q.get('id')}] {opt.get('label')}")
+        await P.add_manager_note(hub, run, f"[{question_id}] {note}")

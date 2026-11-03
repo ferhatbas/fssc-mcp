@@ -591,7 +591,8 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         st["pause_reason"] = {"code": "REPEATING_SPRINTS", "detail": repeat, "since": _iso()}
         await hub.broadcast({"type": "SPRINTS_REPEATING", "detail": repeat})
         from . import conflict as CF
-        await CF.raise_circuit_break(hub, run, repeat, n)          # conflict rule: do not stop silently; present the cause + recommendation, and the next sprint starts by itself once answered
+        from . import stuck as ST
+        await ST.advise_circuit_break(hub, run, repeat, n)          # the model proposes the way out (fixed question only without a model); conflict rule: do not stop silently; present the cause + recommendation, and the next sprint starts by itself once answered
     elif len(st["sprints"]) >= min(c["max_sprints"], M.autonomy(hub)["budget"]["max_sprints"]):
         st["project_status"] = "PAUSED"
         await hub.broadcast({"type": "BUDGET_EXCEEDED", "limit": "max_sprints"})

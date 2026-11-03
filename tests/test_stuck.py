@@ -626,3 +626,54 @@ async def test_quarantine_in_sprint_mode_gets_its_options_from_the_model_and_the
     assert len(new) == 1 and new[0]["priority"] == "P0" and not new[0].get("sprint")                            # backlog: nothing is pushed into the closed sprint
     assert not [s for s in run.steps if s.issue_id == new[0]["id"]]
     assert hub.jira_issues[iid]["quarantine_released"] and new[0]["id"] in hub.jira_issues[iid]["depends_on"]
+
+
+async def test_pause_repeat_in_sprint_mode_asks_the_model_first_and_does_not_pause_the_run(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    await ST.pause_repeat(hub, run, rec.issue_id, "3 questions answered")
+    assert not run.paused                                                                   # the diagnosis step runs next instead of a silent stop
+    assert [s for s in run.steps if s.kind == "diagnose" and s.issue_id == rec.issue_id]
+    assert not [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "repeat_pause"]
+    assert hub.jira_issues[rec.issue_id]["stuck_context"]["reason"] == "repeat_pause"
+
+
+async def test_circuit_break_options_come_from_the_model_and_any_answer_but_stop_resumes_the_chain(hub, tmp_project, monkeypatch):
+    from server import conflict as CF
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode, rec.sprint, rec.status = "sprint", 8, "FAILED"
+    resumed = []
+
+    async def fake_resume(h, note="", question_id=""):
+        resumed.append((note, question_id))
+    monkeypatch.setattr(CF, "resume_chain", fake_resume)
+    await ST.advise_circuit_break(hub, run, "Sprint 6-8: E2E failed 3 sprints in a row", 8)
+    assert not [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "resume_chain"]      # no canned question
+    diag = next(s for s in run.steps if s.kind == "diagnose")
+    assert hub.jira_issues[rec.issue_id]["stuck_context"]["reason"] == "circuit_break"
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)
+    q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("resume_chain"))
+    assert q["blocking"] and q["action"]["post_close"]
+    await M.answer_question(hub, q["id"], "A")
+    assert len(resumed) == 1 and resumed[0][1] == q["id"]                                 # a model option resumed the chain
+    q2 = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text="t", options=[{"key": "C", "label": "dur"}], recommended="C", rationale="r",
+                                      action={"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "post_close": True, "resume_chain": True,
+                                              "llm_options": {"C": {"kind": "stop"}}})
+    await M.answer_question(hub, q2["id"], "C")
+    assert len(resumed) == 1                                                                # stop keeps the project paused
+
+
+async def test_shared_blocker_in_sprint_mode_goes_to_the_model(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    owner = ST.StepRecord(order=61, issue_id="JIRA-61", role="QA", kind="task", sprint=1, artifacts=["apps/backend/src/qa_regression.test.js"])
+    run.steps.append(owner)
+    await hub.update_jira_issue("JIRA-61", {"kind": "task", "title": "QA"})
+    for n in (63, 64, 65):
+        await hub.update_jira_issue(f"JIRA-{n}", {"kind": "task", "title": f"t{n}"})
+        await ST.note_shared_blocker(hub, run, owner, ST.StepRecord(order=n, issue_id=f"JIRA-{n}", role="BACKEND_DEV", kind="task", sprint=1), {"qa_regression.test.js"})
+    assert not [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "shared_blocker"]
+    assert [s for s in run.steps if s.kind == "diagnose" and s.issue_id == "JIRA-61"]

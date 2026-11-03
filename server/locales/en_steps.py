@@ -768,6 +768,8 @@ EN = {
         'The manager removed the quarantine ({id}).',
     '{n} kez taşındı: {why}':
         'Carried over {n} times: {why}',
+    '{n} iş aynı testte düşüyor ({files}); bu test {owner} işinin teslimi.':
+        '{n} items fail on the same test ({files}); that test is the delivery of {owner}.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

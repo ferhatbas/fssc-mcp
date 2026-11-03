@@ -89,6 +89,9 @@ async def note_shared_blocker(hub, run: PipelineRun, owner: StepRecord, blocked:
         return
     await hub.update_jira_issue(owner.issue_id, {"blocker_asked": True})
     names = ", ".join(sorted(files))[:160] or owner.issue_id
+    if owner.kind in ("task", "fix", "phase", "structure") and diagnosis_enabled(hub, run) and await schedule_diagnosis(
+            hub, run, owner, "shared_blocker", tx("{n} iş aynı testte düşüyor ({files}); bu test {owner} işinin teslimi.", n=len(blocks), files=names, owner=owner.issue_id), final=True, nonblocking=True):
+        return      # the model proposes how to proceed; the static question below is the no-model fallback
     instruction = tx("Şu test(ler) başarısız ve {n} başka işi engelliyor: {files}. Testi kök nedeninden yeşile çevir (silme/zayıflatma yok); başka işlerin kodunu bozma.", n=len(blocks), files=names)
     text = tx("{n} iş aynı testte düşüyor ({files}); bu test {owner} işinin teslimi. Tek tek denemek aynı hatayı tekrarlar. Nasıl ilerleyelim?", n=len(blocks), files=names, owner=owner.issue_id)
     await M.open_system_question(
@@ -350,13 +353,19 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
                    ((chr(10) + tx("Şimdiye kadar denenenler:") + chr(10) + str(ctx.get("history") or "")) if final else "")),
         action={"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
                 "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
-                "post_close": str(ctx.get("reason") or "") == "carry_over_limit"})
+                "post_close": str(ctx.get("reason") or "") in ("carry_over_limit", "circuit_break"),
+                "resume_chain": str(ctx.get("reason") or "") == "circuit_break"})
     if q is not None:
         await hub.record_task_audit(issue_id, "SYSTEM", "TASK_STUCK", notes=(diag["diagnosis"][:240] + f" ({q['id']})")[:280])
 
 
 async def pause_repeat(hub, run: PipelineRun, issue_id: str, why: str) -> None:
-    """Do not return to the same work again and again: pauses the run, writes the cause to the audit trail and the dashboard (the manager decides manually)."""
+    """Do not return to the same work again and again: asks the model for options first (a blocking question follows, the chain waits for it); without a model it pauses the run,
+        writes the cause to the audit trail and the dashboard (the manager decides manually)."""
+    rec = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
+    if rec is not None and diagnosis_enabled(hub, run) and await schedule_diagnosis(hub, run, rec, "repeat_pause", why, final=True):
+        await hub.record_task_audit(issue_id, "SYSTEM", "STUCK_REPEAT", notes=why[:280])
+        return
     if not run.paused:
         run.paused, run.pause_reason = True, "stuck-repeat"
         await hub.broadcast({"type": "RUN_PAUSED", "run_id": run.run_id, "reason": "stuck-repeat"})
@@ -505,6 +514,16 @@ async def file_foreign_failure_task(hub, run: PipelineRun, blocked: StepRecord, 
     return new_id
 
 
+async def advise_circuit_break(hub, run: PipelineRun, detail: str, sprint: int) -> None:
+    """The same problem persists across sprints. The model proposes the way out (a diagnosis of the newest failing step, with the evidence pack) and the manager answers or writes free text;
+        any answer except stop starts the next sprint. Without a model the fixed question of `conflict.raise_circuit_break` is the fallback."""
+    from . import conflict as CF
+    rec = next((s for s in reversed(run.steps) if s.sprint == sprint and s.kind in ("task", "fix", "phase", "structure") and (s.status == "FAILED" or (s.verification or {}).get("status") == "FAILED")), None)
+    if rec is not None and diagnosis_enabled(hub, run) and await schedule_diagnosis(hub, run, rec, "circuit_break", detail, final=True):
+        return
+    await CF.raise_circuit_break(hub, run, detail, sprint)
+
+
 async def quarantine(hub, run: PipelineRun, issue_id: str, count: int, sprint: int) -> None:
     """The item hit the carry-over limit: it is parked (the planner skips it), the reasons are noted on it and in the learning log, and a NON-blocking question tells the manager.
         The sprint closes normally and the next one is planned from the rest of the backlog; nothing waits for the answer."""
@@ -574,6 +593,10 @@ async def apply(hub, q: Dict[str, Any]) -> None:
     spec = (act.get("llm_options") or {}).get(key)
     if act.get("post_close"):
         await _apply_post_close(hub, q, act, spec, key)
+        if act.get("resume_chain") and (spec or {}).get("kind") != "stop":
+            from . import conflict as CF
+            opt = next((o for o in q.get("options", []) if o.get("key") == key), {})
+            await CF.resume_chain(hub, str(opt.get("label") or "") if opt.get("custom") else "", str(q.get("id") or ""))
         return
     _run0 = hub.runs.get(str(act.get("run_id")))
     if _run0 is not None and str(q.get("id")) != tx("otomatik teşhis"):
