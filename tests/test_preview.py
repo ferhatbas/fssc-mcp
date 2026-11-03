@@ -177,3 +177,57 @@ def test_probe_root_tells_a_web_ui_from_an_api(tmp_path):
         assert api["html"] is False and api["content_type"] == "application/json"
     finally:
         srv.shutdown()
+
+
+def _todo_like_project(pd):
+    """The mcp_test_todo layout: web has no `dev` script and no compose service; only the API is in the compose file."""
+    import os
+    for d in ("apps/backend", "apps/web", "devops"):
+        os.makedirs(os.path.join(pd, *d.split("/")), exist_ok=True)
+    with open(os.path.join(pd, "apps", "backend", "package.json"), "w", encoding="utf-8") as f:
+        json.dump({"scripts": {"start:prod": "node src/index.js"}}, f)
+    with open(os.path.join(pd, "apps", "web", "package.json"), "w", encoding="utf-8") as f:
+        json.dump({"dependencies": {"react": "^18"}, "scripts": {"build": "echo ok", "test": "echo ok"}}, f)
+    with open(os.path.join(pd, "devops", "docker-compose.yml"), "w", encoding="utf-8") as f:
+        f.write('services:\n  api:\n    ports:\n      - "3000:3000"\n')
+
+
+_TODO_CFG = {"services": [{"name": "backend", "cwd": "apps/backend", "run": "npm run start:prod", "port": 3000, "health_path": "/health"},
+                          {"name": "web", "cwd": "apps/web", "run": "npm run dev", "port": 5173, "health_path": "/"}]}
+
+
+def test_readiness_explains_why_the_web_service_can_never_start(tmp_path):
+    _todo_like_project(str(tmp_path))
+    cfg = PV.sanitize(_TODO_CFG)
+    probs = PV.readiness(str(tmp_path), cfg, True)
+    assert {(p["service"], p["code"], p["role"]) for p in probs} == {("web", "missing_script", "FRONTEND_DEV"), ("web", "no_compose_service", "DEVOPS")}
+    assert "dev" in probs[0]["detail"] and "build, test" in probs[0]["detail"]            # names the missing script and what exists
+    assert [p["code"] for p in PV.readiness(str(tmp_path), cfg, False)] == ["missing_script"]  # process mode: no compose check
+
+
+async def test_problems_become_prioritized_tasks_once_and_are_logged_for_learning(hub, tmp_project):
+    import os
+    pd = PV.project_dir(hub)
+    _todo_like_project(pd)
+    probs = PV.readiness(pd, PV.sanitize(_TODO_CFG), True)
+    made = await PV.file_problem_tasks(hub, probs)
+    assert len(made) == 2
+    by_role = {hub.jira_issues[i]["assignee"]: hub.jira_issues[i] for i in made}
+    assert set(by_role) == {"FRONTEND_DEV", "DEVOPS"} and all(t["priority"] == "P1" and t["origin"] == "DIAGNOSIS" and t["issue_type"] == "BUG" for t in by_role.values())
+    assert "Neden:" in by_role["DEVOPS"]["description"] or "Why:" in by_role["DEVOPS"]["description"]
+    assert await PV.file_problem_tasks(hub, probs) == []                                  # an open task with the same title is not duplicated
+    log_path = os.path.join(pd, ".fs-workspace", "lessons.jsonl")
+    rows = [json.loads(ln) for ln in open(log_path, encoding="utf-8")]
+    assert {r["cause"] for r in rows} == {"missing_script", "no_compose_service"} and all(r["action"] == "auto_task" for r in rows)
+
+
+async def test_start_in_process_mode_fails_the_unrunnable_service_with_the_reason_instead_of_waiting(hub, tmp_project):
+    pd = PV.project_dir(hub)
+    _todo_like_project(pd)
+    raw = {**_TODO_CFG, "mode": "process"}
+    assert (await PV.save(hub, raw, write_file=False))["status"] == "SAVED"
+    res = await PV.start(hub)
+    web = next(s for s in (await PV.status(hub))["services"] if s["name"] == "web")
+    assert web["state"] == "failed" and "dev" in web["error"] and "web" in [p["service"] for p in res["problems"]]
+    assert res["problem_tasks"]
+    await PV.stop(hub)

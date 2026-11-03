@@ -718,6 +718,22 @@ EN = {
         'A `fix` or `task` option requires a `role` ({roles}) and a concrete `instruction` (what to fix).',
     '## Bu projede daha önce takılanlar (aynı çıkmaz sokağı önerme)':
         '## Earlier stuck cases in this project (do not propose the same dead end)',
+    "{svc}: önizleme `{run}` çalıştırıyor ama {cwd}/package.json'da `{script}` betiği yok (var olanlar: {have}).":
+        '{svc}: the preview runs `{run}` but {cwd}/package.json has no `{script}` script (existing: {have}).',
+    "{cwd}/package.json'a `{script}` betiğini ekle ve uygulamanın gerçekten açılması için gereken bağımlılıkları/giriş dosyalarını (bundler, index.html, yapılandırma) tamamla; sonra PORT ortam değişkenini okuyup {port} portunda yanıt versin.":
+        'Add the `{script}` script to {cwd}/package.json and complete what the app needs to really start (bundler, index.html, configuration); it must read the PORT environment variable and answer on port {port}.',
+    '{svc}: devops/docker-compose.yml içinde {port} portunu yayınlayan servis yok; docker modunda bu servis hiç başlamaz.':
+        '{svc}: no service in devops/docker-compose.yml publishes port {port}; in docker mode this service never starts.',
+    "devops/docker-compose.yml'e {svc} servisini ekle ({port} portunu yayınlasın, Dockerfile devops/ altında olsun) ya da bu servisi süreç modunda çalışacak şekilde önizleme tanımına işle.":
+        'Add the {svc} service to devops/docker-compose.yml (publish port {port}, keep the Dockerfile under devops/) or define this service as a process-mode service in the preview definition.',
+    '[FS-SC] Önizleme: {svc} servisi çalışamıyor ({code})':
+        '[FS-SC] Preview: service {svc} cannot start ({code})',
+    'Neden: {detail}':
+        'Why: {detail}',
+    'Önizlemede {svc} servisinin sağlık adresi yanıt verir':
+        'In the preview the health address of the {svc} service answers',
+    'Önizleme ön kontrolü açtı: {detail}':
+        'Preview readiness check opened this: {detail}',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

@@ -124,6 +124,7 @@ class _Mgr:
         self.tasks: Dict[str, "asyncio.Task[Any]"] = {}
         self.last_action: Dict[str, Any] = {}
         self.docker_up = False
+        self.problem_tasks: List[str] = []
 
 
 def _mgr(hub) -> _Mgr:
@@ -277,6 +278,11 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
         ok, bad = G.command_allowed(hub, cmd)
         if not ok:
             return {"status": "REFUSED", "message": tx("Komut izin listesinde değil: {cmd}", cmd="; ".join(bad)[:160])}
+        problems = readiness(pd, cfg, True)
+        bad_by_svc: Dict[str, str] = {}
+        for pr in problems:
+            bad_by_svc.setdefault(pr["service"], pr["detail"])
+        mgr.problem_tasks = await file_problem_tasks(hub, problems)
         for svc in cfg["services"]:
             mgr.states[svc["name"]] = {"state": "building", "step": "docker", "error": ""}
 
@@ -287,15 +293,26 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
             for svc in cfg["services"]:
                 mgr.states[svc["name"]]["since"] = now
             for svc in cfg["services"]:
+                if svc["name"] in bad_by_svc:        # it can never come up: fail now with the reason instead of waiting in "starting"
+                    mgr.states[svc["name"]].update(state="failed", error=bad_by_svc[svc["name"]], last_build={"step": "docker", "cmd": cmd, **res})
+                    continue
                 mgr.states[svc["name"]].update(state="starting" if res["ok"] else "failed", error="" if res["ok"] else tx("docker compose başarısız: {out}", out=res["output"][-300:]),
                                                last_build={"step": "docker", "cmd": cmd, **res})
         mgr.tasks["__compose__"] = asyncio.create_task(_compose())
-        return {"status": "STARTING", "mode": "docker"}
+        return {"status": "STARTING", "mode": "docker", "problems": problems, "problem_tasks": mgr.problem_tasks}
     started = []
+    problems = readiness(pd, cfg, False)
+    bad_by_svc = {}
+    for pr in problems:
+        bad_by_svc.setdefault(pr["service"], pr["detail"])
+    mgr.problem_tasks = await file_problem_tasks(hub, problems)
     for svc in cfg["services"]:
         name = svc["name"]
         app = mgr.apps.get(name)
         if app is not None and app.alive and not rebuild:
+            continue
+        if name in bad_by_svc:
+            mgr.states[name] = {"state": "failed", "error": bad_by_svc[name]}
             continue
         bad = _vet(hub, svc)
         if bad:
@@ -304,7 +321,7 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
         mgr.states[name] = {"state": "building" if (rebuild or svc.get("install") or svc.get("build")) else "starting", "error": "", "built": mgr.states.get(name, {}).get("built") and not rebuild}
         mgr.tasks[name] = asyncio.create_task(_launch(hub, svc, rebuild))
         started.append(name)
-    return {"status": "STARTING", "mode": "process", "services": started}
+    return {"status": "STARTING", "mode": "process", "services": started, "problems": problems, "problem_tasks": mgr.problem_tasks}
 
 
 async def stop(hub) -> Dict[str, Any]:
@@ -426,6 +443,79 @@ async def set_ports(hub, ports: Dict[str, Any]) -> Dict[str, Any]:
         await start(hub)
     return {"status": "SAVED", "changes": [{"service": n, "from": o, "to": p} for n, (o, p) in changes.items()], "warnings": warnings,
             "devops_issue": devops.get("issue_id"), "restarted": was_running}
+
+
+_NPM_RUN = re.compile(r"^\s*npm\s+(?:run(?:-script)?\s+)?([\w:.-]+)")
+_COMPOSE_PORT = re.compile(r"^\s*-\s*[\"']?(?:[\d.]+:)?(\d{2,5}):\d{2,5}", re.MULTILINE)
+_FRONT_HINT = re.compile(r"web|front|ui|client|app", re.IGNORECASE)
+
+
+def _package_scripts(pd: str, cwd: str) -> Optional[Dict[str, Any]]:
+    try:
+        with open(os.path.join(pd, *(cwd or "").split("/"), "package.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data.get("scripts") or {}
+    except (OSError, ValueError):
+        return None
+
+
+def readiness(pd: str, cfg: Dict[str, Any], docker_used: bool) -> List[Dict[str, str]]:
+    """Why a defined service can never come up (checked before starting, no process is started, no tokens):
+    `missing_script`  the service runs `npm run X` but the package.json of its folder has no script X (or no package.json);
+    `no_compose_service`  docker mode and no service of devops/docker-compose.yml publishes the service's port.
+    Each problem carries the role that should fix it and a concrete instruction."""
+    problems: List[Dict[str, str]] = []
+    compose_ports: set = set()
+    if docker_used:
+        try:
+            with open(_compose_file(pd), encoding="utf-8") as fh:
+                compose_ports = {int(x) for x in _COMPOSE_PORT.findall(fh.read())}
+        except OSError:
+            compose_ports = set()
+    for svc in cfg.get("services") or []:
+        name, cwd, run = svc["name"], svc.get("cwd") or "", svc.get("run") or ""
+        front = bool(_FRONT_HINT.search(name)) and "back" not in name.lower()
+        m = _NPM_RUN.match(run)
+        if m and m.group(1) != "start":
+            scripts = _package_scripts(pd, cwd)
+            if scripts is None or m.group(1) not in scripts:
+                have = ", ".join(sorted(scripts)) if scripts else "-"
+                problems.append({"service": name, "code": "missing_script", "role": "FRONTEND_DEV" if front else "BACKEND_DEV",
+                                 "detail": tx("{svc}: önizleme `{run}` çalıştırıyor ama {cwd}/package.json'da `{script}` betiği yok (var olanlar: {have}).", svc=name, run=run, cwd=cwd or ".", script=m.group(1), have=have),
+                                 "instruction": tx("{cwd}/package.json'a `{script}` betiğini ekle ve uygulamanın gerçekten açılması için gereken bağımlılıkları/giriş dosyalarını (bundler, index.html, yapılandırma) tamamla; sonra PORT ortam değişkenini okuyup {port} portunda yanıt versin.",
+                                                    cwd=cwd or ".", script=m.group(1), port=svc.get("port"))})
+        if docker_used and int(svc.get("port") or 0) not in compose_ports:
+            problems.append({"service": name, "code": "no_compose_service", "role": "DEVOPS",
+                             "detail": tx("{svc}: devops/docker-compose.yml içinde {port} portunu yayınlayan servis yok; docker modunda bu servis hiç başlamaz.", svc=name, port=svc.get("port")),
+                             "instruction": tx("devops/docker-compose.yml'e {svc} servisini ekle ({port} portunu yayınlasın, Dockerfile devops/ altında olsun) ya da bu servisi süreç modunda çalışacak şekilde önizleme tanımına işle.", svc=name, port=svc.get("port"))})
+    return problems
+
+
+async def file_problem_tasks(hub, problems: List[Dict[str, str]]) -> List[str]:
+    """Files one linked task per problem (priority P1, origin DIAGNOSIS, reasons in the description); an open task with the same title is not duplicated.
+    The learning log records each new case. Returns the new issue ids."""
+    from . import lessons as LS
+    from . import sprint as SP
+    open_titles = {str(i.get("title") or "").strip().lower() for i in hub.jira_issues.values() if i.get("status") != "DONE" and not i.get("deleted")}
+    made: List[str] = []
+    for pr in problems:
+        title = tx("[FS-SC] Önizleme: {svc} servisi çalışamıyor ({code})", svc=pr["service"], code=pr["code"])[:160]
+        if title.strip().lower() in open_titles:
+            continue
+        order = max([int(i.get("order", 0) or 0) for i in hub.jira_issues.values()] or [0]) + 1
+        iid = f"JIRA-{order}"
+        await hub.update_jira_issue(iid, {
+            "order": order, "title": title, "issue_type": "BUG", "status": "BACKLOG", "priority": "P1", "assignee": pr["role"], "kind": "task",
+            "origin": "DIAGNOSIS", "work_type": "BUG", "task_key": SP.next_key(hub, "T"),
+            "description": pr["instruction"] + chr(10) * 2 + tx("Neden: {detail}", detail=pr["detail"]),
+            "acceptance_criteria": [tx("Önizlemede {svc} servisinin sağlık adresi yanıt verir", svc=pr["service"])], "files_hint": [],
+            "audit_action": "TASK_CREATED", "audit_notes": tx("Önizleme ön kontrolü açtı: {detail}", detail=pr["detail"])[:280]})
+        open_titles.add(title.strip().lower())
+        made.append(iid)
+        LS.record_project(hub, project_dir(hub), iid, "diagnosed", cause=pr["code"], diagnosis=pr["detail"], action="auto_task", reason="preview_readiness", instruction=pr["instruction"])
+    if made:
+        SP.adopt_manual_tasks(hub)
+    return made
 
 
 def coverage_gaps(pd: str, cfg: Dict[str, Any]) -> List[str]:

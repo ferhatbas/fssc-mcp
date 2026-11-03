@@ -30,16 +30,27 @@ def path_for(hub, run) -> str:
 def record(hub, run, issue_id: str, event: str, **fields: Any) -> None:
     """Appends one lesson line; swallows every error."""
     try:
-        issue = hub.jira_issues.get(issue_id) or {}
-        row: Dict[str, Any] = {"at": datetime.now(timezone.utc).isoformat(), "event": event, "issue": issue_id, "title": str(issue.get("title") or "")[:160],
-                               "run_id": getattr(run, "run_id", ""), "sprint": issue.get("sprint")}
-        row.update({k: (str(v)[:MAX_FIELD] if isinstance(v, str) else v) for k, v in fields.items() if v not in (None, "")})
-        p = path_for(hub, run)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        _write(hub, path_for(hub, run), getattr(run, "run_id", ""), issue_id, event, fields)
     except Exception as e:  # noqa: BLE001
         log.warning("lessons: could not write (%s)", e)
+
+
+def record_project(hub, project_dir: str, issue_id: str, event: str, **fields: Any) -> None:
+    """Same as `record` for callers without a run (preview readiness)."""
+    try:
+        _write(hub, os.path.join(project_dir, ".fs-workspace", FILE_NAME), "", issue_id, event, fields)
+    except Exception as e:  # noqa: BLE001
+        log.warning("lessons: could not write (%s)", e)
+
+
+def _write(hub, p: str, run_id: str, issue_id: str, event: str, fields: Dict[str, Any]) -> None:
+    issue = hub.jira_issues.get(issue_id) or {}
+    row: Dict[str, Any] = {"at": datetime.now(timezone.utc).isoformat(), "event": event, "issue": issue_id, "title": str(issue.get("title") or "")[:160],
+                           "run_id": run_id, "sprint": issue.get("sprint")}
+    row.update({k: (str(v)[:MAX_FIELD] if isinstance(v, str) else v) for k, v in fields.items() if v not in (None, "")})
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def recent(hub, run, limit: int = 3, events: tuple = ("diagnosed", "answered")) -> List[Dict[str, Any]]:
