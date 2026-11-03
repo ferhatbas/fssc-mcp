@@ -41,7 +41,7 @@ Record the two elapsed times here. Decision rule: if the bind mount is more than
 
 | Date | Bind mount (`/workspaces`) | Container FS (`/tmp`) | Ratio | Decision |
 |---|---|---|---|---|
-| 2026-11-03 | 69 s | 11 s | 6.3x | Over the 3x rule: move the workspace root to the WSL2 file system before real runs (`npm install express jest`, first run, Docker Desktop with 10 GB; single sample, not repeated) |
+| 2026-11-03 | 69 s | 11 s | 6.3x | Over the 3x rule, but the owner decided to KEEP the bind mount (visibility on Windows over speed); revisit if install/build times hurt real runs; WSL2 file system is the fallback (`npm install express jest`, first run, Docker Desktop with 10 GB; single sample, not repeated) |
 
 ## Verified on 2026-11-03
 - Image builds (`fssc:local`), container `fssc` is healthy, `/api/server/info` answers on `127.0.0.1:8099`.
