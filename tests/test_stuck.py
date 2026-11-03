@@ -759,3 +759,17 @@ async def test_follow_up_tasks_cannot_chain_duplicate_or_exceed_the_cap_even_whe
     await hub.update_jira_issue("JIRA-91", {"kind": "task", "title": "third", "status": "IN_PROGRESS"})
     await hub.update_jira_issue("JIRA-91", {"stuck_context": {"verification": _vf("FAIL src/x/brandnew.test.js")}})
     assert await ST.file_followup_task(hub, run, "JIRA-91", {**spec, "title": "another"}, "why", "t") is None
+
+
+async def test_no_second_diagnosis_while_the_items_question_is_open(hub, tmp_project):
+    """Real run 2026-11-03: a leftover fix step of #110 failed while Q-51 was open and a second diagnosis opened Q-52 for the same item."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    assert await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x")
+    diag = next(s for s in run.steps if s.kind == "diagnose")
+    diag.status = "DONE"
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                     # three options: the manager is asked
+    assert len([x for x in M.all_questions(hub) if x["status"] == "OPEN" and x["category"] == "TASK_STUCK"]) == 1
+    assert await ST.schedule_diagnosis(hub, run, rec, "foreign_failure", "y") is True
+    assert len([s for s in run.steps if s.kind == "diagnose"]) == 1          # no new paid diagnosis step
