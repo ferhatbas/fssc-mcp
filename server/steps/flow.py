@@ -309,6 +309,14 @@ class MeetingHandler(StepHandler):
             SP.merge_duplicates(ctx.hub)
             items, out = SP.select_items(ctx.hub, cap, n)
             ce = SP.ensure_state(ctx.hub).get("circuit_evidence") or {}
+            if not ce.get("detail") and n > 1:
+                # no stored evidence (older close): derive it now from the previous sprint's run when the repeat check says the problem persists
+                rep = SP.repeat_check(ctx.hub, n - 1)
+                prev = next((r for r in sorted(ctx.hub.runs.values(), key=lambda r: str(r.created_at or ""), reverse=True)
+                             if r.project_id == ctx.run.project_id and any(s.sprint == n - 1 for s in r.steps)), None)
+                if rep and prev is not None:
+                    from .. import stuck as ST
+                    ce = {"detail": rep, "evidence": ST.sprint_failure_evidence(ctx.hub, prev, n - 1)}
             if ce.get("detail"):
                 parts.append("\n" + tx("## Devre kesici kanıtı (aynı sorun sprintler boyunca sürüyor: {detail})", detail=str(ce.get("detail"))[:160]) + "\n" + str(ce.get("evidence") or "")
                              + "\n" + tx("Bu sprintin taahhüdü önce bu kök nedeni kapatmalı; kök nedeni çözen açık görevler varsa onları al, yeni özellik alma."))
