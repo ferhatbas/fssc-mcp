@@ -1319,6 +1319,8 @@ def use_incremental_verify(hub, run: PipelineRun, record: StepRecord, written: L
     settings = hub.get_settings()
     if str(settings.get("verify_scope", "incremental")) != "incremental":
         return False
+    if record.kind == "phase" and record.order == 6 and str(settings.get("qa_verify_scope", "sprint")) == "sprint" and written:
+        return True                                                        # the QA gate checks the sprint's changed files, not the whole (possibly red) suite
     if record.kind not in ("task", "fix") or not written:
         return False
     try:
@@ -1340,6 +1342,10 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
                       written: List[str]) -> Dict[str, Any]:
     """Runs the post-delivery verification, updates the record and the dashboard."""
     commands = verification_commands(hub, ctx.project_dir)
+    if record.kind == "phase" and record.order == 6 and str(hub.get_settings().get("qa_verify_scope", "sprint")) == "sprint":
+        # QA phase: its own delivery plus every file the sprint's task/fix steps changed (owner rule 2026-11-03: test the changes, never the whole suite)
+        sprint_files = [p for s in run.steps if s.kind in ("task", "fix") and (s.sprint == record.sprint or not record.sprint) for p in (s.artifacts or [])]
+        written = list(dict.fromkeys([*written, *sprint_files]))
     changed_only = use_incremental_verify(hub, run, record, written)
     light = bool(hub.get_settings().get("verify_light", True))          # no build in incremental steps (full verification runs every 5th step)
     manifests = {"requirements.txt", "pyproject.toml", "package.json", "composer.json", "go.mod"}

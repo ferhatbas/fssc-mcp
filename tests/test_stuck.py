@@ -253,13 +253,17 @@ async def test_final_diagnosis_repeats_only_after_a_new_answer_and_is_capped(hub
         run.mode, run.paused, run.pause_reason = "sprint", False, ""
         for s in [s for s in run.steps if s.kind == "diagnose"]:
             s.status = "DONE"
+        before = len([s for s in run.steps if s.kind == "diagnose"])
         asked = await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)
-        assert asked is (n <= ST.MAX_FINAL_DIAGNOSES)                          # capped
+        added = len([s for s in run.steps if s.kind == "diagnose"]) - before
+        assert added == (1 if n <= min(ST.MAX_DIAGNOSES_PER_ITEM_RUN, ST.MAX_FINAL_DIAGNOSES) else 0)   # hard cap per item per run: beyond it nothing is scheduled
         for s in [s for s in run.steps if s.kind == "diagnose"]:
             s.status = "DONE"
-        assert not await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)      # no new answer since: no second paid diagnosis
+        before = len([s for s in run.steps if s.kind == "diagnose"])
+        await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)
+        assert len([s for s in run.steps if s.kind == "diagnose"]) == before      # no new answer since: no second paid diagnosis
     issue = hub.jira_issues[rec.issue_id]
-    assert issue["final_diagnosis_n"] == ST.MAX_FINAL_DIAGNOSES
+    assert issue["final_diagnosis_n"] == min(ST.MAX_FINAL_DIAGNOSES, ST.MAX_DIAGNOSES_PER_ITEM_RUN)
 
 
 TASK_PAYLOAD = {"cause": "foreign_test", "diagnosis": "orderEvents.test.js (JIRA-84) fails: emitOrderStatusChanged is not exported; the cause is outside this item.",
@@ -407,14 +411,15 @@ async def test_the_recommended_option_is_applied_and_the_manager_is_asked_only_o
     assert len([s for s in run.steps if s.kind == "fix"]) == n + 1 and not any(s.kind == "rescope" for s in run.steps)
 
 
-async def test_after_the_diagnosis_cap_it_falls_back_to_the_rule_based_question(hub, tmp_project):
+async def test_after_the_diagnosis_cap_the_item_is_carried_without_a_question(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
-    run.mode = "sprint"
-    for _ in range(ST.MAX_DIAGNOSE_PER_ISSUE):
+    run.mode, rec.sprint = "sprint", 3
+    for _ in range(ST.MAX_DIAGNOSES_PER_ITEM_RUN):
         run.steps.append(ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="ARCHITECT", kind="diagnose", status="DONE"))
-    q = await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
-    assert q is not None and q["recommended"] == "A" and "lint" in q["options"][0]["label"]
+    assert await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"') is None
+    assert not [x for x in M.all_questions(hub) if x["status"] == "OPEN"]           # no static question either: the cap carries the item
+    assert hub.jira_issues[rec.issue_id]["fix_limit_sprint"] == 3
 
 
 async def test_when_the_question_budget_is_spent_a_final_diagnosis_is_requested_and_asked_with_causes_and_attempts(hub, tmp_project):

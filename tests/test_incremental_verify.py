@@ -97,7 +97,10 @@ async def test_full_suite_policy(hub):
     await hub.update_settings({"full_verify_every": 0})
     phase = _rec(6, kind="phase")
     run.steps = [_rec(10, scope="full"), phase]
-    assert P.use_incremental_verify(hub, run, phase, ["a.spec.ts"]) is False       # a phase step is always full
+    assert P.use_incremental_verify(hub, run, phase, ["a.spec.ts"]) is True        # the QA gate checks the sprint's changes by default
+    await hub.update_settings({"qa_verify_scope": "full"})
+    assert P.use_incremental_verify(hub, run, phase, ["a.spec.ts"]) is False       # opted in: the QA gate runs the whole suite
+    await hub.update_settings({"qa_verify_scope": "sprint"})
     await hub.update_settings({"verify_scope": "full"})
     run.steps = [_rec(10, scope="full"), cur]
     assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is False         # setting 'full'
