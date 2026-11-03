@@ -277,9 +277,12 @@ def is_frozen(hub, issue: Dict[str, Any]) -> bool:
 def is_quarantined(hub, i: Dict[str, Any]) -> bool:
     """An item carried over `carry_over_limit` times is parked: the planner does not pick it again (it would eat every sprint) until the manager releases it,
     pins it to a sprint or brings it forward. Released items (`quarantine_released`) are planned normally again."""
-    if not i.get("quarantined_in_sprint") or i.get("quarantine_released") or i.get("planned_sprint") or i.get("expedite"):
+    if i.get("quarantine_released") or i.get("planned_sprint") or i.get("expedite"):
         return False
-    return True
+    if i.get("quarantined_in_sprint"):
+        return True
+    c = cfg(hub)      # items that were carried over past the limit before this rule existed count as parked too
+    return c.get("carry_over_action") == "quarantine" and c["carry_over_limit"] > 0 and int((i.get("carry_over") or {}).get("count", 0) or 0) >= c["carry_over_limit"]
 
 
 def _eligible(hub, i: Dict[str, Any]) -> bool:

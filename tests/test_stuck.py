@@ -534,8 +534,9 @@ async def test_quarantine_parks_the_item_asks_without_blocking_and_the_manager_c
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
     iid = rec.issue_id
-    await hub.update_jira_issue(iid, {"kind": "task", "status": "BACKLOG", "sprint": None, "needs_rescope": False, "carry_over": {"count": 3}})
+    await hub.update_jira_issue(iid, {"kind": "task", "status": "BACKLOG", "sprint": None, "needs_rescope": False, "carry_over": {"count": 1}})
     assert any(i["id"] == iid for i in SP.candidates(hub))                                    # planned normally before the limit
+    await hub.update_jira_issue(iid, {"carry_over": {"count": 3}})
     await ST.quarantine(hub, run, iid, 3, 4)
     issue = hub.jira_issues[iid]
     assert issue["quarantined_in_sprint"] == 4 and SP.is_quarantined(hub, issue)
@@ -560,3 +561,11 @@ def test_pinned_or_expedited_items_are_not_quarantined_and_the_old_block_behavio
     assert SP.sanitize_sprint_settings({})["carry_over_action"] == "quarantine"
     assert SP.sanitize_sprint_settings({"carry_over_action": "block"})["carry_over_action"] == "block"
     assert SP.sanitize_sprint_settings({"carry_over_action": "uydur"})["carry_over_action"] == "quarantine"
+
+
+def test_items_already_carried_over_past_the_limit_count_as_parked_even_without_the_flag(hub):
+    from server import sprint as SP
+    assert SP.cfg(hub)["carry_over_limit"] == 2
+    assert SP.is_quarantined(hub, {"carry_over": {"count": 6}}) and SP.is_quarantined(hub, {"carry_over": {"count": 2}})
+    assert not SP.is_quarantined(hub, {"carry_over": {"count": 1}}) and not SP.is_quarantined(hub, {})
+    assert not SP.is_quarantined(hub, {"carry_over": {"count": 6}, "quarantine_released": True})
