@@ -28,7 +28,7 @@ def test_scoped_test_command_picks_only_needed_specs(tmp_path):
     # central files (main.ts, controller) do not pull in the whole suite: the integration/smoke/auth specs were not selected
     assert V.select_specs(V._all_specs(os.path.join(pd, "apps", "backend")), ["src/auth/auth.service.ts"]) == ["src/auth/ac-01.spec.ts", "src/auth/login.spec.ts"]
     assert V.scoped_test_command("pytest -q", ["a.py"], pd) is None                              # if not jest, full run
-    assert V.scoped_test_command(CMDS["test"], ["apps/backend/src/yeni/orphan.ts"], pd) is None  # no matching spec: full suite
+    assert V.NO_TEST_FOR_CHANGE in V.scoped_test_command(CMDS["test"], ["apps/backend/src/yeni/orphan.ts"], pd)   # no matching spec: a clear demand for a test, never the whole suite
     two = "cd apps/backend && npm test --silent && cd ../.. && cd apps/web && npm test --silent"
     out2 = V.scoped_test_command(two, ["apps/backend/src/auth/ac-01.spec.ts"], pd)
     assert "--runTestsByPath src/auth/ac-01.spec.ts" in out2 and 'cd apps/web && node -e "process.exit(0)"' in out2   # an unchanged app is skipped
@@ -65,9 +65,10 @@ async def test_build_runs_when_source_changes(monkeypatch, tmp_path):
     assert any("npm run build" in c for c in seen) and res["scope"] == "incremental"
 
 
-async def test_falls_back_to_full_suite_when_no_related_test_found(monkeypatch, tmp_path):
+async def test_no_related_test_means_a_demand_for_a_test_not_the_full_suite(monkeypatch, tmp_path):
     res, seen = await _run(monkeypatch, ["apps/backend/src/auth/auth.service.ts"], test_exit=1, test_out="No tests found, exiting with code 1", tmp_path=tmp_path)
-    assert res["scope"] == "full" and seen[-1] == CMDS["test"]            # a delivery without tests does not count as "passed": the full suite runs
+    assert res["scope"] == "incremental" and seen[-1] != CMDS["test"]     # the whole suite never runs for one change
+    assert res["status"] == "FAILED" and V.NO_TEST_FOR_CHANGE in str(res["results"][-1]["output"])   # a delivery without a test is not "passed": it is told to add one
 
 
 async def test_full_mode_unchanged(monkeypatch, tmp_path):

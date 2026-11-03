@@ -590,7 +590,8 @@ async def _run_verification_impl(
 _PYTEST_SEGMENT = re.compile(r"(\bpytest\b[^&|;\n]*)")
 
 
-_NPM_TEST = re.compile(r"cd\s+(?P<sub>[^\s&]+)\s*&&\s*npm test --silent")
+_NPM_TEST = re.compile(r"cd\s+(?P<sub>[^\s&]+)\s*&&\s*npm (?:run )?test(?: --silent)?(?=\s*(?:&&|$|\|))")
+NO_TEST_FOR_CHANGE = "FS-SC: no test covers the changed files"
 _JS_FILE = re.compile(r"\.[cm]?[jt]sx?$", re.IGNORECASE)
 _TEST_ONLY = re.compile(r"(\.(spec|test)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$|_test\.go$|(^|/)__tests__/|(^|/)tests?/)", re.IGNORECASE)
 
@@ -627,8 +628,11 @@ def select_specs(specs: List[str], changed: List[str]) -> List[str]:
             continue
         d = os.path.dirname(c)
         stem = re.split(r"[.\-_]", os.path.basename(c))[0].lower()
+        root = (re.match(r"[a-z]+", re.split(r"[.\-_]", os.path.basename(c))[0]) or re.match(r"", "")).group(0).lower()     # camelCase root: stockService -> stock
+        words = {w for w in (stem, root) if len(w) >= 4 and w not in _GENERIC_STEMS}
         for sp in specs:
-            if os.path.dirname(sp) == d or (len(stem) >= 4 and stem not in _GENERIC_STEMS and stem in os.path.basename(sp).lower()):
+            sd = os.path.dirname(sp)
+            if sd == d or sd in (d + "/__tests__", d + "/tests", d + "/test") or any(w in os.path.basename(sp).lower() for w in words):
                 picked.add(sp)
     return sorted(picked)
 
@@ -642,24 +646,24 @@ def is_noop_test(cmd: str) -> bool:
 def scoped_test_command(cmd: str, written: List[str], project_dir: str) -> Optional[str]:
     """Incremental verification: narrows the jest command to specs related to the changed files only (`--runTestsByPath`; see `select_specs`).
         If it cannot be narrowed (not jest, no `cd`, no matching spec) it returns None and the full suite runs. An application without changes has its test skipped."""
-    if "npm test --silent" not in cmd:
+    if not _NPM_TEST.search(cmd):
         return None
     changed = [str(w).replace("\\", "/") for w in written]
-    fell_back = False
 
     def rep(m: "re.Match[str]") -> str:
-        nonlocal fell_back
         sub = m.group("sub").replace("\\", "/").rstrip("/")
         files = [c[len(sub) + 1:] for c in changed if c.startswith(sub + "/") and _JS_FILE.search(c)]
         if not files:
             return f'cd {sub} && node -e "process.exit(0)"'            # no change in this application: test skipped
         picked = select_specs(_all_specs(os.path.join(project_dir, *sub.split("/"))), files)
         if not picked:
-            fell_back = True                                          # no matching spec: full suite for this application
-            return m.group(0)
+            # Owner rule (2026-11-03): test the change, never the whole suite. No spec relates to these files: the step fails with a clear demand
+            # (add a test for the change) instead of failing on other items' broken tests.
+            names = ", ".join(sorted(files))[:300].replace('"', "")
+            return f'cd {sub} && node -e "console.error(String.raw`{NO_TEST_FOR_CHANGE}: {names}. Add a test for this change (strict DoD).`); process.exit(1)"'
         return f"cd {sub} && npm test --silent -- --runTestsByPath " + " ".join(_quote(f) for f in picked)
     out = _NPM_TEST.sub(rep, cmd)
-    return out if out != cmd and not fell_back else None
+    return out if out != cmd else None
 
 
 def with_junit(cmd: str, junit_file: str) -> str:
@@ -804,11 +808,8 @@ async def _run_commands(project_dir: str, commands: Dict[str, str], do_install: 
                 pass
         res = await run_command(cmd, project_dir, INSTALL_TIMEOUT_S if name == "install" else VERIFY_TIMEOUT_S)
         if name == "test" and scope == "incremental" and res.get("exit_code") not in (0, None) and "No tests found" in str(res.get("output") or ""):
-            # no test related to the changed file was found: the full suite runs (a delivery without tests must not count as "passed")
-            cmd, scope = full_cmd, "full"
-            if not container_on:
-                cmd = with_junit(cmd, junit_file)
-            res = await run_command(cmd, project_dir, VERIFY_TIMEOUT_S)
+            # the narrowed paths matched no test: a delivery without a test is not "passed", but the whole (possibly red) suite is not this item's business either
+            res = {**res, "exit_code": 1, "output": NO_TEST_FOR_CHANGE + ": " + ", ".join(sorted(incremental_files or []))[:300] + ". Add a test for this change (strict DoD)."}
         res["name"] = name
         res["cmd"] = shown_cmd
         res["status"] = _classify(name, res)
