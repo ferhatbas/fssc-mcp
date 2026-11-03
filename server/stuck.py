@@ -276,7 +276,7 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
     if any(s.status in ("PENDING", "ACTIVE") for s in mine):
         return True
     from . import meetings as M
-    if any(x.get("category") == CATEGORY and x.get("status") == "OPEN" and (x.get("action") or {}).get("issue_id") == record.issue_id for x in M.all_questions(hub)):
+    if any(x.get("status") == "OPEN" and (x.get("action") or {}).get("type") == ACTION_TYPE and (x.get("action") or {}).get("issue_id") == record.issue_id for x in M.all_questions(hub)):
         return True      # the manager already holds this item's question: no second paid diagnosis until it is answered (real run: Q-51 and Q-52 for the same item)
     answered = answered_count(hub, record.issue_id)
     n_final = int(issue.get("final_diagnosis_n") or (1 if issue.get("final_diagnosis") else 0))
