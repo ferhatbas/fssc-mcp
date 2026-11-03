@@ -295,7 +295,7 @@ async def test_diagnosis_and_manager_answer_are_written_to_the_learning_log_and_
     await hub.update_jira_issue(rec.issue_id, {"stuck_context": {"reason": "fix_limit", "detail": "lint", "order": rec.order, "run_id": run.run_id, "final": False}})
     diag = ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="ARCHITECT", kind="diagnose")
     await ST.resolve_diagnosis(hub, run, diag, TASK_PAYLOAD)                                  # auto task
-    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "recommended": "B"})               # asked
+    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "recommended": "B", "needs_manager": True})   # asked
     q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
     await M.answer_question(hub, q["id"], "B")
     rows = [json.loads(ln) for ln in open(LS.path_for(hub, run), encoding="utf-8")]
@@ -387,20 +387,20 @@ async def test_stuck_work_in_sprint_mode_requests_a_model_diagnosis_instead_of_a
     assert len([s for s in run.steps if s.kind == "diagnose"]) == 1
 
 
-async def test_a_single_proposal_is_applied_without_asking_and_several_proposals_go_to_the_manager(hub, tmp_project):
-    """The one rule: one way out -> applied; several -> the manager chooses. The same remedy is never applied twice without a human."""
+async def test_the_recommended_option_is_applied_and_the_manager_is_asked_only_on_escalation_or_repeat(hub, tmp_project):
+    """The one rule: ask the model with the problem, apply what it recommends. The manager is asked when the model says so or the same remedy repeats."""
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
     run.mode = "sprint"
     await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
     diag = next(s for s in run.steps if s.kind == "diagnose")
-    single = {**PAYLOAD, "options": PAYLOAD["options"][:1]}
-    await ST.resolve_diagnosis(hub, run, diag, single)
-    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # one proposal: applied, nobody asked
-    await ST.resolve_diagnosis(hub, run, diag, single)                                            # the very same remedy again: a human must look
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)
+    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # recommended applied, nobody asked
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                           # the very same remedy again: a human must look
     assert len([x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]) == 1
-    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                           # three proposals: the manager chooses
-    q = next(x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK" and len(x["options"]) == 3)
+    other = {**PAYLOAD, "needs_manager": True, "options": [{**PAYLOAD["options"][0], "instruction": "a different remedy for the manager to confirm"}, *PAYLOAD["options"][1:]]}
+    await ST.resolve_diagnosis(hub, run, diag, other)                                             # the model says the decision is the manager's
+    q = next(x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK" and len(x["options"]) == 3 and "different remedy" in x["action"]["llm_options"]["A"]["instruction"])
     assert [o["key"] for o in q["options"]] == ["A", "B", "C"] and q["recommended"] == "A" and "lint" in q["text"]
     n = len([s for s in run.steps if s.kind == "fix"])
     await M.answer_question(hub, q["id"], "A")
@@ -432,10 +432,10 @@ async def test_when_the_question_budget_is_spent_a_final_diagnosis_is_requested_
     assert len(diag) == 1
     ctx = hub.jira_issues[rec.issue_id]["stuck_context"]
     assert ctx["final"] and "Missing script" in ctx["history"]
-    await ST.resolve_diagnosis(hub, run, diag[0], PAYLOAD)
+    await ST.resolve_diagnosis(hub, run, diag[0], {**PAYLOAD, "needs_manager": True})
     q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
     assert [o["key"] for o in q["options"]] == ["A", "B", "C"] and "Missing script" in q["rationale"]          # causes and attempts are in the question
-    assert not any(s.kind == "fix" for s in run.steps)                     # the final diagnosis applies nothing without asking
+    assert not any(s.kind == "fix" for s in run.steps)                     # escalated: nothing applied without the manager
 
 
 async def test_repeat_pause_question_shows_the_last_error_and_what_was_tried(hub, tmp_project):
@@ -606,7 +606,7 @@ async def test_quarantine_in_sprint_mode_gets_its_options_from_the_model_and_the
     assert len(new) == 1 and new[0]["priority"] == "P0" and not new[0].get("sprint")                            # backlog: nothing is pushed into the closed sprint
     assert not [s for s in run.steps if s.issue_id == new[0]["id"]]
     assert hub.jira_issues[iid]["quarantine_released"] and new[0]["id"] in hub.jira_issues[iid]["depends_on"]
-    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "recommended": "B"})                   # several proposals: the manager is asked, without blocking
+    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "recommended": "B", "needs_manager": True})   # the model escalates: the manager is asked, without blocking
     q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
     assert q["blocking"] is False and q["action"]["post_close"] and len(q["options"]) == 3
 
@@ -636,11 +636,15 @@ async def test_circuit_break_options_come_from_the_model_and_any_answer_but_stop
     assert not [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "resume_chain"]      # no canned question
     diag = next(s for s in run.steps if s.kind == "diagnose")
     assert hub.jira_issues[rec.issue_id]["stuck_context"]["reason"] == "circuit_break"
-    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                     # recommended `fix`: applied and the chain resumes by itself
+    assert not [x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("resume_chain")]
+    assert resumed                                                                              # the chain resumed without a human
+    n0 = len(resumed)
+    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "needs_manager": True, "options": [{**PAYLOAD["options"][0], "instruction": "another remedy, manager to confirm"}, *PAYLOAD["options"][1:]]})
     q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("resume_chain"))
     assert q["blocking"] and q["action"]["post_close"]
     await M.answer_question(hub, q["id"], "A")
-    assert len(resumed) == 1 and resumed[0][1] == q["id"]                                 # a model option resumed the chain
+    assert len(resumed) == n0 + 1 and resumed[-1][1] == q["id"]                            # the manager's answer resumed the chain
     q2 = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text="t", options=[{"key": "C", "label": "dur"}], recommended="C", rationale="r",
                                       action={"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "post_close": True, "resume_chain": True,
                                               "llm_options": {"C": {"kind": "stop"}}})
@@ -769,7 +773,7 @@ async def test_no_second_diagnosis_while_the_items_question_is_open(hub, tmp_pro
     assert await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x")
     diag = next(s for s in run.steps if s.kind == "diagnose")
     diag.status = "DONE"
-    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                     # three options: the manager is asked
+    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "needs_manager": True})     # the model escalates: the manager is asked
     assert len([x for x in M.all_questions(hub) if x["status"] == "OPEN" and x["category"] == "TASK_STUCK"]) == 1
     assert await ST.schedule_diagnosis(hub, run, rec, "foreign_failure", "y") is True
     assert len([s for s in run.steps if s.kind == "diagnose"]) == 1          # no new paid diagnosis step
@@ -845,3 +849,19 @@ async def test_a_pending_step_left_behind_the_cursor_is_requeued_as_the_next_ste
     await P.advance_run(hub, run)
     assert run.current_step is orphan and orphan.status == "PENDING"
     assert all(s.status != "PENDING" for s in run.steps[:run.cursor])
+
+
+async def test_open_questions_with_a_model_recommendation_are_resolved_by_fssc_itself(hub, tmp_project):
+    """Owner rule: ask the model with the problem, apply its answer, move on. Questions left open under the old rule are closed with the recommendation at startup."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    act = {"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "reason": "fix_limit", "diagnosis": "d",
+           "llm_options": {"A": {"kind": "fix", "role": "BACKEND_DEV", "instruction": "add the lint script to apps/backend/package.json"}, "B": {"kind": "carry"}}}
+    q1 = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text="t1", options=[{"key": "A", "label": "fix"}, {"key": "B", "label": "carry"}], recommended="A", rationale="r", action=act)
+    q2 = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text="t2", options=[{"key": "A", "label": "fix"}, {"key": "B", "label": "carry"}], recommended="A", rationale="r",
+                                      action={**act, "order": 77, "issue_id": "JIRA-77", "needs_manager": True})
+    done = await ST.autoresolve_open_stuck_questions(hub)
+    assert done == [q1["id"]]
+    assert q1["status"] == "ANSWERED" and q1["answered_by"] == "SYSTEM" and q1["answer"] == "A" and any(s.kind == "fix" for s in run.steps)
+    assert q2["status"] == "OPEN"                                                            # escalated by the model: stays with the manager

@@ -207,7 +207,7 @@ def normalize_diagnosis(payload: Dict[str, Any]) -> Dict[str, Any]:
     if rec not in {o["key"] for o in opts}:
         rec = next((o["key"] for o in opts if o["kind"] in ("fix", "task")), opts[0]["key"])
     return {"cause": str(payload.get("cause") or "")[:120], "diagnosis": diagnosis[:600], "options": opts, "recommended": rec,
-            "rationale": str(payload.get("rationale") or "")[:500]}
+            "rationale": str(payload.get("rationale") or "")[:500], "needs_manager": bool(payload.get("needs_manager"))}
 
 
 def diagnosis_enabled(hub, run: PipelineRun) -> bool:
@@ -377,18 +377,18 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     final = bool(ctx.get("final"))
     llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
     action = {"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
-              "files": sorted(_failed_test_files((ctx.get("verification") or {}))),
+              "files": sorted(_failed_test_files((ctx.get("verification") or {}))), "needs_manager": bool(diag.get("needs_manager")),
               "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
               "post_close": str(ctx.get("reason") or "") in ("carry_over_limit", "circuit_break"),
               "resume_chain": str(ctx.get("reason") or "") == "circuit_break"}
-    # The one rule: the model gave ONE way out -> it is applied, nobody is asked; it gave several -> the manager chooses (free text allowed).
-    # `tried` is only a loop bound: the very same remedy is not applied twice without a human looking at it.
-    single = len(diag["options"]) == 1 and rec_opt["kind"] in ("fix", "task", "split", "carry")
-    if single and sig not in tried and not run.is_terminal:
+    # The one rule (owner, 2026-11-03): ask the model with the problem, apply what it recommends, move on. The manager is asked only when the model
+    # itself says the decision is theirs (`needs_manager`), when it recommends `stop`, or when the very same remedy comes back (loop bound).
+    auto = rec_opt["kind"] in ("fix", "task", "split", "carry") and not diag.get("needs_manager")
+    if auto and sig not in tried and not run.is_terminal:
         LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_" + rec_opt["kind"], options=[rec_opt["kind"]],
                   instruction=rec_opt["instruction"], reason=ctx.get("reason"))
         await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig], "audit_action": "AUTO_REMEDY",
-                                               "audit_notes": tx("Teşhis: {diag} → tek öneri ({kind}) soru sorulmadan uygulandı.", diag=diag["diagnosis"][:160], kind=rec_opt["kind"])})
+                                               "audit_notes": tx("Teşhis: {diag} → önerilen seçenek ({kind}) uygulandı, soru sorulmadı.", diag=diag["diagnosis"][:160], kind=rec_opt["kind"])})
         if rec_opt["kind"] == "fix" and not action["post_close"]:
             await _manager_fix(hub, run, stuck_rec or diag_record, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
         else:
@@ -635,6 +635,27 @@ def _run_for_action(hub, act: Dict[str, Any]) -> Optional[PipelineRun]:
     project = run.project_id if run is not None else hub.active_project_id
     live = next((r for r in hub.runs.values() if r.project_id == project and not r.is_terminal), None)
     return live or run
+
+
+async def autoresolve_open_stuck_questions(hub) -> List[str]:
+    """Questions the model answered with a recommendation but a human was still asked (older rule, or a server restart): FS-SC applies the recommended option itself,
+        exactly as it would have at diagnosis time. The manager is left only with questions the model escalated (`needs_manager`) or that recommend `stop`."""
+    from . import meetings as M
+    done: List[str] = []
+    for q in list(M.all_questions(hub)):
+        act = q.get("action") or {}
+        if q.get("status") != "OPEN" or act.get("type") != ACTION_TYPE or not act.get("llm_options") or act.get("needs_manager"):
+            continue
+        rec = str(q.get("recommended") or "")
+        spec = (act.get("llm_options") or {}).get(rec) or {}
+        if spec.get("kind") not in ("fix", "task", "split", "carry"):
+            continue
+        try:
+            await M.answer_question(hub, q["id"], rec, by="SYSTEM")
+            done.append(q["id"])
+        except Exception as e:  # noqa: BLE001 - one bad question must not block the others
+            log.warning("stuck: could not auto-resolve %s: %s", q.get("id"), e)
+    return done
 
 
 async def apply(hub, q: Dict[str, Any]) -> None:

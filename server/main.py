@@ -146,6 +146,13 @@ async def lifespan(_app: FastAPI):
     if isinstance(api, LocalRunsApi):
         api.mcp.start_sweeper()
         try:
+            from . import stuck as ST
+            resolved = await ST.autoresolve_open_stuck_questions(hub)      # FS-SC applies the model's recommendation itself; the manager keeps only escalations
+            if resolved:
+                log.info("stuck: auto-resolved %s with the model's recommendation", ", ".join(resolved))
+        except Exception:
+            log.warning("stuck: auto-resolve at startup failed", exc_info=True)
+        try:
             CB.bridge(hub).sync_auto_runner()     # G3: automatic runner loop if the setting is on
         except Exception:
             pass

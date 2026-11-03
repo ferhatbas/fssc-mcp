@@ -169,6 +169,7 @@ class DiagnoseHandler(StepHandler):
                         {"key": "B", "kind": "carry", "label": tx("İşi sonraya taşı (gerekçe)")},
                         {"key": "C", "kind": "stop", "label": tx("Dur, ben bakacağım")}],
             "recommended": "A", "rationale": tx("neden bu seçenek önerildi"),
+            "needs_manager": False,
         }
 
     def build_user_prompt(self, ctx: StepContext) -> str:
@@ -179,7 +180,7 @@ class DiagnoseHandler(StepHandler):
             tx("# Takılma teşhisi: {title} ({issue})", title=i.get("title"), issue=ctx.issue_id),
             tx("İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; "
                "doğrulama/ortam/yol/betik hatasını bölmek çözmez."),
-            tx("Kurallar: Tek net çözüm varsa TEK seçenek ver (doğrudan uygulanır, soru sorulmaz); gerçekten karar gerekiyorsa 2-4 seçenek ver (yöneticiye sorulur). En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). "
+            tx("Kurallar: `recommended` seçeneğin doğrudan uygulanır, kimseye sorulmaz; alternatifleri kayıt için ver. Yalnızca karar gerçekten yöneticinin ise (kapsam, para, dış etki) `needs_manager: true` yaz. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). "
                "Başka işin kırdığı testte düşüyorsa (kök neden bu işin dışında) `task` sun: ilişkili, öncelikli yeni bir hata görevi (`role`, `instruction`, `priority` P0-P2, kısa `title`); bu iş ona bağlanıp beklemeye alınır. "
                "`recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
             nl + tx("## Başarısızlık (sunucu)") + nl + f"reason={sc.get('reason')} · {sc.get('detail')}",
