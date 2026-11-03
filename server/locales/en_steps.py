@@ -766,6 +766,8 @@ EN = {
         'Trying the same work again used up the sprints. Tried so far:',
     'Yönetici karantinayı kaldırdı ({id}).':
         'The manager removed the quarantine ({id}).',
+    '{n} kez taşındı: {why}':
+        'Carried over {n} times: {why}',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

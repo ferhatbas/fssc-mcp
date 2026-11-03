@@ -262,7 +262,7 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500)
     return (nl.join(lines))[:limit]
 
 
-async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str, final: bool = False) -> bool:
+async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str, final: bool = False, nonblocking: bool = False) -> bool:
     """Adds a model diagnosis step for the stuck work (instead of a question): finds the real cause of the error and proposes the fix itself. True = step added/already exists."""
     from . import pipeline as P
     issue = hub.jira_issues.get(record.issue_id)
@@ -288,7 +288,7 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
         evidence = build_evidence(hub, run, record)
     except Exception:  # noqa: BLE001 - evidence is an aid; a failure here must not block the diagnosis
         evidence = ""
-    await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "evidence": evidence, "order": record.order,
+    await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "evidence": evidence, "nonblocking": bool(nonblocking), "order": record.order,
                                                                    "kind": record.kind, "role": record.role, "run_id": run.run_id,
                                                                    "final": bool(final), "history": history_summary(hub, run, record.issue_id) if final else ""}})
     if final:
@@ -344,12 +344,13 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     text = tx("Adım #{n} takıldı: «{title}». Teşhis: {diag} Nasıl ilerleyelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz.)", n=diag_record.order, title=title, diag=diag["diagnosis"])
     llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
     q = await M.open_system_question(
-        hub, category=CATEGORY, raised_by="ARCHITECT", sprint=diag_record.sprint, text=text,
+        hub, category=CATEGORY, raised_by="ARCHITECT", sprint=diag_record.sprint, text=text, blocking=False if ctx.get("nonblocking") else None,
         options=[{"key": o["key"], "label": o["label"]} for o in diag["options"]], recommended=diag["recommended"],
         rationale=((diag["rationale"] or tx("Aynı düzeltme daha önce denendi ya da öneri bir karar gerektiriyor; karar yöneticinindir.")) +
                    ((chr(10) + tx("Şimdiye kadar denenenler:") + chr(10) + str(ctx.get("history") or "")) if final else "")),
         action={"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
-                "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm})
+                "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
+                "post_close": str(ctx.get("reason") or "") == "carry_over_limit"})
     if q is not None:
         await hub.record_task_audit(issue_id, "SYSTEM", "TASK_STUCK", notes=(diag["diagnosis"][:240] + f" ({q['id']})")[:280])
 
@@ -470,7 +471,9 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
             # sprint mode: the fix for what blocks the running sprint joins it right away (scope change is recorded), like a re-scoped item does
             from . import sprint_flow as SPF
             base = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.sprint), None)
-            if base is not None and not run.is_terminal:
+            from . import sprint as SP
+            running = base is not None and (SP.get_sprint(hub, int(base.sprint)) or {}).get("status") == "IN_PROGRESS"
+            if base is not None and running and not run.is_terminal:
                 await SPF.schedule_now(hub, run, base, [new_id])
     else:
         await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": (note + " " + tx("(aynı iş zaten açık ya da yeni iş açılamadı)"))[:280]})
@@ -513,6 +516,9 @@ async def quarantine(hub, run: PipelineRun, issue_id: str, count: int, sprint: i
                                            "audit_notes": tx("{n}. taşımadan sonra planlamadan çıkarıldı (karantina); diğer işlerle devam ediliyor.", n=count)})
     LS.record(hub, run, issue_id, "quarantined", cause="carry_over_limit", diagnosis=why, action="quarantine", count=count, sprint=sprint)
     title = str(issue.get("title") or issue_id)[:100]
+    rec = next((s for s in reversed(run.steps) if s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
+    if rec is not None and diagnosis_enabled(hub, run) and await schedule_diagnosis(hub, run, rec, "carry_over_limit", tx("{n} kez taşındı: {why}", n=count, why=why[:250]), final=True, nonblocking=True):
+        return      # the options come from the model (a diagnosis step with the evidence pack); the manager is asked with them, without blocking the sprint chain
     await M.open_system_question(
         hub, category=CATEGORY, raised_by="SCRUM_MASTER", sprint=sprint, blocking=False,
         text=tx("{issue} «{title}» {n} kez taşındı ve planlamadan çıkarıldı. Diğer işlerle devam ediliyor; bununla ne yapalım?", issue=issue_id, title=title, n=count),
@@ -536,6 +542,29 @@ async def apply_quarantine(hub, q: Dict[str, Any]) -> None:
     await hub.update_jira_issue(issue_id, fields)
 
 
+async def _apply_post_close(hub, q: Dict[str, Any], act: Dict[str, Any], spec: Optional[Dict[str, Any]], key: str) -> None:
+    """The manager's answer to a diagnosis asked after a sprint closed (a quarantined item). The sprint is over, so nothing is scheduled into it:
+        fix/task -> a P0 backlog task is filed, the item waits for it and leaves quarantine; split/custom -> leaves quarantine and is re-scoped at the next sprint start;
+        carry/stop -> stays parked."""
+    run = hub.runs.get(str(act.get("run_id")))
+    issue_id = str(act.get("issue_id") or "")
+    if run is None or issue_id not in hub.jira_issues:
+        return
+    kind = (spec or {}).get("kind") or "custom"
+    opt = next((o for o in q.get("options", []) if o.get("key") == key), {})
+    release = {"quarantine_released": True, "audit_action": "QUARANTINE_RELEASED", "audit_notes": tx("Yönetici karantinayı kaldırdı ({id}).", id=q.get("id"))}
+    if kind in ("carry", "stop"):
+        return
+    if kind in ("fix", "task"):
+        await file_followup_task(hub, run, issue_id, {**(spec or {}), "kind": "task"}, str(act.get("diagnosis") or act.get("detail") or ""), str(q.get("id") or ""))
+        await hub.update_jira_issue(issue_id, release)
+        return
+    if opt.get("custom"):
+        from . import pipeline as P
+        await P.add_manager_note(hub, run, tx("[{id}] {text}", id=q.get("id"), text=str(opt.get("label") or "")))
+    await hub.update_jira_issue(issue_id, {**release, "needs_rescope": True})
+
+
 async def apply(hub, q: Dict[str, Any]) -> None:
     """TASK_STUCK answer: A / free text → re-scoping (immediately), B → skip, C → stop. After A, B and free text the run is resumed."""
     from . import pipeline as P
@@ -543,6 +572,9 @@ async def apply(hub, q: Dict[str, Any]) -> None:
     act = q.get("action") or {}
     key = str(q.get("answer") or "")
     spec = (act.get("llm_options") or {}).get(key)
+    if act.get("post_close"):
+        await _apply_post_close(hub, q, act, spec, key)
+        return
     _run0 = hub.runs.get(str(act.get("run_id")))
     if _run0 is not None and str(q.get("id")) != tx("otomatik teşhis"):
         from . import lessons as LS

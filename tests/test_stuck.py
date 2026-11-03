@@ -602,3 +602,27 @@ async def test_followup_task_for_a_sprint_blocker_joins_the_running_sprint_at_on
     added = [s for s in run.steps if s.issue_id == new_id]
     assert len(added) == 1 and added[0].sprint == 8 and added[0].status == "PENDING"                 # in the running sprint, not left for the next one
     assert hub.jira_issues[new_id]["sprint"] == 8
+
+
+async def test_quarantine_in_sprint_mode_gets_its_options_from_the_model_and_the_answer_acts_after_the_sprint_closed(hub, tmp_project):
+    from server import sprint as SP
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode, rec.sprint = "sprint", 8
+    iid = rec.issue_id
+    await hub.update_jira_issue(iid, {"kind": "task", "status": "BACKLOG", "sprint": None, "carry_over": {"count": 5}})
+    SP.ensure_state(hub)["sprints"].append({"sprint_number": 8, "status": "CLOSED", "committed_issue_ids": [iid]})
+    await ST.quarantine(hub, run, iid, 5, 8)
+    assert not [x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "quarantine"]      # no static question: the model is asked first
+    diag = next(s for s in run.steps if s.kind == "diagnose" and s.issue_id == iid)
+    ctx = hub.jira_issues[iid]["stuck_context"]
+    assert ctx["reason"] == "carry_over_limit" and ctx["nonblocking"] and ctx["final"]
+    await ST.resolve_diagnosis(hub, run, diag, TASK_PAYLOAD)
+    q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
+    assert q["blocking"] is False and q["action"]["post_close"] and "emitOrderStatusChanged" in q["options"][0]["label"] + q["text"] + q["action"]["diagnosis"]
+    before = set(hub.jira_issues)
+    await M.answer_question(hub, q["id"], "A")
+    new = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
+    assert len(new) == 1 and new[0]["priority"] == "P0" and not new[0].get("sprint")                            # backlog: nothing is pushed into the closed sprint
+    assert not [s for s in run.steps if s.issue_id == new[0]["id"]]
+    assert hub.jira_issues[iid]["quarantine_released"] and new[0]["id"] in hub.jira_issues[iid]["depends_on"]
