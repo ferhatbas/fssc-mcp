@@ -1594,13 +1594,17 @@ async def _create_bug_issues(hub, run: PipelineRun, record: StepRecord, bugs: Li
         if not issue:
             continue
         sev = str(b.get("severity") or "MEDIUM").upper()
+        role = str(b.get("role") or "").strip().upper()
+        role = role if role in SP.TASK_ROLES and role not in ("ARCHITECT", "DOCUMENTOR") else "BACKEND_DEV"      # the model names the role that must fix it; BACKEND_DEV only as a fallback
+        prio = str(b.get("priority") or "").strip().upper()
+        prio = prio if prio in ("P0", "P1", "P2") else _BUG_PRIORITY.get(sev, "P1")
         title = f"[QA] {b.get('bug_id') or 'BUG'}: {issue}"[:160]
         if title.strip().lower() in existing:
             continue
         existing.add(title.strip().lower())
         tasks.append({
-            "task_key": str(b.get("bug_id") or f"BUG-{len(tasks) + 1}"), "title": title, "role": "BACKEND_DEV", "work_type": "BUG",
-            "priority": _BUG_PRIORITY.get(sev, "P1"),
+            "task_key": str(b.get("bug_id") or f"BUG-{len(tasks) + 1}"), "title": title, "role": role, "work_type": "BUG",
+            "priority": prio,
             "description": f"[{sev}] {issue}\n\n" + tx("QA notu / önerilen çözüm: {resolution}", resolution=b.get('resolution') or '-'),
             "acceptance_criteria": [tx("Hata giderilir ve regresyon testi eklenir")], "ac_refs": [], "story_ref": "", "depends_on": [], "files_hint": [],
         })

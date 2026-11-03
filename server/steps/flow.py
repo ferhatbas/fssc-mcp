@@ -311,6 +311,8 @@ class MeetingHandler(StepHandler):
             parts += [tx("- {id} · {wt} · {title} · {assignee} · {prio} · bağımlılık: {deps} · AC: {ac}", id=i['id'], wt=i.get('work_type'), title=i.get('title'),
                          assignee=i.get('assignee'), prio=i.get('priority'), deps=', '.join(i.get('depends_on') or []) or '-', ac=', '.join(i.get('ac_refs') or []) or '-')
                       + (tx(" · NETLEŞTİRİLMELİ (yönetici isteği, kapsam belirsiz: gerekiyorsa soru aç)") if i.get("needs_grooming") else "") for i in items]
+            if any(i.get("origin") == "DIAGNOSIS" for i in items):
+                parts.append("\n" + tx("Not: origin=DIAGNOSIS olan işler sunucunun bulduğu olgulardır (kırık test, çalışmayan önizleme servisi); rolünü, önceliğini ve bu sprintte öne alınıp alınmayacağını sen belirle."))
             parts.append("\n" + tx("Kurallar: `commitment.items` yalnızca yukarıdaki adaylardan seçilir ve kapasiteyi aşamaz; yeniden kapsamlanmamış taşınan iş taahhüt edilemez. "
                                    "Belirsiz bir tasarım/kapsam konusunu soru olarak aç: her sorunun kategorisi, seçenekleri, ÖNERİLEN cevabı ve gerekçesi zorunludur (önerisiz soru reddedilir). "
                                    "Teknoloji ya da dış etkili iş gerekiyorsa TECHNOLOGY / EXTERNAL_ACTION sorusu aç; bunlar engelleyicidir ve ancak yönetici cevaplar."))

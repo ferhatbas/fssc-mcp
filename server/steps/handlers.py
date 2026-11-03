@@ -584,7 +584,7 @@ class QAHandler(StepHandler):
     commit_after = True
     payload_schema = _TxAttr({
         "verdict": "APPROVED | REJECTED",
-        "bugs": [{"bug_id": "BUG-QA-01", "severity": "LOW|MEDIUM|HIGH", "issue": N_("açıklama"), "resolution": N_("nasıl düzeltildi / düzeltilmeli")}],
+        "bugs": [{"bug_id": "BUG-QA-01", "severity": "LOW|MEDIUM|HIGH", "role": "BACKEND_DEV|FRONTEND_DEV|DEVOPS|DESIGNER", "priority": "P0|P1|P2", "issue": N_("açıklama"), "resolution": N_("nasıl düzeltildi / düzeltilmeli")}],
         "files": [{"path": "tests/test_app.py", "content": "..."}, {"path": "<docs>/QA_REPORT.md", "content": "..."}],
     })
 

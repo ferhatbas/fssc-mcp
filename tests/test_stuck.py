@@ -697,3 +697,23 @@ async def test_bugs_are_not_dropped_by_the_goal_gate_but_other_new_work_still_is
     finally:
         GL.open_goals = monkey_open
     assert [hub.jira_issues[r.issue_id]["title"] for r in recs] == ["[QA] BUG-1: login fails"]       # the defect stays visible, the off-goal feature is dropped
+
+
+async def test_qa_bug_role_and_priority_come_from_the_model_with_safe_fallbacks(hub, tmp_project):
+    from server import pipeline as P
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    bugs = [{"bug_id": "B1", "severity": "LOW", "issue": "cart button misaligned on mobile", "role": "FRONTEND_DEV", "priority": "P1"},
+            {"bug_id": "B2", "severity": "HIGH", "issue": "order total wrong", "role": "KİMSE", "priority": "urgent"}]
+    ids = await P._create_bug_issues(hub, run, rec, bugs)
+    b1, b2 = hub.jira_issues[ids[0]], hub.jira_issues[ids[1]]
+    assert (b1["assignee"], b1["priority"]) == ("FRONTEND_DEV", "P1")                          # the model's choice is used
+    assert (b2["assignee"], b2["priority"]) == ("BACKEND_DEV", "P0")                           # invalid values fall back to the old defaults
+
+
+async def test_server_made_tasks_are_flagged_for_the_planning_meeting_to_clarify(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    new_id = await ST.file_followup_task(hub, run, rec.issue_id, {"role": "BACKEND_DEV", "priority": "P0", "title": "Fix the broken test", "instruction": "Export emitOrderStatusChanged from the module."}, "FAIL x", "t")
+    assert hub.jira_issues[new_id]["needs_grooming"] is True

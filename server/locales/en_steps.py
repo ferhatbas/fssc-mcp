@@ -770,6 +770,8 @@ EN = {
         'Carried over {n} times: {why}',
     '{n} iş aynı testte düşüyor ({files}); bu test {owner} işinin teslimi.':
         '{n} items fail on the same test ({files}); that test is the delivery of {owner}.',
+    'Not: origin=DIAGNOSIS olan işler sunucunun bulduğu olgulardır (kırık test, çalışmayan önizleme servisi); rolünü, önceliğini ve bu sprintte öne alınıp alınmayacağını sen belirle.':
+        'Note: items with origin=DIAGNOSIS are facts the server found (a broken test, a preview service that cannot start); you decide their role, priority and whether they come first in this sprint.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

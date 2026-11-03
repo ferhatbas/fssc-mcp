@@ -469,6 +469,8 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
             "acceptance_criteria": [tx("{id} işinin doğrulaması bu sebeple artık düşmez", id=issue_id)], "ac_refs": [], "story_ref": "", "depends_on": [], "files_hint": []}
     recs = await P._create_task_issues(hub, run, [task], parent_id=issue_id, origin="DIAGNOSIS", issue_type="BUG")
     new_id = recs[0].issue_id if recs else None
+    if new_id:
+        await hub.update_jira_issue(new_id, {"needs_grooming": True})      # server-made from facts: the planning meeting (model) confirms role, priority and order
     note = tx("Takılma sebebi ({source}): {why}", source=source or "-", why=str(why or "-")[:300])
     if new_id:
         deps = list(dict.fromkeys([*(issue.get("depends_on") or []), new_id]))

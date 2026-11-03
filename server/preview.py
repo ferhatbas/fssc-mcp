@@ -507,7 +507,7 @@ async def file_problem_tasks(hub, problems: List[Dict[str, str]]) -> List[str]:
         iid = f"JIRA-{order}"
         await hub.update_jira_issue(iid, {
             "order": order, "title": title, "issue_type": "BUG", "status": "BACKLOG", "priority": "P1", "assignee": pr["role"], "kind": "task",
-            "origin": "DIAGNOSIS", "work_type": "BUG", "task_key": SP.next_key(hub, "T"),
+            "origin": "DIAGNOSIS", "work_type": "BUG", "task_key": SP.next_key(hub, "T"), "needs_grooming": True,
             "description": pr["instruction"] + chr(10) * 2 + tx("Neden: {detail}", detail=pr["detail"]),
             "acceptance_criteria": [tx("Önizlemede {svc} servisinin sağlık adresi yanıt verir", svc=pr["service"])], "files_hint": [],
             "audit_action": "TASK_CREATED", "audit_notes": tx("Önizleme ön kontrolü açtı: {detail}", detail=pr["detail"])[:280]})
