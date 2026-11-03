@@ -903,5 +903,7 @@ async def test_done_is_done_no_fix_or_diagnosis_after_a_passed_verification(hub,
     leftover = ST.StepRecord(order=rec.order, issue_id=rec.issue_id, role="BACKEND_DEV", kind="fix", fix_round=2)
     run.steps.insert(run.cursor + 1, leftover)
     rec.status = "DONE"
+    hub.jira_issues[rec.issue_id]["status"] = "IN_PROGRESS"                                 # a queued remedy had put it back to IN_PROGRESS
     await P.advance_run(hub, run)
     assert leftover.status == "SKIPPED"                                                       # a leftover fix of a passed item is skipped
+    assert hub.jira_issues[rec.issue_id]["status"] == "DONE"                                  # and the item counts as done again

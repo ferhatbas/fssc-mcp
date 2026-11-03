@@ -1855,7 +1855,8 @@ def item_settled(hub, run: PipelineRun, issue_id: str) -> bool:
 
 
 def skip_settled_steps(hub, run: PipelineRun) -> List[int]:
-    """Pending fix/diagnose steps of an item that already passed are skipped (owner rule 2026-11-04: done is done; real run: #127 got r2, r3, r4 after r1 passed)."""
+    """Pending fix/diagnose steps of an item that already passed are skipped (owner rule 2026-11-04: done is done; real run: #127 got r2, r3, r4 after r1 passed).
+    The item's Jira status is restored to DONE (a queued remedy had put it back to IN_PROGRESS), so sprint close counts it as completed."""
     skipped: List[int] = []
     while not run.is_terminal:
         cur = run.current_step
@@ -1864,6 +1865,12 @@ def skip_settled_steps(hub, run: PipelineRun) -> List[int]:
         cur.status = "SKIPPED"
         cur.summary = tx("İş zaten geçti; adım atlandı (done is done).")
         skipped.append(cur.order)
+        issue = hub.jira_issues.get(cur.issue_id) or {}
+        if issue.get("status") != "DONE" and cur.kind == "fix":
+            issue["status"] = "DONE"
+            issue.setdefault("audit_trail", []).append({"id": "aud-settled", "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "agent_id": "SYSTEM",
+                                                        "action": "STATUS_RESTORED_DONE", "status": "DONE", "notes": tx("İş zaten geçti; adım atlandı (done is done)."), "files_affected": []})
+            hub.mark_dirty()
         run.advance()
     return skipped
 
