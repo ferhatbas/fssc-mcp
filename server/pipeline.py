@@ -1391,7 +1391,8 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
     if record.sprint and (hub.jira_issues.get(record.issue_id) or {}).get("token_limit_sprint") == record.sprint:
         return None      # the task exceeded its own token limit: it is stopped and carried over to be re-scoped at sprint close
     from . import stuck as ST
-    other = ST.foreign_failure(run, record, verification)
+    same_project = [r for r in hub.runs.values() if r.project_id == run.project_id]
+    other = ST.foreign_failure(run, record, verification, same_project)
     if other is not None:
         # The failing test is a break from other work (e.g. the #82 backend package): this task's fix round is not spent, the manager is not asked; the work is carried over at sprint close
         await hub.record_task_audit(record.issue_id, "SYSTEM", "BLOCKED_BY_OTHER_TASK",

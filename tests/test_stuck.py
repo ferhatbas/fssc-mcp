@@ -230,6 +230,38 @@ def test_failing_test_delivered_by_another_task_is_a_foreign_failure():
     assert ST.foreign_failure(run, early, _vf("FAIL src/__tests__/health.test.js")) is later
 
 
+def test_failing_test_delivered_by_an_earlier_run_is_a_foreign_failure():
+    """JIRA-61 kept failing on orderEvents.test.js, delivered by JIRA-84 in an earlier (failed) run: this run's steps alone never showed the owner."""
+    this = type("R", (), {})()
+    earlier = type("R", (), {})()
+    owner = ST.StepRecord(order=84, issue_id="JIRA-84", role="BACKEND_DEV", kind="task", artifacts=["apps/backend/src/realtime/__tests__/orderEvents.test.js"])
+    mine = ST.StepRecord(order=61, issue_id="JIRA-61", role="QA", kind="fix", artifacts=["apps/backend/src/orders/__tests__/qa_regression_create.test.js"])
+    this.steps, earlier.steps = [mine], [owner]
+    v = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● x")
+    assert ST.foreign_failure(this, mine, v) is None                         # without the earlier runs it cannot be recognised
+    assert ST.foreign_failure(this, mine, v, [this, earlier]) is owner
+
+
+async def test_final_diagnosis_repeats_only_after_a_new_answer_and_is_capped(hub, tmp_project):
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    for n in range(1, ST.MAX_FINAL_DIAGNOSES + 2):
+        q = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text=f"q{n}", options=[{"key": "A", "label": "x"}], recommended="A", rationale="r",
+                                         action={"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "reason": "r"})
+        await M.answer_question(hub, q["id"], "A")
+        run.mode, run.paused, run.pause_reason = "sprint", False, ""
+        for s in [s for s in run.steps if s.kind == "diagnose"]:
+            s.status = "DONE"
+        asked = await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)
+        assert asked is (n <= ST.MAX_FINAL_DIAGNOSES)                          # capped
+        for s in [s for s in run.steps if s.kind == "diagnose"]:
+            s.status = "DONE"
+        assert not await ST.schedule_diagnosis(hub, run, rec, "fix_limit", "x", final=True)      # no new answer since: no second paid diagnosis
+    issue = hub.jira_issues[rec.issue_id]
+    assert issue["final_diagnosis_n"] == ST.MAX_FINAL_DIAGNOSES
+
+
 async def test_stuck_rescope_step_offers_no_split_option_and_recommends_carry_over(hub, tmp_project):
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)

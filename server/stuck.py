@@ -97,7 +97,7 @@ async def note_shared_blocker(hub, run: PipelineRun, owner: StepRecord, blocked:
                  {"key": "B", "label": tx("Devam et: engellenen işler de sprint kapanışında taşınsın")},
                  {"key": "C", "label": tx("Dur: elle müdahale edeceğim (koşu duraklı kalır)")}],
         recommended="A", rationale=tx("Engellenen işler: {ids}. Ortak kırık çözülmeden bu işler doğrulanamaz ve her deneme token harcar.", ids=", ".join(blocks)),
-        action={"type": "shared_blocker", "run_id": run.run_id, "owner": owner.issue_id, "order": owner.order, "instruction": instruction})
+        action={"type": "shared_blocker", "run_id": run.run_id, "owner": owner.issue_id, "order": owner.order, "sprint": blocked.sprint, "instruction": instruction})
 
 
 async def apply_shared_blocker(hub, q: Dict[str, Any]) -> None:
@@ -106,20 +106,32 @@ async def apply_shared_blocker(hub, q: Dict[str, Any]) -> None:
     if run is None or run.is_terminal or str(q.get("answer")) != "A":
         return
     rec = _step_of(run, int(act.get("order") or 0), str(act.get("owner")))
+    if rec is None:
+        # the owner delivered in an earlier run: its fix is added to THIS run (same item, current sprint)
+        import copy
+        for r in hub.runs.values():
+            old = r is not run and r.project_id == run.project_id and _step_of(r, int(act.get("order") or 0), str(act.get("owner")))
+            if old:
+                rec = copy.copy(old)
+                cur = run.current_step
+                rec.sprint = act.get("sprint") or (cur.sprint if cur is not None else None)
+                break
     if rec is not None:
         await _manager_fix(hub, run, rec, str(act["owner"]), str(act.get("instruction") or ""), q)
 
 
-def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any) -> Optional[StepRecord]:
+def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any, other_runs: Any = ()) -> Optional[StepRecord]:
     """If verification failed on a test broken by other work (the failing test file is not among this delivery's files AND the same file also failed earlier in ANOTHER item's
-        verification), returns that item's record. This task's fix rounds cannot fix such a failure; no round is spent, no question is opened."""
+        verification), returns that item's record. This task's fix rounds cannot fix such a failure; no round is spent, no question is opened.
+        `other_runs`: earlier runs of the same project; the broken test is often committed by a previous run (JIRA-84 in a failed run broke JIRA-61 in the next one)."""
     failed = _failed_test_files(verification)
     if not failed:
         return None
     mine = {str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in (record.artifacts or [])}
     if failed & mine:
         return None
-    for s in reversed(run.steps):
+    earlier = [s for r in other_runs if r is not run for s in reversed(getattr(r, "steps", None) or [])]
+    for s in [*reversed(run.steps), *earlier]:
         if s is record or s.issue_id == record.issue_id:
             continue
         # if another item delivered the failing test file, or the same file also failed in another item's verification, the error belongs to that item
@@ -134,6 +146,12 @@ FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
 DIAG_KINDS = ("fix", "split", "carry", "stop")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
+MAX_FINAL_DIAGNOSES = 3           # hard cap of model "final diagnosis" steps per item (each is a paid call)
+
+
+def answered_count(hub, issue_id: str) -> int:
+    from . import meetings as M
+    return sum(1 for x in M.all_questions(hub) if x.get("category") == CATEGORY and x.get("status") == "ANSWERED" and (x.get("action") or {}).get("issue_id") == issue_id)
 DEV_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DEVOPS")
 
 
@@ -219,9 +237,13 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
     mine = [s for s in run.steps if s.kind == "diagnose" and s.issue_id == record.issue_id]
     if any(s.status in ("PENDING", "ACTIVE") for s in mine):
         return True
+    answered = answered_count(hub, record.issue_id)
+    n_final = int(issue.get("final_diagnosis_n") or (1 if issue.get("final_diagnosis") else 0))
     if final:
-        if issue.get("final_diagnosis"):
-            return False                         # the latest diagnosis for this item was already requested: falls back to the rule-based question
+        # a new final diagnosis only after the manager answered since the last one, and never more than MAX_FINAL_DIAGNOSES per item (paid calls stay bounded);
+        # otherwise falls back to the rule-based question
+        if n_final >= MAX_FINAL_DIAGNOSES or answered <= int(issue.get("final_diag_answered", -1)):
+            return False
     elif len(mine) >= MAX_DIAGNOSE_PER_ISSUE:
         return False
     try:
@@ -232,7 +254,7 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
                                                                    "kind": record.kind, "role": record.role, "run_id": run.run_id,
                                                                    "final": bool(final), "history": history_summary(hub, run, record.issue_id) if final else ""}})
     if final:
-        await hub.update_jira_issue(record.issue_id, {"final_diagnosis": True})
+        await hub.update_jira_issue(record.issue_id, {"final_diagnosis": True, "final_diagnosis_n": n_final + 1, "final_diag_answered": answered})
     rec = StepRecord(order=record.order, issue_id=record.issue_id, role="ARCHITECT", kind="diagnose",
                      title=tx("Teşhis: {title}", title=(record.title or issue.get("title") or record.issue_id))[:140], work_type=issue.get("work_type") or "",
                      sprint=record.sprint)
@@ -410,7 +432,10 @@ async def apply(hub, q: Dict[str, Any]) -> None:
         # The manager wrote a concrete fix (e.g. "add the lint script back"): a direct fix step + instruction note to the developer, not a split to the architect
         await _manager_fix(hub, run, record, issue_id, manager_text, q)
     elif key != "B" and not run.is_terminal and rescopes >= MAX_RESCOPES_PER_ISSUE:
-        await pause_repeat(hub, run, issue_id, tx("Bu iş {n} kez yeniden kapsamlandı ve hâlâ takılıyor; aynı adımı tekrarlamak yerine koşu durduruldu.", n=rescopes))
+        # the model proposes options first; the manager approves one (see resolve_diagnosis). Only without a diagnosis the run pauses with the rule-based question
+        asked = record is not None and diagnosis_enabled(hub, run) and await schedule_diagnosis(hub, run, record, str(act.get("reason") or "step_failed"), str(act.get("detail") or ""), final=True)
+        if not asked:
+            await pause_repeat(hub, run, issue_id, tx("Bu iş {n} kez yeniden kapsamlandı ve hâlâ takılıyor; aynı adımı tekrarlamak yerine koşu durduruldu.", n=rescopes))
     elif key != "B" and not run.is_terminal:
         ctx = {"reason": act.get("reason"), "detail": act.get("detail"), "manager_text": manager_text, "immediate": True,
                "reason_text": reason_text(str(act.get("reason") or ""), str(act.get("detail") or ""))}
