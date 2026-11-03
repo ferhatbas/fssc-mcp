@@ -1,0 +1,15 @@
+.git
+.github
+.pytest_cache
+.pytest_data
+history
+uploads
+tests
+docs
+hackathon
+examples
+**/node_modules
+dashboard/dist
+**/__pycache__
+*.log
+.env
