@@ -1402,11 +1402,11 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
                                                           "audit_notes": tx("Sprint {n}: başka işin kırığı yüzünden doğrulanamadı; sprint kapanışında taşınacak.", n=record.sprint)})
         record.blocked_by_other = other.issue_id
         await ST.note_shared_blocker(hub, run, other, record, ST._failed_test_files(verification))
-        new_id = await ST.file_foreign_failure_task(hub, run, record, other, ST._failed_test_files(verification), verification)
-        if new_id:
-            from . import lessons as LS
-            LS.record(hub, run, record.issue_id, "diagnosed", cause="foreign_test", diagnosis=ST.failure_detail(verification, "", limit=300), action="auto_task",
-                      reason="foreign_failure", task=new_id)
+        # The server does not decide what to do about it: the model gets the evidence pack (who delivered the broken test, item state, attempts)
+        # and proposes fix / task / carry; a single clear fix is applied, otherwise the manager is asked (see stuck.resolve_diagnosis)
+        if run.mode == "sprint" and ST.diagnosis_enabled(hub, run):
+            await ST.schedule_diagnosis(hub, run, record, "foreign_failure",
+                                        tx("Doğrulama başka işte ({other}) kırılan testte düştü: {detail}", other=other.issue_id, detail=ST.failure_detail(verification, "", limit=200)))
         return None
     if run.mode == "sprint" and record.sprint and record.error_sig:
         prev = next((s for s in reversed(run.steps[:run.cursor]) if s.issue_id == record.issue_id and s.sprint == record.sprint and s.error_sig), None)

@@ -387,16 +387,20 @@ async def test_stuck_work_in_sprint_mode_requests_a_model_diagnosis_instead_of_a
     assert len([s for s in run.steps if s.kind == "diagnose"]) == 1
 
 
-async def test_recommended_fix_is_applied_without_asking_the_first_time_and_asked_on_repeat(hub, tmp_project):
+async def test_a_single_proposal_is_applied_without_asking_and_several_proposals_go_to_the_manager(hub, tmp_project):
+    """The one rule: one way out -> applied; several -> the manager chooses. The same remedy is never applied twice without a human."""
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
     run.mode = "sprint"
     await ST.raise_question(hub, run, rec, "fix_limit", 'lint: npm error Missing script: "lint"')
     diag = next(s for s in run.steps if s.kind == "diagnose")
-    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)
-    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # first attempt: without asking
-    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                           # same fix again: the manager is asked with 3-4 options
-    q = next(x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK")
+    single = {**PAYLOAD, "options": PAYLOAD["options"][:1]}
+    await ST.resolve_diagnosis(hub, run, diag, single)
+    assert any(s.kind == "fix" for s in run.steps) and not [x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]      # one proposal: applied, nobody asked
+    await ST.resolve_diagnosis(hub, run, diag, single)                                            # the very same remedy again: a human must look
+    assert len([x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK"]) == 1
+    await ST.resolve_diagnosis(hub, run, diag, PAYLOAD)                                           # three proposals: the manager chooses
+    q = next(x for x in M.all_questions(hub) if x["category"] == "TASK_STUCK" and len(x["options"]) == 3)
     assert [o["key"] for o in q["options"]] == ["A", "B", "C"] and q["recommended"] == "A" and "lint" in q["text"]
     n = len([s for s in run.steps if s.kind == "fix"])
     await M.answer_question(hub, q["id"], "A")
@@ -488,28 +492,6 @@ async def test_paused_run_is_not_declared_abandoned_by_the_heartbeat_sweep(hub, 
     run.paused = False
     assert await api.mcp.sweep_once() == 1 and run.status == "ABANDONED"   # a silent, unpaused client still is
 
-
-async def test_foreign_test_failure_files_a_p0_fix_task_once_and_links_the_blocked_item(hub, tmp_project):
-    import json
-    import os
-    from server import lessons as LS
-    from server import pipeline as P
-    api = LocalRunsApi(hub)
-    rid, run, rec = await _two_step_run(hub, api)
-    owner = ST.StepRecord(order=84, issue_id="JIRA-84", role="BACKEND_DEV", kind="task", status="DONE", artifacts=["apps/backend/src/realtime/__tests__/orderEvents.test.js"])
-    await hub.update_jira_issue("JIRA-84", {"kind": "task", "title": "Order event emitter", "status": "BACKLOG"})
-    v = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● emitOrderStatusChanged is not a function")
-    run.steps.insert(0, owner)                                                 # delivered earlier (the real case: an earlier run)
-    before = set(hub.jira_issues)
-    new_id = await ST.file_foreign_failure_task(hub, run, rec, owner, ST._failed_test_files(v), v)
-    created = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
-    assert new_id and len(created) == 1 and created[0]["priority"] == "P0" and created[0]["assignee"] == "BACKEND_DEV" and created[0]["issue_type"] == "BUG"
-    assert "orderEvents.test.js" in created[0]["description"] and "JIRA-84" in created[0]["description"] and "emitOrderStatusChanged" in created[0]["description"]
-    assert new_id in hub.jira_issues[rec.issue_id]["depends_on"]
-    assert await ST.file_foreign_failure_task(hub, run, rec, owner, ST._failed_test_files(v), v) is None        # not filed twice
-    pending_owner = ST.StepRecord(order=85, issue_id="JIRA-85", role="BACKEND_DEV", kind="task", status="PENDING")
-    run.steps.append(pending_owner)
-    assert await ST.file_foreign_failure_task(hub, run, rec, pending_owner, {"x.test.js"}, v) is None            # the owner's own work is still pending
 
 
 async def test_evidence_pack_names_the_item_that_delivered_the_broken_test_even_from_an_earlier_run(hub, tmp_project):
@@ -617,15 +599,16 @@ async def test_quarantine_in_sprint_mode_gets_its_options_from_the_model_and_the
     diag = next(s for s in run.steps if s.kind == "diagnose" and s.issue_id == iid)
     ctx = hub.jira_issues[iid]["stuck_context"]
     assert ctx["reason"] == "carry_over_limit" and ctx["nonblocking"] and ctx["final"]
-    await ST.resolve_diagnosis(hub, run, diag, TASK_PAYLOAD)
-    q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
-    assert q["blocking"] is False and q["action"]["post_close"] and "emitOrderStatusChanged" in q["options"][0]["label"] + q["text"] + q["action"]["diagnosis"]
     before = set(hub.jira_issues)
-    await M.answer_question(hub, q["id"], "A")
+    await ST.resolve_diagnosis(hub, run, diag, TASK_PAYLOAD)                                       # ONE proposal: applied after the close, nobody asked
+    assert not [x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options")]
     new = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
     assert len(new) == 1 and new[0]["priority"] == "P0" and not new[0].get("sprint")                            # backlog: nothing is pushed into the closed sprint
     assert not [s for s in run.steps if s.issue_id == new[0]["id"]]
     assert hub.jira_issues[iid]["quarantine_released"] and new[0]["id"] in hub.jira_issues[iid]["depends_on"]
+    await ST.resolve_diagnosis(hub, run, diag, {**PAYLOAD, "recommended": "B"})                   # several proposals: the manager is asked, without blocking
+    q = next(x for x in M.all_questions(hub) if x["status"] == "OPEN" and (x.get("action") or {}).get("llm_options"))
+    assert q["blocking"] is False and q["action"]["post_close"] and len(q["options"]) == 3
 
 
 async def test_pause_repeat_in_sprint_mode_asks_the_model_first_and_does_not_pause_the_run(hub, tmp_project):
@@ -731,31 +714,48 @@ async def test_item_blocked_only_by_another_items_broken_test_is_carried_without
     assert carried["reason"] == "BLOCKED_BY_OTHER" and carried["count"] == 1 and carried["reason"] not in SP.RESCOPE_REASONS
 
 
-async def test_foreign_failure_follow_ups_cannot_chain_duplicate_or_exceed_the_cap(hub, tmp_project):
-    """Real run 2026-11-03: each 'fix the broken test' task failed on the same tests, was blamed on the previous fix task and spawned another one (JIRA-100..110)."""
+
+async def test_a_foreign_failure_goes_to_the_model_instead_of_a_server_made_task(hub, tmp_project):
+    from server import pipeline as P
     api = LocalRunsApi(hub)
     rid, run, rec = await _two_step_run(hub, api)
-    files = {"orderEvents.test.js"}
-    v = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● x")
+    run.mode, rec.sprint = "sprint", 9
     owner = ST.StepRecord(order=84, issue_id="JIRA-84", role="BACKEND_DEV", kind="task", status="DONE", artifacts=["apps/backend/src/realtime/__tests__/orderEvents.test.js"])
     await hub.update_jira_issue("JIRA-84", {"kind": "task", "title": "emitter", "status": "BACKLOG"})
     run.steps.insert(0, owner)
-    t1 = await ST.file_foreign_failure_task(hub, run, rec, owner, files, v)
+    rec.artifacts = ["apps/backend/src/orders/x.js"]
+    v = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● emitOrderStatusChanged is not a function")
+    rec.verification = v
+    before = set(hub.jira_issues)
+    from server.steps.handlers import StepHandler
+    assert await P.request_fix(hub, run, rec, type("H", (), {"agent_id": "BACKEND_DEV"})(), P.make_context(hub, run, rec), v) is None
+    assert set(hub.jira_issues) == before                                                      # no task filed by the server
+    diag = [s for s in run.steps if s.kind == "diagnose" and s.issue_id == rec.issue_id]
+    assert len(diag) == 1 and hub.jira_issues[rec.issue_id]["stuck_context"]["reason"] == "foreign_failure"
+    assert "JIRA-84" in hub.jira_issues[rec.issue_id]["stuck_context"]["evidence"]              # the model sees who delivered the broken test
+
+
+async def test_follow_up_tasks_cannot_chain_duplicate_or_exceed_the_cap_even_when_the_model_asks_for_them(hub, tmp_project):
+    """Real run 2026-11-03: JIRA-100..110 were opened in a chain, each 'fixing' the test the previous one broke, and the budget went without a fix."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    await hub.update_jira_issue(rec.issue_id, {"stuck_context": {"verification": _vf("FAIL src/realtime/__tests__/orderEvents.test.js")}})
+    spec = {"role": "BACKEND_DEV", "priority": "P0", "title": "Fix orderEvents", "instruction": "Export emitOrderStatusChanged from the realtime module."}
+    t1 = await ST.file_followup_task(hub, run, rec.issue_id, spec, "why", "t")
     assert t1 and hub.jira_issues[t1]["foreign_files"] == ["orderEvents.test.js"]
-    # 1) the follow-up itself fails on the same files: it must not spawn another one (it is the owner or the blocked item)
-    t1_rec = ST.StepRecord(order=hub.jira_issues[t1]["order"], issue_id=t1, role="BACKEND_DEV", kind="task", status="DONE", sprint=9)
-    run.steps.append(t1_rec)
-    assert await ST.file_foreign_failure_task(hub, run, t1_rec, owner, files, v) is None
-    other = ST.StepRecord(order=90, issue_id="JIRA-90", role="BACKEND_DEV", kind="task", status="DONE")
+    # the follow-up itself cannot spawn another follow-up
+    await hub.update_jira_issue(t1, {"stuck_context": {"verification": _vf("FAIL src/realtime/__tests__/orderEvents.test.js")}})
+    assert await ST.file_followup_task(hub, run, t1, spec, "why", "t") is None
+    # another item failing on the same file waits for the open follow-up
     await hub.update_jira_issue("JIRA-90", {"kind": "task", "title": "other", "status": "IN_PROGRESS"})
-    assert await ST.file_foreign_failure_task(hub, run, other, t1_rec, files, v) is None
-    # 2) another item failing on the same files waits for the open follow-up instead of filing a second one
-    assert await ST.file_foreign_failure_task(hub, run, other, owner, files, v) is None
+    await hub.update_jira_issue("JIRA-90", {"stuck_context": {"verification": _vf("FAIL src/x/orderEvents.test.js")}})          # a new item drops unknown fields on creation
+    assert await ST.file_followup_task(hub, run, "JIRA-90", spec, "why", "t") is None
     assert t1 in hub.jira_issues["JIRA-90"]["depends_on"]
     assert len([i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS"]) == 1
-    # 3) hard cap per run
+    # hard cap per run
     for n in range(ST.MAX_FOREIGN_TASKS_PER_RUN):
-        hub.jira_issues[f"CAP-{n}"] = {"id": f"CAP-{n}", "origin": "DIAGNOSIS", "run_id": run.run_id, "foreign_files": [f"f{n}.test.js"], "status": "DONE"}
-    blocked3 = ST.StepRecord(order=91, issue_id="JIRA-91", role="BACKEND_DEV", kind="task", status="DONE")
+        hub.jira_issues[f"CAP-{n}"] = {"id": f"CAP-{n}", "origin": "DIAGNOSIS", "run_id": run.run_id, "status": "DONE"}
     await hub.update_jira_issue("JIRA-91", {"kind": "task", "title": "third", "status": "IN_PROGRESS"})
-    assert await ST.file_foreign_failure_task(hub, run, blocked3, owner, {"brandnew.test.js"}, _vf("FAIL src/x/brandnew.test.js")) is None
+    await hub.update_jira_issue("JIRA-91", {"stuck_context": {"verification": _vf("FAIL src/x/brandnew.test.js")}})
+    assert await ST.file_followup_task(hub, run, "JIRA-91", {**spec, "title": "another"}, "why", "t") is None

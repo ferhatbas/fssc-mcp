@@ -646,8 +646,8 @@ EN = {
         '# Stuck diagnosis: {title} ({issue})',
     'İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; doğrulama/ortam/yol/betik hatasını bölmek çözmez.':
         'The work still fails after several attempts. Your task: find the REAL cause of the error and present real solutions as options. Splitting the work is a solution only when the work is too big for one response; splitting does not fix a verification/environment/path/script error.',
-    'Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). Başka işin kırdığı testte düşüyorsa (kök neden bu işin dışında) `task` sun: ilişkili, öncelikli yeni bir hata görevi (`role`, `instruction`, `priority` P0-P2, kısa `title`); bu iş ona bağlanıp beklemeye alınır. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Tek bir çözüm varsa tek seçenek yeter. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster.':
-        'Rules: give 3-4 options. At least one must be a `fix` that solves the error directly (`role` and a concrete `instruction` for the developer: which file changes how). If the root cause is outside this item (it fails on a test another task broke), offer a `task`: a linked, prioritized new bug task (`role`, `instruction`, `priority` P0-P2, short `title`); this item is tied to it and put on hold. `recommended` must be the option that really solves the error, not the easiest one. One option is enough when there is a single solution. Do not guess without evidence: show the cause with a line from the output.',
+    'Kurallar: Tek net çözüm varsa TEK seçenek ver (doğrudan uygulanır, soru sorulmaz); gerçekten karar gerekiyorsa 2-4 seçenek ver (yöneticiye sorulur). En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). Başka işin kırdığı testte düşüyorsa (kök neden bu işin dışında) `task` sun: ilişkili, öncelikli yeni bir hata görevi (`role`, `instruction`, `priority` P0-P2, kısa `title`); bu iş ona bağlanıp beklemeye alınır. `recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster.':
+        'Rules: if there is one clear solution give ONE option (it is applied directly, no question); only when a real decision is needed give 2-4 options (the manager is asked). At least one must be a `fix` that solves the error directly (`role` and a concrete `instruction` for the developer: which file changes how). If the root cause is outside this item (it fails on a test another task broke), offer a `task`: a linked, prioritized new bug task (`role`, `instruction`, `priority` P0-P2, short `title`); this item is tied to it and put on hold. `recommended` must be the option that really solves the error, not the easiest one. Do not guess without evidence: show the cause with a line from the output.',
     'Takılma teşhis edildi: {diag}':
         'Stuck work diagnosed: {diag}',
     'Hatanın nedenini inceledim ve seçenekleri hazırladım.':
@@ -772,6 +772,16 @@ EN = {
         '{n} items fail on the same test ({files}); that test is the delivery of {owner}.',
     'Not: origin=DIAGNOSIS olan işler sunucunun bulduğu olgulardır (kırık test, çalışmayan önizleme servisi); rolünü, önceliğini ve bu sprintte öne alınıp alınmayacağını sen belirle.':
         'Note: items with origin=DIAGNOSIS are facts the server found (a broken test, a preview service that cannot start); you decide their role, priority and whether they come first in this sprint.',
+    'Bu iş zaten bir takip görevi; yenisi açılmadı (zincir koruması).':
+        'This item is already a follow-up task; no new one was opened (chain guard).',
+    'Aynı test(ler) için açık takip görevi var ({id}); ona bağlandı.':
+        'An open follow-up task exists for the same test(s) ({id}); linked to it.',
+    'Bu koşuda takip görevi sınırı ({n}) doldu; yenisi açılmadı.':
+        'The follow-up task limit ({n}) for this run is reached; no new one was opened.',
+    'Doğrulama başka işte ({other}) kırılan testte düştü: {detail}':
+        'Verification failed on a test broken by another item ({other}): {detail}',
+    'Teşhis: {diag} → tek öneri ({kind}) soru sorulmadan uygulandı.':
+        'Diagnosis: {diag} -> the single proposal ({kind}) was applied without asking.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

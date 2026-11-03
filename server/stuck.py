@@ -149,7 +149,7 @@ FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
 DIAG_KINDS = ("fix", "task", "split", "carry", "stop")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
-MAX_FOREIGN_TASKS_PER_RUN = 3     # hard cap of server-filed "fix the broken test" tasks per run (each one costs model calls)
+MAX_FOREIGN_TASKS_PER_RUN = 3     # hard cap of follow-up tasks per run, whoever proposes them (each one costs model calls)
 MAX_FINAL_DIAGNOSES = 3           # hard cap of model "final diagnosis" steps per item (each is a paid call)
 
 
@@ -293,6 +293,7 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
     except Exception:  # noqa: BLE001 - evidence is an aid; a failure here must not block the diagnosis
         evidence = ""
     await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "evidence": evidence, "nonblocking": bool(nonblocking), "order": record.order,
+                                                                   "verification": {"results": [{"status": "FAILED", "output": chr(10).join("FAIL " + f for f in sorted(_failed_test_files(record.verification or {})))}]},
                                                                    "kind": record.kind, "role": record.role, "run_id": run.run_id,
                                                                    "final": bool(final), "history": history_summary(hub, run, record.issue_id) if final else ""}})
     if final:
@@ -324,38 +325,34 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     tried = list(issue.get("auto_remedies") or [])
     stuck_rec = next((s for s in reversed(run.steps) if s.order == int(ctx.get("order") or diag_record.order) and s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
     final = bool(ctx.get("final"))
-    if rec_opt["kind"] == "fix" and sig not in tried and not run.is_terminal and not final:
-        LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_fix", options=[o["kind"] for o in diag["options"]],
+    llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
+    action = {"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
+              "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
+              "post_close": str(ctx.get("reason") or "") in ("carry_over_limit", "circuit_break"),
+              "resume_chain": str(ctx.get("reason") or "") == "circuit_break"}
+    # The one rule: the model gave ONE way out -> it is applied, nobody is asked; it gave several -> the manager chooses (free text allowed).
+    # `tried` is only a loop bound: the very same remedy is not applied twice without a human looking at it.
+    single = len(diag["options"]) == 1 and rec_opt["kind"] in ("fix", "task", "split", "carry")
+    if single and sig not in tried and not run.is_terminal:
+        LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_" + rec_opt["kind"], options=[rec_opt["kind"]],
                   instruction=rec_opt["instruction"], reason=ctx.get("reason"))
-        await _manager_fix(hub, run, stuck_rec or diag_record, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
         await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig], "audit_action": "AUTO_REMEDY",
-                                               "audit_notes": tx("Teşhis: {diag} → düzeltme adımı otomatik açıldı (soru sorulmadı).", diag=diag["diagnosis"][:200])})
-        return
-    if rec_opt["kind"] == "task" and sig not in tried and not run.is_terminal and not final:
-        # the cause lies outside this item: a linked, prioritized task is filed (reasons noted on this item) and this item waits; no question
-        LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_task", options=[o["kind"] for o in diag["options"]],
-                  instruction=rec_opt["instruction"], reason=ctx.get("reason"))
-        await hub.update_jira_issue(issue_id, {"auto_remedies": [*tried, sig]})
-        spec = {"kind": "task", "role": rec_opt["role"], "instruction": rec_opt["instruction"], "priority": rec_opt["priority"], "title": rec_opt["title"]}
-        await apply(hub, {"id": tx("otomatik teşhis"), "answer": rec_opt["key"], "options": [{"key": rec_opt["key"], "label": rec_opt["label"]}],
-                          "action": {"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
-                                     "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300],
-                                     "diagnosis": diag["diagnosis"], "llm_options": {rec_opt["key"]: spec}}})
+                                               "audit_notes": tx("Teşhis: {diag} → tek öneri ({kind}) soru sorulmadan uygulandı.", diag=diag["diagnosis"][:160], kind=rec_opt["kind"])})
+        if rec_opt["kind"] == "fix" and not action["post_close"]:
+            await _manager_fix(hub, run, stuck_rec or diag_record, issue_id, rec_opt["instruction"], {"id": tx("otomatik teşhis")}, force_role=rec_opt["role"])
+        else:
+            await apply(hub, {"id": tx("otomatik teşhis"), "answer": rec_opt["key"], "options": [{"key": rec_opt["key"], "label": rec_opt["label"]}], "action": action})
         return
     LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="asked", options=[o["kind"] for o in diag["options"]],
               reason=ctx.get("reason"), final=final)
     title = (diag_record.title or issue.get("title") or issue_id)[:100]
     text = tx("Adım #{n} takıldı: «{title}». Teşhis: {diag} Nasıl ilerleyelim? (Kendi talimatınızı 'Diğer' ile yazabilirsiniz.)", n=diag_record.order, title=title, diag=diag["diagnosis"])
-    llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
     q = await M.open_system_question(
         hub, category=CATEGORY, raised_by="ARCHITECT", sprint=diag_record.sprint, text=text, blocking=False if ctx.get("nonblocking") else None,
         options=[{"key": o["key"], "label": o["label"]} for o in diag["options"]], recommended=diag["recommended"],
         rationale=((diag["rationale"] or tx("Aynı düzeltme daha önce denendi ya da öneri bir karar gerektiriyor; karar yöneticinindir.")) +
                    ((chr(10) + tx("Şimdiye kadar denenenler:") + chr(10) + str(ctx.get("history") or "")) if final else "")),
-        action={"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
-                "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
-                "post_close": str(ctx.get("reason") or "") in ("carry_over_limit", "circuit_break"),
-                "resume_chain": str(ctx.get("reason") or "") == "circuit_break"})
+        action=action)
     if q is not None:
         await hub.record_task_audit(issue_id, "SYSTEM", "TASK_STUCK", notes=(diag["diagnosis"][:240] + f" ({q['id']})")[:280])
 
@@ -464,6 +461,23 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
         notes the reasons on the stuck item and makes it depend on the new task. In sprint mode the task goes to the backlog (scope is fixed after commitment) and the planner takes P0 first."""
     from . import pipeline as P
     issue = hub.jira_issues.get(issue_id) or {}
+    # Loop guards (a chain of "fix the test broken by the previous fix task" once spent a whole budget): a follow-up never spawns another follow-up,
+    # one open follow-up per failing file (the new item waits for it), and a hard cap per run. They bound the model's choice; they do not replace it.
+    last_failed = next((s.verification for s in reversed(run.steps) if s.issue_id == issue_id and isinstance(s.verification, dict) and s.verification.get("status") == "FAILED"), None)
+    files = sorted(set(spec.get("files") or []) | _failed_test_files(last_failed or {}) | _failed_test_files((issue.get("stuck_context") or {}).get("verification") or {}))
+    if str(issue.get("origin") or "") == "DIAGNOSIS":
+        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu iş zaten bir takip görevi; yenisi açılmadı (zincir koruması).")[:280]})
+        return None
+    open_same = next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("id") != issue_id and not i.get("deleted") and i.get("status") != "DONE"
+                      and files and set(i.get("foreign_files") or []) & set(files)), None)
+    if open_same is not None:
+        if open_same["id"] not in (issue.get("depends_on") or []):
+            await hub.update_jira_issue(issue_id, {"depends_on": [*(issue.get("depends_on") or []), open_same["id"]], "audit_action": "FOLLOWUP_TASK_SKIPPED",
+                                                   "audit_notes": tx("Aynı test(ler) için açık takip görevi var ({id}); ona bağlandı.", id=open_same["id"])[:280]})
+        return None
+    if sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and not i.get("deleted")) >= MAX_FOREIGN_TASKS_PER_RUN:
+        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu koşuda takip görevi sınırı ({n}) doldu; yenisi açılmadı.", n=MAX_FOREIGN_TASKS_PER_RUN)[:280]})
+        return None
     title = str(spec.get("title") or "").strip() or tx("Kök neden düzeltmesi: {title}", title=str(issue.get("title") or issue_id))
     task = {"task_key": "FOLLOWUP-1", "title": f"[FS-SC] {title}"[:160], "role": spec.get("role") or "BACKEND_DEV", "work_type": "BUG", "priority": spec.get("priority") or "P0",
             "description": str(spec.get("instruction") or "") + chr(10) * 2 + tx("Neden ({id} takıldı): {why}", id=issue_id, why=str(why or "-")[:900]),
@@ -471,7 +485,7 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
     recs = await P._create_task_issues(hub, run, [task], parent_id=issue_id, origin="DIAGNOSIS", issue_type="BUG")
     new_id = recs[0].issue_id if recs else None
     if new_id:
-        await hub.update_jira_issue(new_id, {"needs_grooming": True})      # server-made from facts: the planning meeting (model) confirms role, priority and order
+        await hub.update_jira_issue(new_id, {"needs_grooming": True, "foreign_files": files})      # the planning meeting (model) confirms role, priority and order
     note = tx("Takılma sebebi ({source}): {why}", source=source or "-", why=str(why or "-")[:300])
     if new_id:
         deps = list(dict.fromkeys([*(issue.get("depends_on") or []), new_id]))
@@ -489,45 +503,6 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
                 await SPF.schedule_now(hub, run, base, [new_id])
     else:
         await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": (note + " " + tx("(aynı iş zaten açık ya da yeni iş açılamadı)"))[:280]})
-    return new_id
-
-
-async def file_foreign_failure_task(hub, run: PipelineRun, blocked: StepRecord, owner: StepRecord, files: set, verification: Any) -> Optional[str]:
-    """Verification failed on a test another item broke. Instead of only carrying the blocked item over, FS-SC files a P0 BUG task that fixes that test
-        (role of the item that delivered it), links the blocked item to it and notes the reasons; the normal pipeline then works it (verification, fix rounds, diagnosis).
-        Server-side, no model call. Filed once per blocked item and failing test set; nothing is filed while the owner's own work is still pending in this run."""
-    if any(s.issue_id == owner.issue_id and s.status in ("PENDING", "ACTIVE") for s in run.steps):
-        return None
-    issue = hub.jira_issues.get(blocked.issue_id) or {}
-    # Loop guards (a runaway chain of "fix the test broken by the previous fix task" cost real tokens): a follow-up never spawns another one, the owner being a follow-up
-    # itself means these files are already being fixed, one open follow-up per failing file, and a hard cap per run.
-    if str(issue.get("origin") or "") == "DIAGNOSIS" or str((hub.jira_issues.get(owner.issue_id) or {}).get("origin") or "") == "DIAGNOSIS":
-        return None
-    open_same = next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") != "DONE"
-                      and set(i.get("foreign_files") or []) & set(files)), None)
-    if open_same is not None:
-        if open_same["id"] not in (issue.get("depends_on") or []):
-            await hub.update_jira_issue(blocked.issue_id, {"depends_on": [*(issue.get("depends_on") or []), open_same["id"]]})      # wait for the fix that already exists
-        return None
-    if sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and i.get("foreign_files")) >= MAX_FOREIGN_TASKS_PER_RUN:
-        return None
-    names = ", ".join(sorted(files))[:160] or owner.issue_id
-    if names in (issue.get("foreign_tasks_filed") or []):
-        return None
-    detail = failure_detail(verification, "", limit=300)
-    role = owner.role if owner.role in FIX_ROLES else "BACKEND_DEV"
-    spec = {"role": role, "priority": "P0", "title": tx("Düzelt: {owner} işinin kırdığı test(ler) ({files})", owner=owner.issue_id, files=names)[:120],
-            "instruction": tx("Şu test(ler) başarısız ve {blocked} işini engelliyor: {files}. {owner} işinin teslimidir. Testi kök nedeninden yeşile çevir (testi silme/zayıflatma); başka işlerin kodunu bozma.",
-                              blocked=blocked.issue_id, files=names, owner=owner.issue_id)}
-    try:
-        from . import pipeline as P
-        excerpt = P.failure_excerpt(verification or {}, 500)
-    except Exception:  # noqa: BLE001
-        excerpt = ""
-    new_id = await file_followup_task(hub, run, blocked.issue_id, spec, (detail or names) + ((chr(10) + excerpt) if excerpt else ""), tx("başka işin kırığı"))
-    await hub.update_jira_issue(blocked.issue_id, {"foreign_tasks_filed": [*(issue.get("foreign_tasks_filed") or []), names]})
-    if new_id:
-        await hub.update_jira_issue(new_id, {"foreign_files": sorted(files)})
     return new_id
 
 

@@ -179,9 +179,9 @@ class DiagnoseHandler(StepHandler):
             tx("# Takılma teşhisi: {title} ({issue})", title=i.get("title"), issue=ctx.issue_id),
             tx("İş birkaç denemeden sonra hâlâ başarısız. Görevin: hatanın GERÇEK nedenini bul ve gerçek çözümleri seçenek olarak sun. İşi bölmek yalnızca iş tek yanıta sığmayacak kadar büyükse çözümdür; "
                "doğrulama/ortam/yol/betik hatasını bölmek çözmez."),
-            tx("Kurallar: 3-4 seçenek ver. En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). "
+            tx("Kurallar: Tek net çözüm varsa TEK seçenek ver (doğrudan uygulanır, soru sorulmaz); gerçekten karar gerekiyorsa 2-4 seçenek ver (yöneticiye sorulur). En az biri hatayı doğrudan çözen `fix` olsun (`role` ve geliştiriciye verilecek somut `instruction`: hangi dosyada ne değişecek). "
                "Başka işin kırdığı testte düşüyorsa (kök neden bu işin dışında) `task` sun: ilişkili, öncelikli yeni bir hata görevi (`role`, `instruction`, `priority` P0-P2, kısa `title`); bu iş ona bağlanıp beklemeye alınır. "
-               "`recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Tek bir çözüm varsa tek seçenek yeter. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
+               "`recommended` hatayı gerçekten çözen seçenek olsun, en kolayı değil. Kanıtsız tahmin yapma: nedeni çıktıdaki satırla göster."),
             nl + tx("## Başarısızlık (sunucu)") + nl + f"reason={sc.get('reason')} · {sc.get('detail')}",
         ]
         if sc.get("final"):
