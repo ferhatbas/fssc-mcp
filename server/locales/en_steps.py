@@ -784,6 +784,12 @@ EN = {
         'Diagnosis: {diag} -> the single proposal ({kind}) was applied without asking.',
     'Düzeltme: {title}':
         'Fix: {title}',
+    'Aynı kırık test için açık görev var ({id}); bu iş ona bağlandı, yeni teşhis yapılmadı.':
+        'An open task already covers the same broken test ({id}); this item is linked to it, no new diagnosis.',
+    'Aynı kırık test için soru açık ({id}); karar gelene kadar bu iş bekliyor, yeni teşhis yapılmadı.':
+        'A question is open for the same broken test ({id}); this item waits for that decision, no new diagnosis.',
+    '- Bu test(ler) için açık görev zaten var: {id} «{title}» ({status}); aynı düzeltmeyi bu işte tekrarlama, ona bağlanmayı öner.':
+        '- An open task already exists for these test(s): {id} "{title}" ({status}); do not repeat that fix here, propose linking to it.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

@@ -807,3 +807,26 @@ async def test_an_answer_given_after_the_run_finished_still_files_the_task(hub, 
     new = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
     assert len(new) == 1 and new[0]["priority"] == "P0" and "QUANTITY_BELOW_RESERVED" in new[0]["description"]
     assert new[0]["id"] in hub.jira_issues[rec.issue_id]["depends_on"]
+
+
+async def test_one_root_cause_one_decision_items_failing_on_a_covered_test_wait_instead_of_a_new_diagnosis(hub, tmp_project):
+    """Real run 2026-11-03 sprint 10: stockReports.test.js (JIRA-47) was diagnosed for JIRA-63, JIRA-6, JIRA-86 and JIRA-110 one by one, each a paid call and a question,
+    although the manager had already opened JIRA-113 for it."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    await hub.update_jira_issue("JIRA-113", {"kind": "task", "title": "Fix stock contract", "status": "BACKLOG", "origin": "DIAGNOSIS"})
+    await hub.update_jira_issue("JIRA-113", {"foreign_files": ["stockReports.test.js"]})
+    rec.verification = _vf("FAIL src/stock/__tests__/stockReports.test.js\n  ● x")
+    assert await ST.schedule_diagnosis(hub, run, rec, "foreign_failure", "x") is True
+    assert not [s for s in run.steps if s.kind == "diagnose"]                                   # no paid diagnosis
+    assert "JIRA-113" in hub.jira_issues[rec.issue_id]["depends_on"]
+    # an open question for the same files also covers it
+    hub.jira_issues["JIRA-113"]["status"] = "DONE"
+    q = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text="t", options=[{"key": "A", "label": "a"}, {"key": "B", "label": "b"}], recommended="A", rationale="r",
+                                     action={"type": "stuck_task", "run_id": run.run_id, "order": 99, "issue_id": "JIRA-99", "files": ["stockReports.test.js"], "llm_options": {}})
+    assert await ST.schedule_diagnosis(hub, run, rec, "foreign_failure", "x") is True
+    assert not [s for s in run.steps if s.kind == "diagnose"] and rec.issue_id in q["action"]["also"]
+    # the evidence pack names the covering task when a diagnosis does run
+    hub.jira_issues["JIRA-113"]["status"] = "BACKLOG"
+    assert "JIRA-113" in ST.build_evidence(hub, run, rec)

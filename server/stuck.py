@@ -257,6 +257,10 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500)
         lines.append(tx("- {file}: bu teslimin dosyaları arasında {inmine}; teslim eden: {owners}; başka işlerde de düştü: {failed}",
                         file=name, inmine=tx("VAR") if name in mine else tx("YOK"), owners="; ".join(dict.fromkeys(owners[-3:])) or tx("bilinmiyor"),
                         failed=", ".join(failed_in[:6]) or "-"))
+    task = covering_task(hub, _failed_test_files(record.verification or {}))
+    if task is not None and task["id"] != record.issue_id:
+        lines.append(tx("- Bu test(ler) için açık görev zaten var: {id} «{title}» ({status}); aynı düzeltmeyi bu işte tekrarlama, ona bağlanmayı öner.",
+                        id=task["id"], title=str(task.get("title") or "")[:80], status=task.get("status"))[:300])
     same = [s for s in run.steps if s.issue_id == record.issue_id]
     fixes = sum(1 for s in same if s.kind == "fix")
     rescopes = sum(1 for s in same if s.kind == "rescope")
@@ -264,6 +268,47 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500)
     repeated = max((sigs.count(x) for x in set(sigs)), default=0)
     lines.append(tx("- Bu işte düzeltme turu: {f}, yeniden kapsamlama: {r}, aynı hata imzasının tekrarı: {n}", f=fixes, r=rescopes, n=repeated))
     return (nl.join(lines))[:limit]
+
+
+def covering_task(hub, files: set) -> Optional[Dict[str, Any]]:
+    """An open follow-up task that already covers one of these failing test files (the manager or the model opened it for the root cause)."""
+    if not files:
+        return None
+    return next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") != "DONE"
+                 and set(i.get("foreign_files") or []) & set(files)), None)
+
+
+def covering_question(hub, files: set) -> Optional[Dict[str, Any]]:
+    """An open stuck question whose failing test files overlap these: the manager is already deciding about this root cause."""
+    from . import meetings as M
+    if not files:
+        return None
+    return next((q for q in M.all_questions(hub) if q.get("status") == "OPEN" and (q.get("action") or {}).get("type") == ACTION_TYPE
+                 and set((q.get("action") or {}).get("files") or []) & set(files)), None)
+
+
+async def attach_to_root_cause(hub, run: PipelineRun, record: StepRecord) -> bool:
+    """One root cause, one decision: if the failing test files are already covered by an open follow-up task or an open stuck question, this item is linked
+        to it and waits; no new paid diagnosis and no new question. Deterministic dedupe (the decision itself was made by the model/manager once)."""
+    files = _failed_test_files(record.verification or {})
+    if not files:
+        return False
+    issue = hub.jira_issues.get(record.issue_id) or {}
+    task = covering_task(hub, files)
+    if task is not None and task["id"] != record.issue_id:
+        deps = list(dict.fromkeys([*(issue.get("depends_on") or []), task["id"]]))
+        await hub.update_jira_issue(record.issue_id, {"depends_on": deps, "audit_action": "WAITING_FOR_ROOT_CAUSE_FIX",
+                                                      "audit_notes": tx("Aynı kırık test için açık görev var ({id}); bu iş ona bağlandı, yeni teşhis yapılmadı.", id=task["id"])[:280]})
+        return True
+    q = covering_question(hub, files)
+    if q is not None and (q.get("action") or {}).get("issue_id") != record.issue_id:
+        also = list(dict.fromkeys([*((q.get("action") or {}).get("also") or []), record.issue_id]))
+        q["action"]["also"] = also
+        hub.mark_dirty()
+        await hub.update_jira_issue(record.issue_id, {"audit_action": "WAITING_FOR_ROOT_CAUSE_DECISION",
+                                                      "audit_notes": tx("Aynı kırık test için soru açık ({id}); karar gelene kadar bu iş bekliyor, yeni teşhis yapılmadı.", id=q["id"])[:280]})
+        return True
+    return False
 
 
 async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str, final: bool = False, nonblocking: bool = False) -> bool:
@@ -274,6 +319,8 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
         return False
     mine = [s for s in run.steps if s.kind == "diagnose" and s.issue_id == record.issue_id]
     if any(s.status in ("PENDING", "ACTIVE") for s in mine):
+        return True
+    if await attach_to_root_cause(hub, run, record):
         return True
     from . import meetings as M
     if any(x.get("status") == "OPEN" and (x.get("action") or {}).get("type") == ACTION_TYPE and (x.get("action") or {}).get("issue_id") == record.issue_id for x in M.all_questions(hub)):
@@ -330,6 +377,7 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     final = bool(ctx.get("final"))
     llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
     action = {"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
+              "files": sorted(_failed_test_files((ctx.get("verification") or {}))),
               "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
               "post_close": str(ctx.get("reason") or "") in ("carry_over_limit", "circuit_break"),
               "resume_chain": str(ctx.get("reason") or "") == "circuit_break"}
