@@ -1,5 +1,6 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    "İş silindiği için adım atlandı.": "Step skipped because its item was deleted.",
     "Kurumsal Çok Katmanlı Servis ve Modern Arayüz Çözümü":
         "Enterprise Multi-Tier Service and Modern UI Solution",
     "Sır bulundu, hiçbir dosya yazılmadı: {file}:{line} {kind} ({preview}). Değeri ortam değişkeninden oku (os.environ / process.env); koda, belgeye ya da .env'e gerçek değer yazma.":

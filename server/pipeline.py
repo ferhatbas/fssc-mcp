@@ -1725,9 +1725,27 @@ async def expand_improvements(hub, run: PipelineRun, record: StepRecord, payload
 # ---------------------------------------------------------------------------
 # Progress and approval decisions
 # ---------------------------------------------------------------------------
+def skip_deleted_steps(hub, run: PipelineRun) -> List[int]:
+    """A step whose Jira item was deleted by the manager is skipped (no model call for work that no longer exists). Deterministic housekeeping, not a decision."""
+    skipped: List[int] = []
+    while not run.is_terminal:
+        cur = run.current_step
+        if cur is None or cur.status != "PENDING":
+            break
+        issue = hub.jira_issues.get(cur.issue_id)
+        if issue is None or not issue.get("deleted"):
+            break
+        cur.status = "SKIPPED"
+        cur.summary = tx("İş silindiği için adım atlandı.")
+        skipped.append(cur.order)
+        run.advance()
+    return skipped
+
+
 async def advance_run(hub, run: PipelineRun):
     run.approval_token = None
     run.advance()
+    skip_deleted_steps(hub, run)
     if run.is_terminal:
         await finalize_run(hub, run)
     else:

@@ -773,3 +773,19 @@ async def test_no_second_diagnosis_while_the_items_question_is_open(hub, tmp_pro
     assert len([x for x in M.all_questions(hub) if x["status"] == "OPEN" and x["category"] == "TASK_STUCK"]) == 1
     assert await ST.schedule_diagnosis(hub, run, rec, "foreign_failure", "y") is True
     assert len([s for s in run.steps if s.kind == "diagnose"]) == 1          # no new paid diagnosis step
+
+
+async def test_steps_of_deleted_items_are_skipped_without_a_model_call(hub, tmp_project):
+    """Real run 2026-11-03: sprint 10 opened with 12 paid re-scope steps, 11 of them for the deleted chain tasks."""
+    from server import pipeline as P
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    for n in (201, 202):
+        await hub.update_jira_issue(f"JIRA-{n}", {"kind": "task", "title": f"t{n}", "status": "BACKLOG"})
+    run.steps[run.cursor + 1:run.cursor + 1] = [ST.StepRecord(order=201, issue_id="JIRA-201", role="ARCHITECT", kind="rescope"),
+                                                ST.StepRecord(order=202, issue_id="JIRA-202", role="ARCHITECT", kind="rescope")]
+    hub.jira_issues["JIRA-201"]["deleted"] = {"by": "MANAGER"}
+    rec.status = "DONE"
+    await P.advance_run(hub, run)
+    assert next(s for s in run.steps if s.order == 201).status == "SKIPPED"
+    assert run.current_step.order == 202 and run.current_step.status == "PENDING"      # the live item's step is next
