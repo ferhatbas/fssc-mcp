@@ -1402,6 +1402,11 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
                                                           "audit_notes": tx("Sprint {n}: başka işin kırığı yüzünden doğrulanamadı; sprint kapanışında taşınacak.", n=record.sprint)})
         record.blocked_by_other = other.issue_id
         await ST.note_shared_blocker(hub, run, other, record, ST._failed_test_files(verification))
+        new_id = await ST.file_foreign_failure_task(hub, run, record, other, ST._failed_test_files(verification), verification)
+        if new_id:
+            from . import lessons as LS
+            LS.record(hub, run, record.issue_id, "diagnosed", cause="foreign_test", diagnosis=ST.failure_detail(verification, "", limit=300), action="auto_task",
+                      reason="foreign_failure", task=new_id)
         return None
     if run.mode == "sprint" and record.sprint and record.error_sig:
         prev = next((s for s in reversed(run.steps[:run.cursor]) if s.issue_id == record.issue_id and s.sprint == record.sprint and s.error_sig), None)

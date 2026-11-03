@@ -231,3 +231,15 @@ async def test_start_in_process_mode_fails_the_unrunnable_service_with_the_reaso
     assert web["state"] == "failed" and "dev" in web["error"] and "web" in [p["service"] for p in res["problems"]]
     assert res["problem_tasks"]
     await PV.stop(hub)
+
+
+def test_service_published_by_compose_is_not_failed_for_a_script_the_preview_run_command_names(tmp_path):
+    """The backend of mcp_test_todo runs through compose (Dockerfile CMD); its preview `run` names a script that package.json lacks, which must not fail it."""
+    _todo_like_project(str(tmp_path))
+    import os
+    with open(os.path.join(str(tmp_path), "apps", "backend", "package.json"), "w", encoding="utf-8") as f:
+        json.dump({"scripts": {"start": "node src/index.js", "build": "x"}}, f)             # no start:prod
+    cfg = PV.sanitize(_TODO_CFG)
+    docker = PV.readiness(str(tmp_path), cfg, True)
+    assert [(p["service"], p["code"]) for p in docker if p["service"] == "backend"] == []
+    assert ("backend", "missing_script") in [(p["service"], p["code"]) for p in PV.readiness(str(tmp_path), cfg, False)]      # process mode still checks it

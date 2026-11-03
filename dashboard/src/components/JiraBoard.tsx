@@ -960,7 +960,10 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       const info = sprints.find(x => x.sprint_number === n);
       const inSprint = work.filter(i => i.sprint === n);
       const pinned = work.filter(i => !i.sprint && i.planned_sprint === n);
-      const items = [...inSprint, ...pinned];
+      // an item carried over at sprint close loses its `sprint` field: it still counts as committed work of that sprint (otherwise the sprint reads 0/0)
+      const committedIds = new Set(info?.committed_issue_ids || []);
+      const carriedBack = work.filter(i => !i.sprint && !i.planned_sprint && committedIds.has(i.id));
+      const items = [...inSprint, ...carriedBack, ...pinned];
       const title = `Sprint ${n}${info ? ` · ${info.status}` : ` · ${t('board.jira.planning', undefined, 'planlanıyor')}`}`;
       return renderSprintGroup(`sprint:${n}`, title, info?.goal || (pinned.length ? t('board.jira.pinnedGoal', undefined, 'Yöneticinin bu sprinte sabitlediği işler') : ''), info?.status === 'BLOCKED' ? 'border-err/50' : info?.status === 'IN_PROGRESS' ? 'border-warn/60' : 'border-ac/40', items, true, info?.status === 'BLOCKED' ? info?.blocked : null, n);
     });

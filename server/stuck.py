@@ -230,6 +230,38 @@ def history_summary(hub, run: PipelineRun, issue_id: str) -> str:
     return nl.join(lines)
 
 
+def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500) -> str:
+    """Facts the server already knows that decide WHO must fix a failure (the model otherwise only sees the failed output):
+        for every failing test file: which item delivered it (in this run or an earlier one), that item's state, whether it is among THIS delivery's files, and where else it failed;
+        plus how often this item was already fixed / re-scoped and how often the same error signature came back. Costs no tokens; '' when there is nothing to add."""
+    nl = chr(10)
+    lines: List[str] = []
+    mine = {str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in (record.artifacts or [])}
+    runs = [r for r in hub.runs.values() if r.project_id == run.project_id] or [run]
+    for name in sorted(_failed_test_files(record.verification or {})):
+        owners: List[str] = []
+        failed_in: List[str] = []
+        for r in runs:
+            for s in r.steps:
+                if s.issue_id == record.issue_id:
+                    continue
+                if name in {str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in (s.artifacts or [])}:
+                    st = (hub.jira_issues.get(s.issue_id) or {}).get("status")
+                    owners.append(f"{s.issue_id} ({s.kind}, {s.status}, run {r.run_id}, Jira {st})")
+                if isinstance(s.verification, dict) and name in _failed_test_files(s.verification) and s.issue_id not in failed_in:
+                    failed_in.append(s.issue_id)
+        lines.append(tx("- {file}: bu teslimin dosyaları arasında {inmine}; teslim eden: {owners}; başka işlerde de düştü: {failed}",
+                        file=name, inmine=tx("VAR") if name in mine else tx("YOK"), owners="; ".join(dict.fromkeys(owners[-3:])) or tx("bilinmiyor"),
+                        failed=", ".join(failed_in[:6]) or "-"))
+    same = [s for s in run.steps if s.issue_id == record.issue_id]
+    fixes = sum(1 for s in same if s.kind == "fix")
+    rescopes = sum(1 for s in same if s.kind == "rescope")
+    sigs = [s.error_sig for s in same if getattr(s, "error_sig", None)]
+    repeated = max((sigs.count(x) for x in set(sigs)), default=0)
+    lines.append(tx("- Bu işte düzeltme turu: {f}, yeniden kapsamlama: {r}, aynı hata imzasının tekrarı: {n}", f=fixes, r=rescopes, n=repeated))
+    return (nl.join(lines))[:limit]
+
+
 async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: str, detail: str, final: bool = False) -> bool:
     """Adds a model diagnosis step for the stuck work (instead of a question): finds the real cause of the error and proposes the fix itself. True = step added/already exists."""
     from . import pipeline as P
@@ -252,7 +284,11 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
         excerpt = P.failure_excerpt(record.verification or {}, 3000)
     except Exception:  # noqa: BLE001
         excerpt = ""
-    await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "order": record.order,
+    try:
+        evidence = build_evidence(hub, run, record)
+    except Exception:  # noqa: BLE001 - evidence is an aid; a failure here must not block the diagnosis
+        evidence = ""
+    await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "evidence": evidence, "order": record.order,
                                                                    "kind": record.kind, "role": record.role, "run_id": run.run_id,
                                                                    "final": bool(final), "history": history_summary(hub, run, record.issue_id) if final else ""}})
     if final:
@@ -419,7 +455,7 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
     issue = hub.jira_issues.get(issue_id) or {}
     title = str(spec.get("title") or "").strip() or tx("Kök neden düzeltmesi: {title}", title=str(issue.get("title") or issue_id))
     task = {"task_key": "FOLLOWUP-1", "title": f"[FS-SC] {title}"[:160], "role": spec.get("role") or "BACKEND_DEV", "work_type": "BUG", "priority": spec.get("priority") or "P0",
-            "description": str(spec.get("instruction") or "") + chr(10) * 2 + tx("Neden ({id} takıldı): {why}", id=issue_id, why=str(why or "-")[:600]),
+            "description": str(spec.get("instruction") or "") + chr(10) * 2 + tx("Neden ({id} takıldı): {why}", id=issue_id, why=str(why or "-")[:900]),
             "acceptance_criteria": [tx("{id} işinin doğrulaması bu sebeple artık düşmez", id=issue_id)], "ac_refs": [], "story_ref": "", "depends_on": [], "files_hint": []}
     recs = await P._create_task_issues(hub, run, [task], parent_id=issue_id, origin="DIAGNOSIS", issue_type="BUG")
     new_id = recs[0].issue_id if recs else None
@@ -433,6 +469,65 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
     else:
         await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": (note + " " + tx("(aynı iş zaten açık ya da yeni iş açılamadı)"))[:280]})
     return new_id
+
+
+async def file_foreign_failure_task(hub, run: PipelineRun, blocked: StepRecord, owner: StepRecord, files: set, verification: Any) -> Optional[str]:
+    """Verification failed on a test another item broke. Instead of only carrying the blocked item over, FS-SC files a P0 BUG task that fixes that test
+        (role of the item that delivered it), links the blocked item to it and notes the reasons; the normal pipeline then works it (verification, fix rounds, diagnosis).
+        Server-side, no model call. Filed once per blocked item and failing test set; nothing is filed while the owner's own work is still pending in this run."""
+    if any(s.issue_id == owner.issue_id and s.status in ("PENDING", "ACTIVE") for s in run.steps):
+        return None
+    issue = hub.jira_issues.get(blocked.issue_id) or {}
+    names = ", ".join(sorted(files))[:160] or owner.issue_id
+    if names in (issue.get("foreign_tasks_filed") or []):
+        return None
+    detail = failure_detail(verification, "", limit=300)
+    role = owner.role if owner.role in FIX_ROLES else "BACKEND_DEV"
+    spec = {"role": role, "priority": "P0", "title": tx("Düzelt: {owner} işinin kırdığı test(ler) ({files})", owner=owner.issue_id, files=names)[:120],
+            "instruction": tx("Şu test(ler) başarısız ve {blocked} işini engelliyor: {files}. {owner} işinin teslimidir. Testi kök nedeninden yeşile çevir (testi silme/zayıflatma); başka işlerin kodunu bozma.",
+                              blocked=blocked.issue_id, files=names, owner=owner.issue_id)}
+    try:
+        from . import pipeline as P
+        excerpt = P.failure_excerpt(verification or {}, 500)
+    except Exception:  # noqa: BLE001
+        excerpt = ""
+    new_id = await file_followup_task(hub, run, blocked.issue_id, spec, (detail or names) + ((chr(10) + excerpt) if excerpt else ""), tx("başka işin kırığı"))
+    await hub.update_jira_issue(blocked.issue_id, {"foreign_tasks_filed": [*(issue.get("foreign_tasks_filed") or []), names]})
+    return new_id
+
+
+async def quarantine(hub, run: PipelineRun, issue_id: str, count: int, sprint: int) -> None:
+    """The item hit the carry-over limit: it is parked (the planner skips it), the reasons are noted on it and in the learning log, and a NON-blocking question tells the manager.
+        The sprint closes normally and the next one is planned from the rest of the backlog; nothing waits for the answer."""
+    from . import lessons as LS
+    from . import meetings as M
+    issue = hub.jira_issues.get(issue_id) or {}
+    why = history_summary(hub, run, issue_id)
+    await hub.update_jira_issue(issue_id, {"quarantined_in_sprint": sprint, "quarantine_released": False, "audit_action": "QUARANTINED",
+                                           "audit_notes": tx("{n}. taşımadan sonra planlamadan çıkarıldı (karantina); diğer işlerle devam ediliyor.", n=count)})
+    LS.record(hub, run, issue_id, "quarantined", cause="carry_over_limit", diagnosis=why, action="quarantine", count=count, sprint=sprint)
+    title = str(issue.get("title") or issue_id)[:100]
+    await M.open_system_question(
+        hub, category=CATEGORY, raised_by="SCRUM_MASTER", sprint=sprint, blocking=False,
+        text=tx("{issue} «{title}» {n} kez taşındı ve planlamadan çıkarıldı. Diğer işlerle devam ediliyor; bununla ne yapalım?", issue=issue_id, title=title, n=count),
+        options=[{"key": "A", "label": tx("Park halinde kalsın; diğer işlerle devam et (önerilen)")},
+                 {"key": "B", "label": tx("Mimar şimdi yeniden kapsamlasın ve karantinadan çıksın")},
+                 {"key": "C", "label": tx("Karantinayı kaldır: planlayıcı normal seçsin")}],
+        recommended="A", rationale=tx("Aynı işi tekrar denemek sprintleri tüketti. Şimdiye kadar denenenler:") + chr(10) + why,
+        action={"type": "quarantine", "run_id": run.run_id, "issue_id": issue_id, "sprint": sprint})
+
+
+async def apply_quarantine(hub, q: Dict[str, Any]) -> None:
+    """A: stays parked. B: needs re-scoping and leaves quarantine (the architect step is planned at the next sprint start). C: leaves quarantine, planned normally."""
+    act = q.get("action") or {}
+    issue_id = str(act.get("issue_id") or "")
+    key = str(q.get("answer") or "")
+    if issue_id not in hub.jira_issues or key == "A":
+        return
+    fields: Dict[str, Any] = {"quarantine_released": True, "audit_action": "QUARANTINE_RELEASED", "audit_notes": tx("Yönetici karantinayı kaldırdı ({id}).", id=q.get("id"))}
+    if key == "B":
+        fields["needs_rescope"] = True
+    await hub.update_jira_issue(issue_id, fields)
 
 
 async def apply(hub, q: Dict[str, Any]) -> None:

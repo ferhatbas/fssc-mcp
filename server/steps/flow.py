@@ -187,6 +187,8 @@ class DiagnoseHandler(StepHandler):
         if sc.get("final"):
             parts.append(nl + tx("## SON TEŞHİS: bu işte önceki denemeler başarısız oldu. Önce neden başarısız olduklarını açıkla (hangi düzeltme neden işe yaramadı), sonra daha önce denenenden FARKLI çözümler sun.")
                          + nl + str(sc.get("history") or ""))
+        if sc.get("evidence"):
+            parts.append(nl + tx("## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler)") + nl + str(sc["evidence"]))
         if sc.get("excerpt"):
             parts.append(nl + tx("## Başarısız doğrulama çıktısı") + nl + "```" + nl + str(sc["excerpt"]) + nl + "```")
         parts.append(nl + tx("## Mevcut tanım") + nl + str(i.get("description") or "-"))

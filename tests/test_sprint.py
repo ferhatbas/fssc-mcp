@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from server import meetings as M
 from server import sprint as SP
 from server.steps.tasks import normalize_backlog
 
@@ -175,7 +176,7 @@ def test_failed_task_is_carried_over_rescoped_and_committed_in_sprint_2(client, 
 
 def test_carry_over_limit_blocks_sprint(client, hub, monkeypatch):
     monkeypatch.setenv("FSSC_DRY_RUN_FAIL_TASK", "1")
-    _sprint_settings(client, max_tasks=3, carry_over_limit=0)
+    _sprint_settings(client, max_tasks=3, carry_over_limit=0, carry_over_action="block")
     client.post("/api/settings/engine", json={"auto_verify": True, "max_fix_rounds": 0, "verification": {"install": PASS_CMD, "test": PASS_CMD}})
     rid = _upload(client)["intake"]["run_id"]
     done = _wait(client, rid, lambda r: r["is_terminal"], timeout=200)
@@ -183,6 +184,19 @@ def test_carry_over_limit_blocks_sprint(client, hub, monkeypatch):
     s1 = SP.get_sprint(hub, 1)
     assert s1["status"] == "BLOCKED" and s1["blocked"]["reason"] == "CARRY_OVER_LIMIT" and s1["blocked"]["previous_status"] == "IN_REVIEW"
     assert SP.get_sprint(hub, 2) is None   # no new sprint opens after a blocked sprint
+
+
+def test_carry_over_limit_quarantines_by_default_and_the_sprint_closes_normally(client, hub, monkeypatch):
+    monkeypatch.setenv("FSSC_DRY_RUN_FAIL_TASK", "1")
+    _sprint_settings(client, max_tasks=3, carry_over_limit=0)
+    client.post("/api/settings/engine", json={"auto_verify": True, "max_fix_rounds": 0, "verification": {"install": PASS_CMD, "test": PASS_CMD}})
+    rid = _upload(client)["intake"]["run_id"]
+    _wait(client, rid, lambda r: r["is_terminal"] or SP.get_sprint(hub, 1) and SP.get_sprint(hub, 1)["status"] in ("CLOSED", "BLOCKED"), timeout=200)
+    s1 = SP.get_sprint(hub, 1)
+    assert s1["status"] == "CLOSED" and not s1.get("blocked")                       # not stopped: the failing item is parked instead
+    parked = [i for i in hub.jira_issues.values() if i.get("quarantined_in_sprint") == 1]
+    assert parked and all(SP.is_quarantined(hub, i) for i in parked)
+    assert any((q.get("action") or {}).get("type") == "quarantine" and q["blocking"] is False for q in M.all_questions(hub))
 
 
 # ---------------------------------------------------------------------------

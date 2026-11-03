@@ -426,13 +426,14 @@ def _find(hub, qid: str) -> Dict[str, Any]:
 
 
 async def open_system_question(hub, *, category: str, raised_by: str, text: str, options: List[Dict[str, str]], recommended: str, rationale: str,
-                               action: Optional[Dict[str, Any]] = None, sprint: Optional[int] = None, adr: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+                               action: Optional[Dict[str, Any]] = None, sprint: Optional[int] = None, adr: Optional[Dict[str, Any]] = None,
+                               blocking: Optional[bool] = None) -> Optional[Dict[str, Any]]:
     """A question the server opens outside a meeting (e.g. a command outside the allow list, §12 item 1). If an open question exists for the same action no new one is opened."""
     if action and any(q["status"] == "OPEN" and q.get("action") == action for q in store(hub)["questions"]):
         return None
     raised = _now()
     rec = {"id": next_question_id(hub), "sprint": sprint, "meeting_id": None, "category": category, "raised_by": raised_by, "text": text[:400], "options": options,
-           "recommended": recommended, "rationale": rationale, "blocking": category in BLOCKING_CATEGORIES, "raised_at": raised,
+           "recommended": recommended, "rationale": rationale, "blocking": (category in BLOCKING_CATEGORIES) if blocking is None else bool(blocking), "raised_at": raised,
            "deadline": deadline_for(hub, category, raised), "status": "OPEN", "answer": None, "answered_by": None, "answered_at": None,
            "decision_ref": None, "adr_ref": None, "adr_draft": adr, "action": action}
     store(hub)["questions"].append(rec)
@@ -458,6 +459,10 @@ async def _apply_action(hub, q: Dict[str, Any]) -> None:
     if act.get("type") == "shared_blocker":
         from . import stuck
         await stuck.apply_shared_blocker(hub, q)
+        return
+    if act.get("type") == "quarantine":
+        from . import stuck
+        await stuck.apply_quarantine(hub, q)
         return
     if act.get("type") == "instruction_conflict":
         from . import conflict

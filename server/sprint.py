@@ -17,7 +17,8 @@ WORK_TYPES = ("SCAFFOLD", "FEATURE", "DESIGN", "TEST", "E2E_SCENARIO", "DEVOPS",
 DEFAULT_SPRINT: Dict[str, Any] = {"enabled": True, "max_tasks": 8, "commit_approval": "auto", "auto_chain": True,
                                   "carry_over_limit": 2, "max_sprints": 20, "wip_limit": 0,      # wip_limit 0 = warning off (G5)
                                   "test_share_pct": 50, "ac_test_batch": 4, "feature_share_pct": 50,
-                                  "min_tasks": 0, "ui_min_tasks": 2, "no_tests": False}      # min_tasks: floor of the sprint capacity (does not drop below it even if the velocity average falls; 0 = off)      # max share (%) of test work in the sprint capacity; AC grouping size of PO rejection tasks
+                                  "min_tasks": 0, "ui_min_tasks": 2, "no_tests": False,
+                                  "carry_over_action": "quarantine"}      # at carry_over_limit: "quarantine" = park the item, keep going with other work; "block" = stop the sprint (old behaviour)      # min_tasks: floor of the sprint capacity (does not drop below it even if the velocity average falls; 0 = off)      # max share (%) of test work in the sprint capacity; AC grouping size of PO rejection tasks
 COMMIT_MODES = ("manual", "timeout_default", "auto")
 PLAN_BASE = 1000                      # virtual order of the flow steps (plan/close); it is not a Jira item's order
 TASK_ROLES = {"BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA", "ARCHITECT", "DOCUMENTOR"}   # E2E_TESTER and SCM cannot take tasks (A16)
@@ -67,6 +68,8 @@ def sanitize_sprint_settings(raw: Any, fallback: Optional[Dict[str, Any]] = None
     out["no_tests"] = bool(raw.get("no_tests", out.get("no_tests", False)))          # temporary: test writing/test work stops (only existing tests run)
     if raw.get("commit_approval") in COMMIT_MODES:
         out["commit_approval"] = raw["commit_approval"]
+    if raw.get("carry_over_action") in ("quarantine", "block"):
+        out["carry_over_action"] = raw["carry_over_action"]
     num("max_tasks", 1, 50)
     num("carry_over_limit", 0, 10)
     num("max_sprints", 1, 100)
@@ -271,9 +274,17 @@ def is_frozen(hub, issue: Dict[str, Any]) -> bool:
     return bool(n and (get_sprint(hub, n) or {}).get("status") == "CLOSED")
 
 
+def is_quarantined(hub, i: Dict[str, Any]) -> bool:
+    """An item carried over `carry_over_limit` times is parked: the planner does not pick it again (it would eat every sprint) until the manager releases it,
+    pins it to a sprint or brings it forward. Released items (`quarantine_released`) are planned normally again."""
+    if not i.get("quarantined_in_sprint") or i.get("quarantine_released") or i.get("planned_sprint") or i.get("expedite"):
+        return False
+    return True
+
+
 def _eligible(hub, i: Dict[str, Any]) -> bool:
     return (str(i.get("kind", "")).lower() == "task" and i.get("status") == "BACKLOG" and not i.get("sprint")
-            and not i.get("needs_rescope") and not i.get("deleted"))
+            and not i.get("needs_rescope") and not i.get("deleted") and not is_quarantined(hub, i))
 
 
 def candidates(hub, sprint_number: Optional[int] = None) -> List[Dict[str, Any]]:

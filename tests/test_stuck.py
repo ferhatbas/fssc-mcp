@@ -487,3 +487,76 @@ async def test_paused_run_is_not_declared_abandoned_by_the_heartbeat_sweep(hub, 
     assert await api.mcp.sweep_once() == 0 and run.status == "ACTIVE"      # waiting for the manager, not abandoned
     run.paused = False
     assert await api.mcp.sweep_once() == 1 and run.status == "ABANDONED"   # a silent, unpaused client still is
+
+
+async def test_foreign_test_failure_files_a_p0_fix_task_once_and_links_the_blocked_item(hub, tmp_project):
+    import json
+    import os
+    from server import lessons as LS
+    from server import pipeline as P
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    owner = ST.StepRecord(order=84, issue_id="JIRA-84", role="BACKEND_DEV", kind="task", status="DONE", artifacts=["apps/backend/src/realtime/__tests__/orderEvents.test.js"])
+    await hub.update_jira_issue("JIRA-84", {"kind": "task", "title": "Order event emitter", "status": "BACKLOG"})
+    v = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● emitOrderStatusChanged is not a function")
+    run.steps.insert(0, owner)                                                 # delivered earlier (the real case: an earlier run)
+    before = set(hub.jira_issues)
+    new_id = await ST.file_foreign_failure_task(hub, run, rec, owner, ST._failed_test_files(v), v)
+    created = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
+    assert new_id and len(created) == 1 and created[0]["priority"] == "P0" and created[0]["assignee"] == "BACKEND_DEV" and created[0]["issue_type"] == "BUG"
+    assert "orderEvents.test.js" in created[0]["description"] and "JIRA-84" in created[0]["description"] and "emitOrderStatusChanged" in created[0]["description"]
+    assert new_id in hub.jira_issues[rec.issue_id]["depends_on"]
+    assert await ST.file_foreign_failure_task(hub, run, rec, owner, ST._failed_test_files(v), v) is None        # not filed twice
+    pending_owner = ST.StepRecord(order=85, issue_id="JIRA-85", role="BACKEND_DEV", kind="task", status="PENDING")
+    run.steps.append(pending_owner)
+    assert await ST.file_foreign_failure_task(hub, run, rec, pending_owner, {"x.test.js"}, v) is None            # the owner's own work is still pending
+
+
+async def test_evidence_pack_names_the_item_that_delivered_the_broken_test_even_from_an_earlier_run(hub, tmp_project):
+    import types
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    rec.artifacts = ["apps/backend/src/orders/__tests__/qa_regression_create.test.js"]
+    rec.verification = _vf("FAIL src/realtime/__tests__/orderEvents.test.js\n  ● emitOrderStatusChanged is not a function")
+    old_owner = ST.StepRecord(order=84, issue_id="JIRA-84", role="BACKEND_DEV", kind="fix", status="FAILED", artifacts=["apps/backend/src/realtime/__tests__/orderEvents.test.js"])
+    hub.runs["run-old"] = types.SimpleNamespace(run_id="run-old", project_id=run.project_id, steps=[old_owner])
+    await hub.update_jira_issue("JIRA-84", {"status": "BACKLOG"})
+    ev = ST.build_evidence(hub, run, rec)
+    assert "orderEvents.test.js" in ev and "JIRA-84" in ev and "run-old" in ev and "Jira BACKLOG" in ev
+    assert ("YOK" in ev) or ("NO" in ev)                                         # not among this delivery's files
+    assert "düzeltme turu" in ev or "Fix rounds" in ev
+    del hub.runs["run-old"]
+
+
+async def test_quarantine_parks_the_item_asks_without_blocking_and_the_manager_can_release_it(hub, tmp_project):
+    from server import sprint as SP
+    from server import sprint_flow as SPF
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    iid = rec.issue_id
+    await hub.update_jira_issue(iid, {"kind": "task", "status": "BACKLOG", "sprint": None, "needs_rescope": False, "carry_over": {"count": 3}})
+    assert any(i["id"] == iid for i in SP.candidates(hub))                                    # planned normally before the limit
+    await ST.quarantine(hub, run, iid, 3, 4)
+    issue = hub.jira_issues[iid]
+    assert issue["quarantined_in_sprint"] == 4 and SP.is_quarantined(hub, issue)
+    assert not any(i["id"] == iid for i in SP.candidates(hub))                                  # the planner skips it
+    q = next(x for x in M.all_questions(hub) if (x.get("action") or {}).get("type") == "quarantine")
+    assert q["blocking"] is False and q["recommended"] == "A" and [o["key"] for o in q["options"]] == ["A", "B", "C"]
+    issue["needs_rescope"] = True
+    assert iid not in [r.issue_id for r in SPF.rescope_records(hub)]                            # no paid re-scoping every sprint for a parked item
+    await M.answer_question(hub, q["id"], "A")
+    assert SP.is_quarantined(hub, hub.jira_issues[iid])                                         # A keeps it parked
+    q2 = await M.open_system_question(hub, category="TASK_STUCK", raised_by="SCRUM_MASTER", text="again", options=[{"key": "A", "label": "a"}, {"key": "C", "label": "c"}],
+                                      recommended="A", rationale="r", blocking=False, action={"type": "quarantine", "run_id": run.run_id, "issue_id": iid, "sprint": 4, "n": 2})
+    await M.answer_question(hub, q2["id"], "C")
+    assert not SP.is_quarantined(hub, hub.jira_issues[iid]) and hub.jira_issues[iid]["quarantine_released"]
+
+
+def test_pinned_or_expedited_items_are_not_quarantined_and_the_old_block_behaviour_stays_available(hub):
+    from server import sprint as SP
+    base = {"quarantined_in_sprint": 3}
+    assert SP.is_quarantined(hub, dict(base))
+    assert not SP.is_quarantined(hub, {**base, "planned_sprint": 5}) and not SP.is_quarantined(hub, {**base, "expedite": "next_sprint"})
+    assert SP.sanitize_sprint_settings({})["carry_over_action"] == "quarantine"
+    assert SP.sanitize_sprint_settings({"carry_over_action": "block"})["carry_over_action"] == "block"
+    assert SP.sanitize_sprint_settings({"carry_over_action": "uydur"})["carry_over_action"] == "quarantine"

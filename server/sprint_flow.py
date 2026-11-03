@@ -253,7 +253,7 @@ def rescope_records(hub) -> List[StepRecord]:
     """ARCHITECT re-scoping steps for work carried over by FIX_LIMIT / TOKEN_LIMIT (mandatory before commitment)."""
     out = []
     for i in sorted(hub.jira_issues.values(), key=lambda x: int(x.get("order", 0) or 0)):
-        if str(i.get("kind", "")).lower() == "task" and i.get("needs_rescope") and i.get("status") == "BACKLOG":
+        if str(i.get("kind", "")).lower() == "task" and i.get("needs_rescope") and i.get("status") == "BACKLOG" and not SP.is_quarantined(hub, i):
             out.append(StepRecord(order=int(i["order"]), issue_id=i["id"], role="ARCHITECT", kind="rescope",
                                   title=tx("Yeniden kapsamlama: {title}", title=i.get("title", ""))[:140], work_type=i.get("work_type") or ""))
     return out
@@ -517,7 +517,12 @@ async def run_close_step(hub, run: PipelineRun, record: StepRecord) -> "P.StepOu
         await P._create_task_issues(hub, run, P.backlog_for(hub, tasks, 20), parent_id=record.issue_id, origin="RETRO", issue_type="TASK")
     await L.apply_retro_actions(hub, run, sp, project_dir, _create_retro)
 
-    blocked = [x for x in carried if x["count"] >= c["carry_over_limit"]]   # §3.4: the same work was carried over carry_over_limit times → BLOCKED
+    limit_hit = [x for x in carried if x["count"] >= c["carry_over_limit"]]   # §3.4: the same work was carried over carry_over_limit times
+    blocked = limit_hit if c.get("carry_over_action") == "block" else []
+    if limit_hit and not blocked:
+        from . import stuck as ST
+        for x in limit_hit:        # default: park the item and keep delivering other work instead of stopping the whole project
+            await ST.quarantine(hub, run, x["issue_id"], int(x["count"]), n)
     precondition = None
     if Q.strict(hub):
         async def _create(tasks):

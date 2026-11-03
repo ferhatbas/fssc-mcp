@@ -734,6 +734,38 @@ EN = {
         'In the preview the health address of the {svc} service answers',
     'Önizleme ön kontrolü açtı: {detail}':
         'Preview readiness check opened this: {detail}',
+    'Düzelt: {owner} işinin kırdığı test(ler) ({files})':
+        'Fix: test(s) broken by {owner} ({files})',
+    'Şu test(ler) başarısız ve {blocked} işini engelliyor: {files}. {owner} işinin teslimidir. Testi kök nedeninden yeşile çevir (testi silme/zayıflatma); başka işlerin kodunu bozma.':
+        'These test(s) fail and block {blocked}: {files}. They are the delivery of {owner}. Make the test green at its root cause (do not delete or weaken it); do not break other work.',
+    'başka işin kırığı':
+        'a test broken by other work',
+    '- {file}: bu teslimin dosyaları arasında {inmine}; teslim eden: {owners}; başka işlerde de düştü: {failed}':
+        '- {file}: among this delivery\'s files: {inmine}; delivered by: {owners}; also failed in other items: {failed}',
+    'VAR':
+        'YES',
+    'YOK':
+        'NO',
+    'bilinmiyor':
+        'unknown',
+    '- Bu işte düzeltme turu: {f}, yeniden kapsamlama: {r}, aynı hata imzasının tekrarı: {n}':
+        '- Fix rounds on this item: {f}, re-scopes: {r}, repeats of the same error signature: {n}',
+    '## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler)':
+        '## Evidence pack (verified by the server: who delivered the broken test, the item state, earlier attempts)',
+    '{n}. taşımadan sonra planlamadan çıkarıldı (karantina); diğer işlerle devam ediliyor.':
+        'Removed from planning after the {n}th carry-over (quarantine); carrying on with other work.',
+    '{issue} «{title}» {n} kez taşındı ve planlamadan çıkarıldı. Diğer işlerle devam ediliyor; bununla ne yapalım?':
+        '{issue} "{title}" was carried over {n} times and taken out of planning. We carry on with other work; what should we do with it?',
+    'Park halinde kalsın; diğer işlerle devam et (önerilen)':
+        'Keep it parked; carry on with other work (recommended)',
+    'Mimar şimdi yeniden kapsamlasın ve karantinadan çıksın':
+        'Let the architect re-scope it now and leave quarantine',
+    'Karantinayı kaldır: planlayıcı normal seçsin':
+        'Remove the quarantine: let the planner pick it normally',
+    'Aynı işi tekrar denemek sprintleri tüketti. Şimdiye kadar denenenler:':
+        'Trying the same work again used up the sprints. Tried so far:',
+    'Yönetici karantinayı kaldırdı ({id}).':
+        'The manager removed the quarantine ({id}).',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

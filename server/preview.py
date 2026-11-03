@@ -476,7 +476,8 @@ def readiness(pd: str, cfg: Dict[str, Any], docker_used: bool) -> List[Dict[str,
         name, cwd, run = svc["name"], svc.get("cwd") or "", svc.get("run") or ""
         front = bool(_FRONT_HINT.search(name)) and "back" not in name.lower()
         m = _NPM_RUN.match(run)
-        if m and m.group(1) != "start":
+        in_compose = docker_used and int(svc.get("port") or 0) in compose_ports        # compose runs its own command (Dockerfile CMD): the preview `run` is not used
+        if m and m.group(1) != "start" and not in_compose:
             scripts = _package_scripts(pd, cwd)
             if scripts is None or m.group(1) not in scripts:
                 have = ", ".join(sorted(scripts)) if scripts else "-"
