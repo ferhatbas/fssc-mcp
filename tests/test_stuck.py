@@ -789,3 +789,21 @@ async def test_steps_of_deleted_items_are_skipped_without_a_model_call(hub, tmp_
     await P.advance_run(hub, run)
     assert next(s for s in run.steps if s.order == 201).status == "SKIPPED"
     assert run.current_step.order == 202 and run.current_step.status == "PENDING"      # the live item's step is next
+
+
+async def test_an_answer_given_after_the_run_finished_still_files_the_task(hub, tmp_project):
+    """Real run 2026-11-03: Q-52/Q-53 (open a linked P0 bug) were answered after sprint 9's run had finished and nothing happened."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    q = await M.open_system_question(hub, category="TASK_STUCK", raised_by="ARCHITECT", text="t", options=[{"key": "A", "label": "task"}, {"key": "B", "label": "carry"}],
+                                     recommended="A", rationale="r",
+                                     action={"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "reason": "foreign_failure", "diagnosis": "stock contract mismatch",
+                                             "llm_options": {"A": {"kind": "task", "role": "BACKEND_DEV", "priority": "P0", "title": "Fix stock correction contract", "instruction": "Make correctStock honour the reserved floor and raise QUANTITY_BELOW_RESERVED."},
+                                                             "B": {"kind": "carry"}}})
+    run.finish("COMPLETED", reason="test")
+    before = set(hub.jira_issues)
+    await M.answer_question(hub, q["id"], "A")
+    new = [hub.jira_issues[i] for i in set(hub.jira_issues) - before]
+    assert len(new) == 1 and new[0]["priority"] == "P0" and "QUANTITY_BELOW_RESERVED" in new[0]["description"]
+    assert new[0]["id"] in hub.jira_issues[rec.issue_id]["depends_on"]

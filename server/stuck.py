@@ -579,6 +579,16 @@ async def _apply_post_close(hub, q: Dict[str, Any], act: Dict[str, Any], spec: O
     await hub.update_jira_issue(issue_id, {**release, "needs_rescope": True})
 
 
+def _run_for_action(hub, act: Dict[str, Any]) -> Optional[PipelineRun]:
+    """The run a question's action belongs to, or (when that run has finished) the project's live run; None only if neither exists."""
+    run = hub.runs.get(str(act.get("run_id")))
+    if run is not None and not run.is_terminal:
+        return run
+    project = run.project_id if run is not None else hub.active_project_id
+    live = next((r for r in hub.runs.values() if r.project_id == project and not r.is_terminal), None)
+    return live or run
+
+
 async def apply(hub, q: Dict[str, Any]) -> None:
     """TASK_STUCK answer: A / free text → re-scoping (immediately), B → skip, C → stop. After A, B and free text the run is resumed."""
     from . import pipeline as P
@@ -610,8 +620,8 @@ async def apply(hub, q: Dict[str, Any]) -> None:
         elif kind == "fix":
             key, act = "A", {**act, "remedy": spec.get("instruction") or "", "remedy_role": spec.get("role") or ""}
         elif kind == "task":
-            trun = hub.runs.get(str(act.get("run_id")))
-            if trun is not None and not trun.is_terminal:
+            trun = _run_for_action(hub, act)
+            if trun is not None:                       # the question's run may have finished meanwhile: the task still goes to the backlog (real run: Q-52/Q-53 were lost)
                 await file_followup_task(hub, trun, str(act.get("issue_id") or ""), spec, str(act.get("diagnosis") or act.get("detail") or ""), str(q.get("id") or ""))
             key = "B"                                  # this item is carried over; the new task is its prerequisite
     if key == "C":
@@ -620,6 +630,13 @@ async def apply(hub, q: Dict[str, Any]) -> None:
     issue_id = str(act.get("issue_id") or "")
     issue = hub.jira_issues.get(issue_id)
     if run is None or issue is None:
+        return
+    if run.is_terminal and key == "A" and act.get("remedy"):
+        # the run finished before the manager answered: a fix step cannot be added to it, so the chosen fix becomes a backlog task for the next sprint
+        live = _run_for_action(hub, act) or run
+        await file_followup_task(hub, live, issue_id, {"role": str(act.get("remedy_role") or "") or "BACKEND_DEV", "priority": "P0", "instruction": str(act.get("remedy")),
+                                                      "title": tx("Düzeltme: {title}", title=str(issue.get("title") or issue_id))[:120]},
+                                 str(act.get("diagnosis") or act.get("detail") or ""), str(q.get("id") or ""))
         return
     record = _step_of(run, int(act.get("order") or 0), issue_id)
     opt = next((o for o in q.get("options", []) if o["key"] == key), {})

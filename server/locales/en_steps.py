@@ -782,6 +782,8 @@ EN = {
         'Verification failed on a test broken by another item ({other}): {detail}',
     'Teşhis: {diag} → tek öneri ({kind}) soru sorulmadan uygulandı.':
         'Diagnosis: {diag} -> the single proposal ({kind}) was applied without asking.',
+    'Düzeltme: {title}':
+        'Fix: {title}',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':
