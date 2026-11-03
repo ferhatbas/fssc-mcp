@@ -728,4 +728,14 @@ EN = {
         'Instead of raising the limit, a question with options was opened in the Questions section for the stuck work ({id}): once you answer it, the sprint resumes by itself.',
     "(bunun {r} token'ı görünmeyen akıl yürütme)":
         '({r} of these tokens were hidden reasoning)',
+    'toplam süre sınırı doldu':
+        'overall deadline reached',
+    'Model API 200 döndü ama gövde JSON değil (yeniden denenmedi: yanıt ücretlenmiş olabilir).':
+        'The Model API returned 200 but the body is not JSON (not retried: the response may already be billed).',
+    'Model API 200 içinde hata döndürdü: {err}':
+        'The Model API returned an error inside a 200 response: {err}',
+    'Token bütçesi bu çağrıya yetmiyor (kullanılan {used}, bütçe {budget}, gereken en az {need}); model penceresinden bütçeyi artırıp koşuyu sürdürün.':
+        'The token budget does not cover this call (used {used}, budget {budget}, at least {need} needed); raise the budget in the model window and resume the run.',
+    'Çıktı, bütçeye sığdırılan {n} token sınırında kesildi; bütçeyi artırıp koşuyu sürdürün.':
+        'The output was cut at the {n}-token limit that fits the budget; raise the budget and resume the run.',
 }
