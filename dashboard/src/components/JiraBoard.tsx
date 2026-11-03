@@ -1033,7 +1033,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-panel text-ink rounded-xl border border-line overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-[560px] bg-panel text-ink rounded-xl border border-line overflow-hidden">
       {/* Top management bar: title, view tabs, search and a single primary action */}
       <div className="px-4 py-2.5 bg-panel/90 border-b border-line flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -1545,19 +1545,8 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
                                       </div>
                                     </div>
 
-                                    {/* Right-side actions in two rows: approval/plan badges and action links on top, assignee and status below */}
-                                    <div className="flex flex-col items-end gap-1 shrink-0 w-[330px]">
-                                      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 w-full">
-                                      {pendingStepOrder === task.order && (
-                                        <span className="px-2 py-0.5 bg-warnd text-warn border border-warn/50 rounded text-[10px] font-bold animate-pulse flex items-center gap-1">
-                                          <Clock className="w-3 h-3" />
-                                          {t('board.jira.awaitingApproval', undefined, 'Onay Bekliyor')}
-                                        </span>
-                                      )}
-
-                                      
-                                      {renderPlanBadge(task)}
-                                      </div>
+                                    {/* Right-side actions in two rows: action links on top, sprint/approval badges with assignee and status below */}
+                                    <div className="flex flex-col items-end gap-1 shrink-0 w-[440px]">
                                       <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5 w-full min-h-[18px] opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                                       {renderRunControls(task.order)}
 
@@ -1585,7 +1574,14 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
                                       {renderPlanActions(task)}
                                       </span>
-                                      <div className="flex items-center justify-end gap-2 w-full">
+                                      <div className="flex flex-wrap items-center justify-end gap-2 w-full">
+                                        {pendingStepOrder === task.order && (
+                                          <span className="px-2 py-0.5 bg-warnd text-warn border border-warn/50 rounded text-[10px] font-bold animate-pulse flex items-center gap-1">
+                                            <Clock className="w-3 h-3" />
+                                            {t('board.jira.awaitingApproval', undefined, 'Onay Bekliyor')}
+                                          </span>
+                                        )}
+                                        {renderPlanBadge(task)}
                                         {getAssigneeBadge(task.assignee)}
                                         {renderStatusSelect(task)}
                                       </div>

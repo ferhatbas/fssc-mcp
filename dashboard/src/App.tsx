@@ -612,7 +612,7 @@ export function App() {
       <nav id="rail-slot" aria-label={t('board.app.modules', undefined, 'Modüller')} className="w-[68px] shrink-0 bg-[#1B1E27] border-r border-[#262B38] py-3 flex flex-col items-center">
         <div aria-hidden="true" className="w-9 h-9 rounded-[10px] bg-[#3A48CC] text-white flex items-center justify-center font-semibold text-[13px] mb-3 shrink-0">FS</div>
       </nav>
-      <div className="flex-1 min-w-0 p-3 flex flex-col gap-2.5 overflow-hidden">
+      <div className="flex-1 min-w-0 p-3 flex flex-col gap-2.5 overflow-y-auto overflow-x-hidden">
       {/* 1. Top telemetry & system metrics bar (panel card) */}
       <TelemetryMetrics
         isConnected={isConnected}
@@ -907,7 +907,7 @@ export function App() {
       )}
 
       {/* 4. Main workspace */}
-      <div className="flex-1 flex overflow-hidden gap-3.5 min-h-0">
+      <div className="flex-1 flex overflow-hidden gap-3.5 min-h-[560px]">
         {activeView === 'PREVIEW_VIEW' ? (
           <PreviewPanel />
         ) : activeView === 'REPORTS_VIEW' ? (
