@@ -41,4 +41,13 @@ Record the two elapsed times here. Decision rule: if the bind mount is more than
 
 | Date | Bind mount (`/workspaces`) | Container FS (`/tmp`) | Ratio | Decision |
 |---|---|---|---|---|
-| | | | | |
+| 2026-11-03 | 69 s | 11 s | 6.3x | Over the 3x rule: move the workspace root to the WSL2 file system before real runs (`npm install express jest`, first run, Docker Desktop with 10 GB; single sample, not repeated) |
+
+## Verified on 2026-11-03
+- Image builds (`fssc:local`), container `fssc` is healthy, `/api/server/info` answers on `127.0.0.1:8099`.
+- MCP over `docker exec -i fssc python -m server.main --mode stdio`: a host-side `mcp` client initialised and listed 26 tools; `list_runs` worked inside the container.
+- Not verified: Gemini/Antigravity client, Claude Desktop (same command shape, not tried), an actual pipeline dry run in the container.
+
+## Windows and Docker side by side
+The same code runs both ways, but one at a time on port 8099 (or give one of them another `OBSERVER_PORT`).
+They never share state: the Windows server keeps `history/projects_registry.json`, the container has its own registry in the `fssc-data` volume.
