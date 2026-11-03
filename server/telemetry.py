@@ -74,6 +74,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "api_reasoning_effort": "low",      # API driver: reasoning level (minimal|low|medium|high|xhigh; empty = API default). Reasoning takes room from the output budget and is billed
     "api_token_budget": 600000,         # API driver: total token cap per run (0 = unlimited); the run pauses when it fills
     "api_model": "",                    # empty: the model chosen in the dashboard if the project provider is Meta, otherwise muse-spark-1.3
+    "full_verify_every": 0,             # 0 = task/fix steps are verified on their changed files only; N = the full suite every N-th task step
     "api_reject_context_chars": 6000,   # API driver: after a rejected delivery the previous output is fed back clipped to this many chars (0 = whole output, the old behaviour)
     "api_allowed_hosts": "",            # API driver: comma-separated hosts the base URL may point to (empty = any https host, the old behaviour)
     "api_reasoning_by_role": {},        # API driver: {"DOCUMENTOR": "minimal"} overrides api_reasoning_effort per agent role (empty = global level for every role)
@@ -2750,6 +2751,11 @@ class TelemetryHub:
             elif key == "api_reject_context_chars":
                 try:
                     merged[key] = max(0, min(int(value), 200_000))
+                except (TypeError, ValueError):
+                    pass
+            elif key == "full_verify_every":
+                try:
+                    merged[key] = max(0, min(int(value), 50))
                 except (TypeError, ValueError):
                     pass
             elif key == "api_reasoning_by_role" and isinstance(value, dict):

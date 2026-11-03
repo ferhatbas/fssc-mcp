@@ -1308,25 +1308,31 @@ def _fix_count(run: PipelineRun, issue_id: str, sprint: Optional[int] = None) ->
     return sum(1 for s in run.steps if s.issue_id == issue_id and s.kind == "fix" and s.sprint == sprint)
 
 
-FULL_VERIFY_EVERY = 5      # in incremental verification, a full suite every this many steps (regression net)
+FULL_VERIFY_EVERY = 0      # default: a task/fix step is verified on its changed files only; `full_verify_every` = N runs the full suite every N-th step (0 = never)
 
 
 def use_incremental_verify(hub, run: PipelineRun, record: StepRecord, written: List[str]) -> bool:
-    """Should incremental verification (tests of only the changed files) be used? Phase steps, the first verification and every 5th step run the full suite."""
-    if str(hub.get_settings().get("verify_scope", "incremental")) != "incremental":
+    """Should incremental verification (tests of only the changed files) be used? Task/fix steps: yes (owner rule 2026-11-03: test the change, not the whole suite);
+    phase steps (the QA gate) run the full suite; `full_verify_every` = N adds a full run every N-th task step. The old "first verification is the full baseline" gate
+    is gone: in a project whose suite is red it made every delivery fail on someone else's test."""
+    settings = hub.get_settings()
+    if str(settings.get("verify_scope", "incremental")) != "incremental":
         return False
     if record.kind not in ("task", "fix") or not written:
         return False
-    prior = [s for s in run.steps if s is not record and s.verification and (s.verification or {}).get("status") == "PASSED"]
-    if not prior:
-        return False                                                       # let the first passing verification be the full suite (baseline)
+    try:
+        every = int(settings.get("full_verify_every", FULL_VERIFY_EVERY) or 0)
+    except (TypeError, ValueError):
+        every = FULL_VERIFY_EVERY
+    if every <= 0:
+        return True
     streak = 0
-    for s in reversed(prior):
+    for s in reversed([s for s in run.steps if s is not record and s.verification]):
         if (s.verification or {}).get("scope") == "incremental":
             streak += 1
         else:
             break
-    return streak < FULL_VERIFY_EVERY - 1
+    return streak < every - 1
 
 
 async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext,

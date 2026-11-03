@@ -86,11 +86,14 @@ async def test_full_suite_policy(hub):
     run = PipelineRun(project_id=hub.active_project_id)
     cur = _rec(20)
     run.steps = [cur]
-    assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is False          # first verification: the baseline is full
+    assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is True           # owner rule: test the change, even without a green baseline
+    run.steps = [_rec(10, scope="full")] + [_rec(11 + k, scope="incremental") for k in range(4)] + [cur]
+    assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is True           # no periodic full suite by default
+    await hub.update_settings({"full_verify_every": 5})
+    assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is False         # opted in: after 4 incremental ones the 5th step is full
     run.steps = [_rec(10, scope="full"), cur]
     assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is True
-    run.steps = [_rec(10, scope="full")] + [_rec(11 + k, scope="incremental") for k in range(4)] + [cur]
-    assert P.use_incremental_verify(hub, run, cur, ["a.spec.ts"]) is False         # after 4 incremental ones the 5th step is full
+    await hub.update_settings({"full_verify_every": 0})
     phase = _rec(6, kind="phase")
     run.steps = [_rec(10, scope="full"), phase]
     assert P.use_incremental_verify(hub, run, phase, ["a.spec.ts"]) is False       # a phase step is always full
