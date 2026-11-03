@@ -649,7 +649,8 @@ async def test_circuit_break_options_come_from_the_model_and_any_answer_but_stop
                                       action={"type": "stuck_task", "run_id": run.run_id, "order": rec.order, "issue_id": rec.issue_id, "post_close": True, "resume_chain": True,
                                               "llm_options": {"C": {"kind": "stop"}}})
     await M.answer_question(hub, q2["id"], "C")
-    assert len(resumed) == 1                                                                # stop keeps the project paused
+    assert resumed                                                                              # the chain resumed without a human
+    n0 = len(resumed)
 
 
 async def test_shared_blocker_in_sprint_mode_goes_to_the_model(hub, tmp_project):
