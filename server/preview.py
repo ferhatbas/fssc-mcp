@@ -596,13 +596,85 @@ def _read_tail(path: str, limit: int) -> str:
         return ""
 
 
+_BUILD_STEP = re.compile(r"^#(\d+) \[([\w.\-]+?)(?: [\w\-]+)? \d+/\d+\]")
+
+
+def _same_service(a: str, b: str) -> bool:
+    """`web` and `mcp_test_todo-web` name the same compose service (BuildKit prints the short name in some lines, the full name in others)."""
+    if not a or not b:
+        return False
+    return a == b or a.endswith("-" + b) or a.endswith("_" + b) or b.endswith("-" + a) or b.endswith("_" + a)
+
+
+def service_build_log(output: str, compose_service: str, failing: List[str]) -> str:
+    """The part of ONE `docker compose build` output that belongs to one service. BuildKit prints `#12 [web build 3/6] RUN ...` and then `#12 ...` lines for that step; the lines
+    without a step number are the error block, which belongs to the service that failed (`target web: ...`) and is shown only there (owner 2026-11-04: both services
+    showed the same, whole output)."""
+    step_owner: Dict[str, str] = {}
+    out: List[str] = []
+    for ln in str(output or "").splitlines():
+        m = _BUILD_STEP.match(ln)
+        if m:
+            step_owner[m.group(1)] = m.group(2)
+        mine = False
+        sm = re.match(r"^#(\d+) ", ln)
+        if sm:
+            mine = _same_service(step_owner.get(sm.group(1), ""), compose_service)
+        elif any(_same_service(f, compose_service) for f in failing):
+            mine = True                      # the error block: Dockerfile excerpt, `target web: failed to solve ...`
+        if mine:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _compose_service_for(names: List[str], preview_name: str) -> str:
+    """The compose service that belongs to a preview service (`mcp_test_todo-web` for `web`)."""
+    return next((n for n in names if n == preview_name or n.endswith("-" + preview_name) or n.endswith("_" + preview_name)), "") or next((n for n in names if preview_name in n), "")
+
+
+def _docker_logs(pd: str, compose_rel: str, service: str, tail: int = 120) -> str:
+    """`docker compose logs` of one service (empty when the container does not exist or docker cannot be reached)."""
+    import subprocess
+    try:
+        r = subprocess.run(["docker", "compose", "-f", compose_rel, "logs", "--no-color", "--tail", str(tail), service], cwd=pd, capture_output=True, text=True, timeout=10, **hidden())
+        return (r.stdout or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _docker_services(pd: str, compose_rel: str) -> List[str]:
+    import subprocess
+    try:
+        r = subprocess.run(["docker", "compose", "-f", compose_rel, "config", "--services"], cwd=pd, capture_output=True, text=True, timeout=10, **hidden())
+        return [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def logs(hub, name: str, limit: int = 6000) -> str:
-    """Terminal-like view of a service: the console (install/build steps, as they ran) followed by the application's own output."""
+    """Terminal-like view of a service: the console (install/build steps, as they ran) followed by the application's own output.
+    Docker mode: the build output that belongs to THIS service and the logs of its own container (the services of one compose project no longer show the same text)."""
     pd, mgr = project_dir(hub), _mgr(hub)
     slug = _slug(name, "svc")
     parts = []
-    if mgr.docker_up or _read_tail(_console_path(pd, "compose"), 1) and slug not in mgr.apps and not _read_tail(_console_path(pd, slug), 1):
-        parts.append(_read_tail(_console_path(pd, "compose"), limit))
+    compose = _compose_file(pd)
+    if compose and (mgr.docker_up or _read_tail(_console_path(pd, "compose"), 1)) and slug not in mgr.apps and not _read_tail(_console_path(pd, slug), 1):
+        rel = os.path.relpath(compose, pd).replace("\\", "/")
+        names = _docker_services(pd, rel)
+        mine = _compose_service_for(names, name)
+        shared = _read_tail(_console_path(pd, "compose"), 80000)
+        failing = list(dict.fromkeys(_COMPOSE_TARGET.findall(shared)))
+        if mine:
+            built = service_build_log(shared, mine, failing)
+            if built:
+                parts.append("---- docker build: " + mine + " ----\n" + built)
+            run_log = _docker_logs(pd, rel, mine) if mgr.docker_up else ""
+            if run_log:
+                parts.append("---- container log: " + mine + " ----\n" + run_log)
+            if not parts and failing and not any(_same_service(f, mine) for f in failing):
+                parts.append(tx("Başlatılmadı: docker compose {svc} servisinin imajını derleyemediği için hiçbir servis başlamadı (bu servisin kendi hatası yok).", svc=", ".join(failing)))
+        if not parts:
+            parts.append("---- docker compose (shared output) ----\n" + _read_tail(_console_path(pd, "compose"), limit))
     else:
         parts.append(_read_tail(_console_path(pd, slug), limit))
         app_out = mgr.apps[name].tail(limit) if name in mgr.apps else _read_tail(os.path.join(_log_dir(pd, slug), "app_run.log"), limit)

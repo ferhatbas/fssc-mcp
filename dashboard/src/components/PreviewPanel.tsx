@@ -17,35 +17,45 @@ const STATE_CLS: Record<string, string> = {
   failed: 'bg-errd text-err border-err/40', unhealthy: 'bg-errd text-err border-err/40', stopped: 'bg-sunk text-ink3 border-line',
 };
 
+/** The console of one service (polls its own log, follows the newest line like a terminal). Several of them can be open at once. */
+const ServiceLog: React.FC<{ name: string }> = ({ name }) => {
+  const { t } = useI18n();
+  const [text, setText] = useState('');
+  const ref = useRef<HTMLPreElement | null>(null);
+  useEffect(() => {
+    const get = () => fetch(api(`/api/preview-logs/${encodeURIComponent(name)}`)).then(r => r.json()).then(j => setText(j.log || '')).catch(() => undefined);
+    get();
+    const iv = setInterval(get, 1500);
+    return () => clearInterval(iv);
+  }, [name]);
+  useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [text]);
+  return <pre ref={ref} className="text-[11px] font-mono bg-ink text-bg rounded-lg p-3 h-72 overflow-auto whitespace-pre-wrap" aria-label={`${t('pv.console', undefined, 'Konsol')} ${name}`}>{text || t('pv.noLog', undefined, 'Henüz günlük yok.')}</pre>;
+};
+
 /** Preview environment: lets the manager try the app developed so far by hand (Start / Stop / Rebuild, addresses, status, log). */
 export const PreviewPanel: React.FC = () => {
   const { t } = useI18n();
   const [st, setSt] = useState<PvStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const [logName, setLogName] = useState<string | null>(null);
-  const [logText, setLogText] = useState('');
+  const [openLogs, setOpenLogs] = useState<string[]>([]);          // several service logs can be open at the same time
+  const autoOpened = useRef<Set<string>>(new Set());
   const [portEdits, setPortEdits] = useState<Record<string, string>>({});
   const [innerName, setInnerName] = useState<string | null>(null);
-  const logRef = useRef<HTMLPreElement | null>(null);
 
   const load = useCallback(async () => {
     try { setSt(await fetch(api('/api/preview')).then(r => r.json())); } catch { /* waits if there is no server */ }
   }, []);
   useEffect(() => { load(); const iv = setInterval(load, 3000); return () => clearInterval(iv); }, [load]);
+  // open the log of every service that is building/starting (once; closing it by hand keeps it closed)
   useEffect(() => {
-    if (!logName) return undefined;
-    const get = () => fetch(api(`/api/preview-logs/${encodeURIComponent(logName)}`)).then(r => r.json()).then(j => setLogText(j.log || '')).catch(() => undefined);
-    get();
-    const iv = setInterval(get, 1500);
-    return () => clearInterval(iv);
-  }, [logName]);
-  // follow the console like a terminal: auto-scroll to the newest line, and open the log of a service that is building/starting
-  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [logText]);
-  useEffect(() => {
-    const busyOne = st?.services.find(s => s.state === 'building' || s.state === 'starting');
-    if (busyOne && !logName) setLogName(busyOne.name);
-  }, [st, logName]);
+    const busy = (st?.services || []).filter(s => (s.state === 'building' || s.state === 'starting') && !autoOpened.current.has(s.name)).map(s => s.name);
+    if (busy.length) {
+      busy.forEach(n => autoOpened.current.add(n));
+      setOpenLogs(prev => Array.from(new Set([...prev, ...busy])));
+    }
+  }, [st]);
+  const toggleLog = (name: string) => setOpenLogs(prev => (prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]));
 
   const act = async (action: string, body: Record<string, unknown> = {}) => {
     setBusy(true); setMsg('');
@@ -132,7 +142,7 @@ export const PreviewPanel: React.FC = () => {
             <div className="flex items-center gap-3 text-xs">
               {s.state === 'running' && <button onClick={() => setInnerName(innerName === s.name ? null : s.name)} className="text-ac flex items-center gap-1 hover:underline"><PanelTop className="w-3 h-3" />{innerName === s.name ? t('pv.innerHide', undefined, 'İç önizlemeyi kapat') : t('pv.inner', undefined, 'İç önizleme')}</button>}
               {s.state === 'running' && <a href={s.url} target="_blank" rel="noreferrer" className="text-ac flex items-center gap-1 hover:underline"><ExternalLink className="w-3 h-3" />{t('pv.newWindow', undefined, 'Yeni pencere')} · {s.url}</a>}
-              <button onClick={() => setLogName(logName === s.name ? null : s.name)} className="text-ink2 hover:text-ink flex items-center gap-1"><FileText className="w-3 h-3" />{t('pv.logs', undefined, 'Günlük')}</button>
+              <button onClick={() => toggleLog(s.name)} aria-pressed={openLogs.includes(s.name)} className={`flex items-center gap-1 ${openLogs.includes(s.name) ? 'text-ink font-semibold' : 'text-ink2 hover:text-ink'}`}><FileText className="w-3 h-3" />{t('pv.logs', undefined, 'Günlük')}</button>
             </div>
           </div>
           {s.state === 'running' && s.ui && (s.ui.html
@@ -140,7 +150,7 @@ export const PreviewPanel: React.FC = () => {
             : <div className="text-[11px] text-warn">{t('pv.uiNone', { code: s.ui.status, type: s.ui.content_type || '-' }, `Kökte web arayüzü yok: yalnızca API/JSON yanıtı (HTTP ${s.ui.status}, ${s.ui.content_type || '-'}). Bu servis bir arayüz değil.`)}</div>)}
           {s.error && <div className="text-xs text-err font-mono whitespace-pre-wrap">{s.error}</div>}
           {innerName === s.name && s.state === 'running' && <iframe title={`${s.name}-inner`} src={s.url} className="w-full h-[480px] bg-white border border-line rounded-lg" />}
-          {logName === s.name && <pre ref={logRef} className="text-[11px] font-mono bg-ink text-bg rounded-lg p-3 h-72 overflow-auto whitespace-pre-wrap" aria-label={t('pv.console', undefined, 'Konsol')}>{logText || t('pv.noLog', undefined, 'Henüz günlük yok.')}</pre>}
+          {openLogs.includes(s.name) && <ServiceLog name={s.name} />}
         </div>
       ))}
 
