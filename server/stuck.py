@@ -360,7 +360,12 @@ async def schedule_diagnosis(hub, run: PipelineRun, record: StepRecord, reason: 
         evidence = build_evidence(hub, run, record)
     except Exception:  # noqa: BLE001 - evidence is an aid; a failure here must not block the diagnosis
         evidence = ""
-    await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "evidence": evidence, "nonblocking": bool(nonblocking), "order": record.order,
+    try:
+        from . import failing_sources as FS
+        sources = FS.sources_md(record.verification or {}, P.project_dir_for(hub, run), tx("## Düşen testin ve yüklediği kodun içeriği"))
+    except Exception:  # noqa: BLE001
+        sources = ""
+    await hub.update_jira_issue(record.issue_id, {"stuck_context": {"reason": reason, "detail": str(detail or "")[:400], "excerpt": excerpt, "evidence": evidence, "sources": sources, "nonblocking": bool(nonblocking), "order": record.order,
                                                                    "verification": {"results": [{"status": "FAILED", "output": chr(10).join("FAIL " + f for f in sorted(_failed_test_files(record.verification or {})))}]},
                                                                    "kind": record.kind, "role": record.role, "run_id": run.run_id,
                                                                    "final": bool(final), "history": history_summary(hub, run, record.issue_id) if final else ""}})

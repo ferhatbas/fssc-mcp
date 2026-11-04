@@ -816,6 +816,10 @@ EN = {
         '- {file} is already fixed: {ids} (DONE); open no new task for this test, if it still fails the cause is different',
     'Bu test için bu koşuda zaten {n} takip görevi denendi; yenisi açılmadı (zincir koruması).':
         'Already {n} follow-up task(s) tried for this test in this run; no new one was opened (chain guard).',
+    '## Düşen testin ve yüklediği kodun içeriği':
+        '## Source of the failing test and of the code it loads',
+    'Önce testin ne beklediğini oku, sonra kodun gerçekte ne yaptığını: farkı tarif et ve düzeltmeyi bu iki dosyaya göre yaz.':
+        'First read what the test expects, then what the code really does: describe the difference and write the fix against these two files.',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

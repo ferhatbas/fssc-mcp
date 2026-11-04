@@ -192,6 +192,8 @@ class DiagnoseHandler(StepHandler):
             parts.append(nl + tx("## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler)") + nl + str(sc["evidence"]))
         if sc.get("excerpt"):
             parts.append(nl + tx("## Başarısız doğrulama çıktısı") + nl + "```" + nl + str(sc["excerpt"]) + nl + "```")
+        if sc.get("sources"):
+            parts.append(nl + str(sc["sources"]) + nl + tx("Önce testin ne beklediğini oku, sonra kodun gerçekte ne yaptığını: farkı tarif et ve düzeltmeyi bu iki dosyaya göre yaz."))
         parts.append(nl + tx("## Mevcut tanım") + nl + str(i.get("description") or "-"))
         if i.get("acceptance_criteria"):
             parts.append(nl + tx("## Kabul kriterleri") + nl + nl.join(f"- {c}" for c in i["acceptance_criteria"]))

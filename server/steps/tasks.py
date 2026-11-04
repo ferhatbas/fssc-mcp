@@ -149,6 +149,11 @@ class TaskHandler(StepHandler):
                     if a not in hint:
                         hint.append(a)
         if self.kind == "fix":
+            # The failing tests and the code they load come FIRST: the model must read what it is asked to satisfy (jest prints paths relative to the `cd` folder, so a plain
+            # substring match against the project tree below misses them)
+            from ..failing_sources import sources_for
+            first = sources_for(getattr(ctx, "verification", None), ctx.project_dir)
+            hint = [*first, *[h for h in hint if h not in first]]
             # Project files named in the failed output (like source files in a traceback)
             from ..verify import failure_excerpt
             excerpt = failure_excerpt(getattr(ctx, "verification", None), limit=12000, project_dir=ctx.project_dir)
