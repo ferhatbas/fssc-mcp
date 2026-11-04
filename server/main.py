@@ -3545,12 +3545,16 @@ async def run_unified_server(mode: str = "all"):
     elif mode == "stdio":
         global _PROXY_BASE_URL
         server_task = None
-        if not port_busy and os.environ.get("FSSC_EMBEDDED_HUB") != "1":
+        no_autostart = os.environ.get("FSSC_NO_AUTOSTART") == "1"      # owner choice: the MCP client never starts the FS-SC server; the owner starts it (scripts/fssc.ps1 start)
+        if not port_busy and os.environ.get("FSSC_EMBEDDED_HUB") != "1" and not no_autostart:
             # No web server: do not host the hub inside this Claude session (the run drops when the session closes); start an independent server and bridge to it.
             # If that fails (or FSSC_EMBEDDED_HUB=1), the old embedded mode is used.
             if await asyncio.to_thread(_spawn_detached_web_server):
                 port_busy = True
                 print(f"[*] MCP stdio: bağımsız web sunucusu başlatıldı (günlük: history/server.log)", file=sys.stderr)
+        if not port_busy and no_autostart:
+            port_busy = True                                             # proxy mode without a server: tool calls fail with a connection error until the owner starts it
+            print("[*] MCP stdio: FSSC_NO_AUTOSTART=1, sunucu başlatılmadı; scripts/fssc.ps1 start ile siz başlatın", file=sys.stderr)
         if port_busy:
             # The dashboard runs in another process: bridge the tool calls there (single hub)
             _SERVER_MODE = "stdio-proxy"
