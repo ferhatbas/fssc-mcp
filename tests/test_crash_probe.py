@@ -102,3 +102,54 @@ async def test_a_crashed_verification_carries_the_probe_result_into_the_step(cli
     assert crash["kind"] == "out_of_memory" and CP.culprit_files(crash) == ["src/__tests__/leaky.test.js"]
     rec = hub.runs[run["run_id"]].steps[0]
     assert any(a.get("action") == "TEST_RUN_CRASHED" for a in (hub.jira_issues[rec.issue_id].get("audit_trail") or []))
+
+
+async def test_a_fix_that_cures_a_crash_leaves_a_lesson_a_commit_body_and_an_audit_note(client, hub, tmp_project, monkeypatch):
+    """The fix of a crashed test run is written down: learning log (shown to later prompts), commit message body, audit trail (owner 2026-11-04, JIRA-120)."""
+    import json
+    import os
+    from test_g3_driver_resilience import CLIENT, _env
+    from server import lessons as LS
+    from server import pipeline as P
+    from server import scm as SCM
+
+    state = {"n": 0}
+
+    async def verify(*args, **kwargs):
+        state["n"] += 1
+        if state["n"] == 1:
+            return {"status": "FAILED", "failed_step": "test", "summary": "test failed", "ran_install": False, "tests": None, "failed_tests": [], "isolation": "host",
+                    "results": [{"name": "test", "status": "FAILED", "exit_code": 134, "cmd": CMD, "output": OOM, "duration_ms": 1}]}
+        return {"status": "PASSED", "failed_step": None, "summary": "ok", "ran_install": False, "tests": None, "failed_tests": [], "isolation": "host",
+                "results": [{"name": "test", "status": "PASSED", "exit_code": 0, "cmd": "x", "output": "", "duration_ms": 1}]}
+
+    async def fake_probe(project_dir, verification, run_command, env):
+        return [{"file": "src/__tests__/leaky.test.js", "status": "CRASHED", "seconds": 3.0, "line": "heap out of memory"}]
+    messages = []
+
+    async def fake_commit(project_dir, message):
+        messages.append(message)
+        return {"status": "COMMITTED", "hash": "abc1234", "branch": "main", "created_repo": False}
+    monkeypatch.setattr(P, "run_verification", verify)
+    monkeypatch.setattr(CP, "probe", fake_probe)
+    monkeypatch.setattr(SCM, "commit_all", fake_commit)
+    hub.step_by_step_mode = False
+    await hub.update_settings({"approval_mode": "auto", "auto_verify": True, "auto_commit": True, "verification": {"test": "echo ok"}})
+    run = client.post("/api/runs", json={"steps": [3], "engine": "mcp_client", "client": CLIENT}).json()["run"]
+    client.post(f"/api/runs/{run['run_id']}/next-step", json={"client": CLIENT})
+    client.post(f"/api/runs/{run['run_id']}/steps/3/result",
+                json={"result_json": _env("BACKEND_DEV", "QA", "SUBMIT_CODE", [{"path": "src/a.py", "content": "x = 1\n"}]), "client": CLIENT})
+    nxt = client.post(f"/api/runs/{run['run_id']}/next-step", json={"client": CLIENT}).json()
+    assert nxt["status"] == "STEP"
+    env = json.loads(_env("BACKEND_DEV", "QA", "SUBMIT_FIX", [{"path": "src/a.py", "content": "x = 2\n"}]).replace("```json", "").replace("```", "").strip())
+    env["payload"]["root_cause"] = "custom thenable orders recursed on await and exhausted the heap"
+    env["payload"]["summary"] = "Fixed heap exhaustion caused by custom thenable orders"
+    res = client.post(f"/api/runs/{run['run_id']}/steps/{nxt['order']}/result", json={"result_json": "```json\n" + json.dumps(env) + "\n```", "client": CLIENT}).json()
+    assert res["verification"]["status"] == "PASSED", res
+    fix_msg = messages[-1]
+    assert fix_msg.startswith("fix(") and "Root cause: custom thenable orders recursed on await" in fix_msg and "out_of_memory" in fix_msg and "leaky.test.js" in fix_msg
+    r = hub.runs[run["run_id"]]
+    rows = LS.recent(hub, r, 5, events=("crash_fixed",))
+    assert rows and rows[-1]["crash"] == "out_of_memory" and "leaky.test.js" in rows[-1]["culprits"] and "thenable" in rows[-1]["root_cause"] and rows[-1]["commit"] == "abc1234"
+    assert "thenable" in LS.crash_section(hub, r) and "thenable" in LS.prompt_section(hub, r)               # later prompts see it
+    assert any(a.get("action") == "CRASH_FIXED" for a in (hub.jira_issues[r.steps[0].issue_id].get("audit_trail") or []))

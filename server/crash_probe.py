@@ -97,6 +97,15 @@ async def probe(project_dir: str, verification: Dict[str, Any], run_command, env
     return out
 
 
+def crash_history(run: Any, record: Any) -> Optional[Dict[str, Any]]:
+    """The crash fact of this item's latest earlier step in the run (the crash that the current, passing delivery fixed), else None."""
+    for s in reversed([x for x in getattr(run, "steps", []) if x is not record and getattr(x, "issue_id", None) == getattr(record, "issue_id", None)]):
+        v = getattr(s, "verification", None)
+        if isinstance(v, dict) and v.get("crash"):
+            return v["crash"]
+    return None
+
+
 def culprit_files(crash: Optional[Dict[str, Any]]) -> List[str]:
     return [p["file"] for p in (crash or {}).get("probe") or [] if p.get("status") in ("CRASHED", "TIMEOUT")]
 

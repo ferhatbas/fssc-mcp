@@ -74,8 +74,19 @@ def recent(hub, run, limit: int = 3, events: tuple = ("diagnosed", "answered")) 
 def prompt_section(hub, run, limit: int = 3) -> str:
     """Short list of earlier stuck cases for the diagnosis prompt ('' when there are none)."""
     rows = recent(hub, run, limit)
+    nl = chr(10)
+    out = ""
+    if rows:
+        lines = [f"- {r.get('issue')}: {r.get('cause') or '-'} | {str(r.get('diagnosis') or r.get('manager_text') or '')[:200]} | {r.get('action') or r.get('answer') or ''}" for r in rows]
+        out = nl + tx("## Bu projede daha önce takılanlar (aynı çıkmaz sokağı önerme)") + nl + nl.join(lines)
+    return out + crash_section(hub, run, limit)
+
+
+def crash_section(hub, run, limit: int = 3) -> str:
+    """Earlier crashed test runs that were fixed here: what crashed, where the cause was, how it was fixed (shown to diagnosis and fix prompts)."""
+    rows = recent(hub, run, limit, events=("crash_fixed",))
     if not rows:
         return ""
     nl = chr(10)
-    lines = [f"- {r.get('issue')}: {r.get('cause') or '-'} | {str(r.get('diagnosis') or r.get('manager_text') or '')[:200]} | {r.get('action') or r.get('answer') or ''}" for r in rows]
-    return nl + tx("## Bu projede daha önce takılanlar (aynı çıkmaz sokağı önerme)") + nl + nl.join(lines)
+    lines = [f"- {r.get('issue')}: {r.get('crash')} ({r.get('culprits')}) | {str(r.get('root_cause') or '')[:220]} | {r.get('commit') or ''}" for r in rows]
+    return nl + tx("## Bu projede daha önce çözülen test çökmeleri (benzer belirti görürsen aynı nedeni ara)") + nl + nl.join(lines)

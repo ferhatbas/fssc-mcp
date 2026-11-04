@@ -762,6 +762,8 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
         result.extra["token_limit"] = True
 
     record.artifacts = [a["path"] for a in result.artifacts]
+    if record.kind in ("task", "fix") and isinstance(payload.get("root_cause"), str):
+        record.root_cause = " ".join(payload["root_cause"].split())[:400]
 
     # --- Server-side verification (syntax → install → lint → build → test) and the fix loop ---
     inserted = 0
@@ -799,6 +801,17 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     if (handler.commit_after and settings.get("auto_commit", True) and written
             and (verification is None or verification.get("status") != "FAILED")):
         await commit_step(hub, run, record, handler, ctx)
+
+    # --- Learning log: a crash that this delivery fixed (the next diagnosis and fix prompts show it, so the same dead end is recognised) ---
+    if verification is not None and verification.get("status") == "PASSED" and record.kind in ("task", "fix"):
+        from . import crash_probe as CP
+        from . import lessons as LS
+        prior = CP.crash_history(run, record)
+        if prior:
+            culprits = ", ".join(CP.culprit_files(prior)) or "-"
+            LS.record(hub, run, record.issue_id, "crash_fixed", crash=prior.get("kind"), signal=prior.get("line"), culprits=culprits,
+                      root_cause=record.root_cause or str(payload.get("summary") or result.summary), fix=str(payload.get("summary") or result.summary), commit=record.commit, round=record.fix_round)
+            await hub.record_task_audit(record.issue_id, "SYSTEM", "CRASH_FIXED", notes=(f"{prior.get('kind')} in {culprits}: " + (record.root_cause or str(payload.get("summary") or "")))[:280])
 
     # --- Design delivery completeness check: the files are inspected (viewport/responsiveness, state sections, endpoint coverage, flow map); if anything is missing a fix round is opened ---
     concepts_turn = DC.count_wanted(hub, ctx.issue) > 0 and record.kind == "task"
@@ -1556,7 +1569,14 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
 
 async def commit_step(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext) -> Optional[str]:
     """SCM agent: commits the delivery to git; writes the result to the record, the audit trail and the dashboard."""
-    message = SCM.commit_message(record.kind, record.issue_id, ctx.title, record.fix_round)
+    from . import crash_probe as CP
+    body: List[str] = []
+    if record.kind in ("task", "fix") and record.root_cause:
+        body.append(f"Root cause: {record.root_cause}")
+    prior = CP.crash_history(run, record) if record.kind in ("task", "fix") else None
+    if prior:
+        body.append(f"Fixes a crashed test run ({prior.get('kind')}): {', '.join(CP.culprit_files(prior)) or 'culprit not isolated'}.")
+    message = SCM.commit_message(record.kind, record.issue_id, ctx.title, record.fix_round, body="\n".join(body))
     res = await SCM.commit_all(ctx.project_dir, message)
     record.commit_status = res["status"]
     record.commit_note = str(res.get("reason") or "")[:300]

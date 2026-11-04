@@ -56,6 +56,7 @@ class StepRecord:
     dod: Optional[List[Dict[str, Any]]] = None   # strict DoD conditions (autonomy.strict_dod)
     error_sig: str = ""              # error signature of the failed verification (loop breaker)
     commit_note: str = ""            # reason if the commit was stopped/skipped (e.g. secret finding)
+    root_cause: str = ""             # the root cause the developer named in a task/fix delivery (goes into the commit message and the learning log)
     context_asks: int = 0            # how many times the developer asked for more context in this step (answered, not counted as a rejected attempt; hard cap 2)
     context: List[Dict[str, Any]] = field(default_factory=list)   # what the model was shown: [{path, size, shown, cut}] (server/context_audit.py)
 

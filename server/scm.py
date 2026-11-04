@@ -274,9 +274,10 @@ def commits_by_issue(project_dir: str) -> Dict[str, List[Dict[str, str]]]:
     return out
 
 
-def commit_message(kind: str, issue_id: str, title: str, fix_round: int = 0) -> str:
+def commit_message(kind: str, issue_id: str, title: str, fix_round: int = 0, body: str = "") -> str:
     prefix = {"task": "feat", "fix": "fix", "phase": "chore"}.get(kind, "chore")
     if kind == "phase":
         prefix = "feat"
     suffix = tx(" (düzeltme {n})", n=fix_round) if fix_round else ""
-    return f"{prefix}({issue_id}): {title.strip()[:120]}{suffix}"
+    subject = f"{prefix}({issue_id}): {title.strip()[:120]}{suffix}"
+    return subject + ("\n\n" + body.strip()[:900] if body and body.strip() else "")
