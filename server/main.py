@@ -191,6 +191,21 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# The dashboard language (a cookie the dashboard sets) decides the language of TEXTS THAT ARE ONLY SHOWN (the board banner, preview status), so an English dashboard does not show
+# Turkish sentences because the project language is Turkish. Documents and anything that is stored keep the project language: only these read-only endpoints are listed.
+_UI_LANG_PATHS = ("/api/sprints/board", "/api/sprints", "/api/preview", "/api/preview-logs/")
+
+
+@app.middleware("http")
+async def dashboard_language(request, call_next):
+    from . import i18n as _i18n
+    lang = request.cookies.get("fssc_ui_lang")
+    if request.method == "GET" and lang in ("tr", "en") and any(request.url.path == p or (p.endswith("/") and request.url.path.startswith(p)) for p in _UI_LANG_PATHS):
+        with _i18n.use_lang(lang):
+            return await call_next(request)
+    return await call_next(request)
+
+
 # CORS configuration (for the React Vite dashboard)
 app.add_middleware(
     CORSMiddleware,

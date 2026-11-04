@@ -1,5 +1,23 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    'somut teknoloji adı ve sürümü, ör. «Node.js 22 + Express»':
+        'concrete technology name and version, e.g. «Node.js 22 + Express»',
+    'başka somut teknoloji, ör. «Python 3.12 + FastAPI»':
+        'another concrete technology, e.g. «Python 3.12 + FastAPI»',
+    'seçeneklerden birinin AYNISI':
+        'EXACTLY one of the options',
+    'gerekçe: notlardaki hangi gereksinime dayanıyor':
+        'reason: which requirement in the notes it rests on',
+    '`decisions_needed` yöneticiye sorulamaz: ':
+        '`decisions_needed` cannot be put to the manager: ',
+    '## Teknoloji soruları (zorunlu kural)\n- Notlarda ADI GEÇMEYEN her teknoloji kararı için `decisions_needed` içine bir soru yaz: arka uç dili/çatısı, veritabanı, web istemcisi, kimlik doğrulama, barındırma, gerçek zamanlı katman, test araçları.\n- Her sorunun `options[]` alanı en az iki FARKLI, SOMUT teknoloji adlandırmalı (ürün/dil/çatı + sürüm). «Seçenek A», «mevcut yığını izle», «varsayılan yığın» seçenek değildir.\n- `recommended`, seçeneklerden birinin aynısı olsun; `why` notlardaki gereksinime (ölçek, performans, tutarlılık) dayansın.\n- `tech_extraction` yalnızca notlarda AYNEN geçen teknolojiler içindir: `value` içindeki her önemli sözcük `quote` içinde de geçmeli; geçmiyorsa kalemi ekleme, soru olarak sor.':
+        '## Technology questions (mandatory rule)\n- For every technology decision whose NAME does not appear in the notes, write a question into `decisions_needed`: backend language/framework, database, web client, authentication, hosting, real-time layer, test tools.\n- The `options[]` of each question must name at least two DIFFERENT, CONCRETE technologies (product/language/framework + version). «Option A», «follow the existing stack», «default stack» are not options.\n- `recommended` must be identical to one of the options; `why` must rest on a requirement in the notes (scale, performance, consistency).\n- `tech_extraction` is only for technologies that appear VERBATIM in the notes: every significant word of `value` must also appear in `quote`; if it does not, do not add the item, ask it as a question.',
+    '{id}: en az iki FARKLI seçenek gerekir.':
+        '{id}: at least two DIFFERENT options are required.',
+    '{id}: seçenekler somut bir teknolojiyi adlandırmalı (ör. «Node.js 22 + Express»); «{bad}» bir yer tutucudur.':
+        '{id}: the options must name a concrete technology (e.g. «Node.js 22 + Express»); «{bad}» is a placeholder.',
+    '{id}: `recommended` seçeneklerden biri olmalı.':
+        '{id}: `recommended` must be one of the options.',
     "## Bu projede daha önce çözülen imaj derleme hataları (aynı hatayı yeniden yapma)":
         "## Image build failures already fixed in this project (do not make the same mistake again)",
     'İmaj derleniyor: #{n} {title}':

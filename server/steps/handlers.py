@@ -70,7 +70,8 @@ class PMHandler(StepHandler):
         "acceptance_criteria": [N_("ölçülebilir kabul kriteri")],
         "non_goals": [N_("kapsam dışı madde")],
         "decisions_needed": [{"id": "backend", "question": N_("Şartnamede açık kalan teknoloji/mimari seçimi (dil, çatı, veritabanı, istemci, barındırma, entegrasyon...)"),
-                              "options": [N_("seçenek A"), N_("seçenek B")], "recommended": N_("seçenek A"), "why": N_("gerekçe")}],
+                              "options": [N_("somut teknoloji adı ve sürümü, ör. «Node.js 22 + Express»"), N_("başka somut teknoloji, ör. «Python 3.12 + FastAPI»")],
+                              "recommended": N_("seçeneklerden birinin AYNISI"), "why": N_("gerekçe: notlardaki hangi gereksinime dayanıyor")}],
         "epics": [{"id": "E-1", "title": N_("ana hedef"), "description": N_("kapsam")}],
         "stories": [{"id": "S-1", "epic": "E-1", "title": N_("hikâye başlığı"), "as_a": N_("rol"), "i_want": N_("istek"), "so_that": N_("fayda"),
                      "acceptance_criteria": [N_("ölçülebilir kabul kriteri")], "supersedes": N_("(varsa) JIRA-n")}],
@@ -79,9 +80,22 @@ class PMHandler(StepHandler):
         "files": [{"path": "<docs>/PRD.md", "content": N_("PRD dokümanının tam Markdown içeriği")}],
     })
 
+    def render(self, ctx: StepContext, env: Dict[str, Any]) -> StepResult:
+        from ..llm.parsing import StepOutputError
+        from ..tech_requirements import placeholder_decisions
+        payload = env.get("payload") if isinstance(env.get("payload"), dict) else {}
+        problems = placeholder_decisions(payload.get("decisions_needed"))
+        if problems:
+            raise StepOutputError(tx("`decisions_needed` yöneticiye sorulamaz: ") + " ".join(problems), problems)
+        return super().render(ctx, env)
+
     def extra_user_context(self, ctx: StepContext) -> str:
         """Import of an existing project: the folder tree and a README/CLAUDE.md summary are given to the PM."""
-        parts: List[str] = []
+        parts: List[str] = [tx("## Teknoloji soruları (zorunlu kural)\n"
+                               "- Notlarda ADI GEÇMEYEN her teknoloji kararı için `decisions_needed` içine bir soru yaz: arka uç dili/çatısı, veritabanı, web istemcisi, kimlik doğrulama, barındırma, gerçek zamanlı katman, test araçları.\n"
+                               "- Her sorunun `options[]` alanı en az iki FARKLI, SOMUT teknoloji adlandırmalı (ürün/dil/çatı + sürüm). «Seçenek A», «mevcut yığını izle», «varsayılan yığın» seçenek değildir.\n"
+                               "- `recommended`, seçeneklerden birinin aynısı olsun; `why` notlardaki gereksinime (ölçek, performans, tutarlılık) dayansın.\n"
+                               "- `tech_extraction` yalnızca notlarda AYNEN geçen teknolojiler içindir: `value` içindeki her önemli sözcük `quote` içinde de geçmeli; geçmiyorsa kalemi ekleme, soru olarak sor.")]
         if getattr(ctx.run, "mode", "legacy") == "sprint":
             from ..sprint import existing_stories
             stories = existing_stories(ctx.hub)

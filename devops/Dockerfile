@@ -25,7 +25,7 @@ COPY configs/ configs/
 COPY --from=dashboard /dashboard/dist dashboard/dist
 # generated projects live in /workspaces (bind mount); registry, logs and state live in /app/history (named volume)
 RUN git config --system --add safe.directory '*' && mkdir -p /workspaces /app/history
-ENV OBSERVER_HOST=0.0.0.0 OBSERVER_PORT=8099
+ENV OBSERVER_HOST=0.0.0.0 OBSERVER_PORT=8099 AGY_PROMPT_LANG=en
 EXPOSE 8099
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8099/api/server/info', timeout=3)"
 CMD ["python", "-m", "server.main", "--mode", "web"]

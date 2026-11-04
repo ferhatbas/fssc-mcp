@@ -115,6 +115,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Sayfa açılışında html lang etiketini güncelle
     try {
       document.documentElement.lang = lang;
+      document.cookie = `fssc_ui_lang=${lang}; path=/; max-age=31536000; SameSite=Lax`;      // the server shows its own read-only texts in this language
     } catch {
       /* dom yok */
     }

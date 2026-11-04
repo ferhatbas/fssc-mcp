@@ -82,11 +82,11 @@ _PATTERNS: Dict[str, List[Tuple[str, str, bool, "re.Pattern[str]"]]] = {
         ("sse", "Server-Sent Events", False, re.compile(r"\bserver-sent events\b|\bsse\b", _E)),
     ],
     "testing": [
-        ("pytest", "pytest", False, re.compile(r"\bpytest\b", _E)),
-        ("jest", "Jest", False, re.compile(r"\bjest\b", _E)),
-        ("phpunit", "PHPUnit", False, re.compile(r"\bphpunit\b", _E)),
-        ("xunit", "xUnit", False, re.compile(r"\bxunit\b", _E)),
-        ("pw", "Playwright", False, re.compile(r"\bplaywright\b", _E)),
+        ("pytest", "pytest", False, re.compile(r"(?<![\w-])pytest(?![\w-])", _E)),
+        ("jest", "Jest", False, re.compile(r"(?<![\w-])jest(?![\w-])", _E)),
+        ("phpunit", "PHPUnit", False, re.compile(r"(?<![\w-])phpunit(?![\w-])", _E)),
+        ("xunit", "xUnit", False, re.compile(r"(?<![\w-])xunit(?![\w-])", _E)),
+        ("pw", "Playwright", False, re.compile(r"(?<![\w-])playwright(?![\w-])", _E)),
     ],
 }
 # Families that can be used together in the same category (not counted as a contradiction)
@@ -214,6 +214,31 @@ def _extract_one(qid: str, question: Dict[str, Any], text: str, hints: List[Dict
     chosen.sort(key=lambda c: c[2])
     return {"status": CELISKILI, "value": None, "conflict": [c[1] for c in chosen],
             "quote": " | ".join(dict.fromkeys(_quote_around(text, c[2], c[3]) for c in chosen))[:300]}
+
+
+_PLACEHOLDER_OPTION = re.compile(r"^\s*(option|opsiyon|se[çc]enek|choice|alternative|variant)\s*[a-z0-9]?\b|existing (repo|project) stack|default stack|to be decided|\btbd\b|not specified", re.IGNORECASE)
+
+
+def placeholder_decisions(decisions: Any) -> List[str]:
+    """Problems with the PM's `decisions_needed` that make the question useless to the manager (owner 2026-11-04: the options were 'Option A - follow existing repo stack if present',
+    copied from the schema example, so the approved 'technology' answers named no technology and the architect picked the stack alone). Structure only: every decision needs at least two
+    DISTINCT options that name something, and a recommended value that is one of them. Which technology is right stays the model's and the manager's call."""
+    problems: List[str] = []
+    for d in decisions if isinstance(decisions, list) else []:
+        if not isinstance(d, dict):
+            continue
+        did = str(d.get("id") or d.get("question") or "?")[:40]
+        opts = [str(o).strip() for o in (d.get("options") or []) if str(o).strip()]
+        if len({o.lower() for o in opts}) < 2:
+            problems.append(tx("{id}: en az iki FARKLI seçenek gerekir.", id=did))
+            continue
+        bad = [o for o in opts if _PLACEHOLDER_OPTION.search(o)]
+        if bad:
+            problems.append(tx("{id}: seçenekler somut bir teknolojiyi adlandırmalı (ör. «Node.js 22 + Express»); «{bad}» bir yer tutucudur.", id=did, bad=bad[0][:60]))
+        rec = str(d.get("recommended") or "").strip().lower()
+        if rec and rec not in {o.lower() for o in opts}:
+            problems.append(tx("{id}: `recommended` seçeneklerden biri olmalı.", id=did))
+    return problems
 
 
 def extract_requirements(questions: List[Dict[str, Any]], spec_text: str, source_title: str = "",

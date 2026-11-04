@@ -12,6 +12,7 @@ services:
     environment:
       OBSERVER_HOST: "0.0.0.0"
       OBSERVER_PORT: "8099"
+      AGY_PROMPT_LANG: "${AGY_PROMPT_LANG:-en}"      # language of new data when a project has none (seeded epic, fallback prompts); tr for Turkish
       MODEL_API_KEY: "${MODEL_API_KEY:-}"   # optional, only for the API driver; read from the host environment
     volumes:
       - fssc-data:/app/history                          # registry, logs, state (survives container removal)
