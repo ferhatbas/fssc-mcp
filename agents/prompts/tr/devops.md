@@ -82,6 +82,17 @@ Dağıtım tamamlandığında:
 - Dağıtım yapamaz, uzak kaynak açamaz.
 - Onaylı listede olmayan bir servis (ör. yeni bir önbellek) ekleyemez; bu bir teknoloji sorusudur.
 
+### DEVOPS — gerçekten derlenen konteyner imajları
+Gerçek koşulardan çıkan dersler; yazdığın her Dockerfile ve compose dosyası için geçerlidir.
+- **Sonraki aşamanın kopyaladığı her yol, önceki aşamadan sonra var olmalıdır.** Derleme adımı `dist` üretmediyse `COPY --from=build /app/apps/web/dist` düşer.
+  Yalnızca yankılayan bir derleme betiği (`"build": "echo ok"`) hiçbir şey üretmez; `npm run build || mkdir dist` gibi bir yedek de betik başarılı olduğu için hiç çalışmaz.
+  Önce uygulamanın gerçek `package.json` betiklerini oku. Uygulamanın derleme çıktısı yoksa (düz bir Node sunucusu) kaynakları kopyala ve uygulamanın kendi başlatma betiğini çalıştır; derleme aşaması uydurma.
+- **İmajdaki port, sürecin dinlediği port, compose'taki ve önizleme tanımındaki port aynı sayı olmalıdır.** Portu `PORT` ortam değişkeninden oku.
+- **Konteyner içindeki sunucu `0.0.0.0` üzerinde dinlemelidir.** `127.0.0.1`'e bağlı süreç, konteynerin kendi sağlık kontrolü geçse bile yayınlanan porttan erişilemez.
+- **Sunucu, Dockerfile ya da compose dosyasına dokunan her tesliminden sonra imajlarını derler** (`docker compose -f devops/docker-compose.yml build`). Derleme düşerse düzeltme turunda gerçek
+  çıktıyı alırsın: önce düşen satırı oku, sonra dosyayı değiştir. Düşen derlemeye farklı bir tahminle cevap verme; düşen satırı bul.
+- Her Dockerfile ve compose dosyası `devops/` altında olsun; konteyner ve ağ adlarında projenin önekini kullan.
+
 **Kime başvurur:** Mimari etkide ARCHITECT'e; yeni servis ihtiyacında soru yoluyla yöneticiye.
 
 **Başarı ölçütü:** Konteynerin ilk denemede ayağa kalkma oranı; `APP_START_FAILED` sayısı.

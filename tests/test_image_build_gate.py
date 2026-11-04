@@ -94,3 +94,65 @@ async def test_the_diagnosis_evidence_carries_the_build_output_and_the_numbered_
     await PV.save(hub, {"services": [{"name": "web", "cwd": "apps/web", "run": "npm run dev", "port": 5173, "health_path": "/"}]})
     text = await PD.gather_evidence(hub, [{"name": "web", "port": 5173, "url": "u", "state": "failed", "error": "x"}])
     assert '"/app/apps/web/dist": not found' in text and "  3| COPY --from=build /app/apps/web/dist ./dist" in text
+
+
+# --------------------------------------------------------------------------- the model decides how urgent the work is; fixed build failures are remembered
+URGENT_ANSWER = json.dumps({
+    "summary": "the web image cannot build",
+    "problems": [{"service": "web", "role": "DEVOPS", "title": "Web Dockerfile copies a dist that is never built", "priority": "P0", "urgency": "next_sprint",
+                  "instruction": "In devops/web/Dockerfile stop copying /app/apps/web/dist; copy the sources and run the app's own start script.",
+                  "evidence": "target web: ... \"/app/apps/web/dist\": not found"}],
+    "covered_by": [{"id": "JIRA-161", "urgency": "now"}, {"id": "JIRA-162", "urgency": "now"}, {"id": "JIRA-158", "urgency": "now"}, {"id": "JIRA-999", "urgency": "now"}]})
+
+
+def test_the_models_urgency_is_validated_and_defaults_to_the_backlog():
+    ok = PD.validate(json.loads(URGENT_ANSWER))
+    assert ok["problems"][0]["urgency"] == "next_sprint" and [c["id"] for c in ok["covered_by"]] == ["JIRA-161", "JIRA-162", "JIRA-158", "JIRA-999"]
+    odd = PD.validate({"problems": [{"service": "web", "role": "DEVOPS", "title": "something long enough", "instruction": "x" * 40, "evidence": "e", "urgency": "yesterday"}]})
+    assert odd["problems"][0]["urgency"] == "backlog"
+    assert PD.validate({"problems": [], "covered_by": ["JIRA-96"]})["covered_by"] == [{"id": "JIRA-96", "urgency": "backlog"}]      # the old string form still works
+
+
+async def test_the_urgency_the_model_chose_is_applied_with_a_cap_on_now(hub, tmp_project, monkeypatch):
+    from server import sprint_flow as SPF
+    for n, role in ((161, "FRONTEND_DEV"), (162, "DEVOPS"), (158, "BACKEND_DEV")):
+        await hub.update_jira_issue(f"JIRA-{n}", {"order": n, "title": f"[FS-SC] Preview: web: open task {n}", "kind": "task", "status": "BACKLOG", "priority": "P0", "assignee": role,
+                                                  "origin": "DIAGNOSIS", "issue_type": "BUG"})
+    calls = []
+
+    async def fake_expedite(h, issue_id, mode):
+        calls.append((issue_id, mode))
+        return {"mode": mode}
+    monkeypatch.setattr(SPF, "expedite_issue", fake_expedite)
+    client = type("C", (), {"prompts": [], "complete": None})()
+
+    async def complete(messages, max_tokens, temperature, reasoning_effort):
+        client.prompts.append(messages[-1]["content"])
+        return type("T", (), {"text": URGENT_ANSWER, "tokens_in": 10, "tokens_out": 10})()
+    client.complete = complete
+
+    async def fake_run(cmd, cwd, timeout_s):
+        return {"output": ""}
+    monkeypatch.setattr(PD, "runner", fake_run)
+    monkeypatch.setattr(PD, "client_factory", lambda h: client)
+    monkeypatch.setattr(PV, "_use_docker", lambda h, c, p: False)
+    await hub.update_settings({"execution_driver": "api"})
+    res = await PD.diagnose(hub, [{"name": "web", "port": 5173, "url": "u", "state": "failed", "error": "x"}])
+    assert res["status"] == "DIAGNOSED" and len(res["tasks"]) == 1
+    new_id = res["tasks"][0]
+    assert (new_id, "next_sprint") in calls                                                    # the new task: next sprint head, as the model said
+    nows = [c for c in calls if c[1] == "now"]
+    assert [c[0] for c in nows] == ["JIRA-161"] or len(nows) <= PD.MAX_NOW_PER_DIAGNOSIS      # at most two pieces of work are pulled into the running sprint
+    assert ("JIRA-162", "next_sprint") in calls or len(nows) == 2                              # ... the rest still goes to the head of the next sprint
+    assert all(c[0] != "JIRA-999" for c in calls)                                              # an id that does not exist is ignored
+
+
+async def test_a_fixed_image_build_is_remembered_and_shown_to_devops(hub, tmp_project):
+    from server import lessons as LS
+    from server.engine.api import LocalRunsApi
+    from test_stuck import _two_step_run
+    run = (await _two_step_run(hub, LocalRunsApi(hub)))[1]
+    assert LS.build_section(hub, run) == ""
+    LS.record(hub, run, "JIRA-97", "image_build_fixed", error='target web: "/app/apps/web/dist": not found', root_cause="the Dockerfile copied a dist that the echo-only build never creates", commit="abc1234")
+    text = LS.build_section(hub, run)
+    assert "dist" in text and "abc1234" in text and "JIRA-97" in text

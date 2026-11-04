@@ -542,6 +542,14 @@ async def file_problem_tasks(hub, problems: List[Dict[str, str]]) -> List[str]:
             "audit_action": "TASK_CREATED", "audit_notes": tx("Önizleme ön kontrolü açtı: {detail}", detail=pr["detail"])[:280]})
         open_titles.add(title.strip().lower())
         made.append(iid)
+        if pr.get("urgency") in ("now", "next_sprint"):               # the model's own decision about when this must run (preview_diag)
+            from . import sprint as _SP
+            from . import sprint_flow as SPF
+            _SP.adopt_manual_tasks(hub)
+            try:
+                await SPF.expedite_issue(hub, iid, pr["urgency"])
+            except (PermissionError, ValueError, KeyError):
+                pass
         LS.record_project(hub, project_dir(hub), iid, "diagnosed", cause=pr["code"], diagnosis=pr["detail"], action="auto_task", reason="preview_readiness", instruction=pr["instruction"])
     if made:
         SP.adopt_manual_tasks(hub)

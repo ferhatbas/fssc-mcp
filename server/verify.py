@@ -656,7 +656,7 @@ async def image_build_check(project_dir: str, files: List[str], compose_rel: str
     cmd = f"docker compose -f {compose_rel} build"
     res = await (runner or run_command)(cmd, project_dir, IMAGE_BUILD_TIMEOUT_S)
     ok = res.get("exit_code") == 0
-    return {"name": "image_build", "cmd": cmd, "exit_code": res.get("exit_code"), "duration_ms": res.get("duration_ms", 0), "output": res.get("output", ""),
+    return {"name": "image_build", "cmd": cmd, "exit_code": res.get("exit_code"), "duration_ms": res.get("duration_ms", 0), "output": str(res.get("output", ""))[-1400:],
             "status": "PASSED" if ok else "FAILED", "timed_out": bool(res.get("timed_out"))}
 
 

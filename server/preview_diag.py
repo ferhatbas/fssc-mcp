@@ -26,6 +26,8 @@ from .llm.parsing import extract_json_block
 log = logging.getLogger("fssc.preview_diag")
 MAX_PER_START = 3
 MAX_PROBLEMS = 3
+URGENCIES = ("now", "next_sprint", "backlog")
+MAX_NOW_PER_DIAGNOSIS = 2           # hard cap: how many pieces of work one diagnosis may pull into the RUNNING sprint
 ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DEVOPS")
 EVIDENCE_LIMIT = 9000
 client_factory = None               # tests replace it: callable(hub) -> object with `async complete(messages, max_tokens, temperature, reasoning_effort)`
@@ -42,9 +44,12 @@ SYSTEM = (
     "Typical traps: an app that listens on 127.0.0.1 inside a container (the published port cannot reach it, although the container's own healthcheck passes), a missing "
     "start/dev script, a service not in the compose file, a wrong port, a crash in the logs. "
     "Output ONLY one JSON object: {\"summary\":\"one sentence\",\"problems\":[{\"service\":\"backend\",\"role\":\"BACKEND_DEV|FRONTEND_DEV|DEVOPS\","
-    "\"title\":\"short title\",\"instruction\":\"concrete: which file, what to change\",\"priority\":\"P0|P1|P2\",\"evidence\":\"the log/socket/file line that proves it\"}],"
-    "\"covered_by\":[\"JIRA-96\"]}. At most 3 problems, one per root cause. Do not file a problem that an OPEN PREVIEW TASK in the facts already covers: list that task id in `covered_by` instead. "
-    "Use P0 when the preview cannot work at all without the fix."
+    "\"title\":\"short title\",\"instruction\":\"concrete: which file, what to change\",\"priority\":\"P0|P1|P2\",\"urgency\":\"now|next_sprint|backlog\","
+    "\"evidence\":\"the log/socket/file line that proves it\"}],"
+    "\"covered_by\":[{\"id\":\"JIRA-96\",\"urgency\":\"now|next_sprint|backlog\"}]}. At most 3 problems, one per root cause. Do not file a problem that an OPEN PREVIEW TASK in the facts already covers: list that task id in `covered_by` instead "
+    "(with the urgency you want for it). Use P0 when the preview cannot work at all without the fix. `urgency` is YOUR decision about when the work must run: `now` = right after the current step of the running sprint "
+    "(use it only when the manager cannot try the app at all and the work is small and independent; at most two), `next_sprint` = head of the next sprint, `backlog` = normal order. "
+    "Tasks that are already in a sprint cannot be moved."
 )
 
 
@@ -175,8 +180,16 @@ def validate(payload: Dict[str, Any], hub=None) -> Dict[str, Any]:
         if role not in ROLES or len(title) < 8 or len(ins) < 30 or not ev or not svc:
             raise ValueError("each problem needs `service`, `role` (" + "|".join(ROLES) + "), a `title`, a concrete `instruction` and the `evidence` line")
         pr = str(p.get("priority") or "P1").strip().upper()
-        probs.append({"service": svc, "role": role, "title": title[:110], "instruction": ins[:1200], "priority": pr if pr in ("P0", "P1", "P2") else "P1", "detail": ev[:400], "code": "model_diagnosis"})
-    covered = [str(x) for x in (payload.get("covered_by") or []) if isinstance(x, str)][:6]
+        urg = str(p.get("urgency") or "backlog").strip().lower()
+        probs.append({"service": svc, "role": role, "title": title[:110], "instruction": ins[:1200], "priority": pr if pr in ("P0", "P1", "P2") else "P1", "detail": ev[:400], "code": "model_diagnosis",
+                      "urgency": urg if urg in URGENCIES else "backlog"})
+    covered_raw = payload.get("covered_by") or []
+    covered: List[Dict[str, str]] = []
+    for x in covered_raw[:6] if isinstance(covered_raw, list) else []:
+        cid = str(x.get("id") if isinstance(x, dict) else x or "").strip()
+        urg = str((x.get("urgency") if isinstance(x, dict) else "") or "backlog").strip().lower()
+        if cid:
+            covered.append({"id": cid, "urgency": urg if urg in URGENCIES else "backlog"})
     if not probs and not covered:
         raise ValueError("give at least one problem or the id of the open task that covers it in `covered_by`")
     return {"problems": probs[:MAX_PROBLEMS], "covered_by": covered, "summary": str(payload.get("summary") or "")[:300]}
@@ -211,9 +224,32 @@ async def diagnose(hub, failing: List[Dict[str, Any]]) -> Dict[str, Any]:
             out = None
     if out is None:
         return {"status": "UNUSABLE_ANSWER", "tasks": []}
+    nows = 0
+    for item in [*out["problems"], *out["covered_by"]]:                     # the hard cap applies to the model's wishes, in the order it listed them
+        if item["urgency"] == "now":
+            nows += 1
+            if nows > MAX_NOW_PER_DIAGNOSIS:
+                item["urgency"] = "next_sprint"
     made = await PV.file_problem_tasks(hub, out["problems"])
-    return {"status": "DIAGNOSED", "tasks": made, "covered_by": out["covered_by"], "summary": out["summary"],
+    moved = await _expedite_covered(hub, out["covered_by"])
+    return {"status": "DIAGNOSED", "tasks": made, "covered_by": [c["id"] for c in out["covered_by"]], "expedited": moved, "summary": out["summary"],
             "tokens_in": int(getattr(comp, "tokens_in", 0) or 0), "tokens_out": int(getattr(comp, "tokens_out", 0) or 0)}
+
+
+async def _expedite_covered(hub, covered: List[Dict[str, str]]) -> List[str]:
+    """The model's urgency for open tasks that already cover a problem (the manager's own lever: the head of the next sprint, or right after the current step). Tasks that
+    are not in the backlog, are in a sprint already, or do not exist are left alone."""
+    from . import sprint_flow as SPF
+    moved: List[str] = []
+    for c in covered:
+        if c["urgency"] == "backlog" or c["id"] not in hub.jira_issues:
+            continue
+        try:
+            await SPF.expedite_issue(hub, c["id"], c["urgency"])
+            moved.append(c["id"])
+        except (PermissionError, ValueError, KeyError):
+            continue
+    return moved
 
 
 def schedule(hub, mgr, failing: List[Dict[str, Any]]) -> bool:

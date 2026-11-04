@@ -82,6 +82,16 @@ def prompt_section(hub, run, limit: int = 3) -> str:
     return out + crash_section(hub, run, limit)
 
 
+def build_section(hub, run, limit: int = 3) -> str:
+    """Earlier container image build failures that were fixed here: the error and the cause (shown to DevOps tasks and to fix prompts of a failed image build)."""
+    rows = recent(hub, run, limit, events=("image_build_fixed",))
+    if not rows:
+        return ""
+    nl = chr(10)
+    lines = [f"- {r.get('issue')}: {str(r.get('error') or '')[-200:]} | {str(r.get('root_cause') or '')[:220]} | {r.get('commit') or ''}" for r in rows]
+    return nl + tx("## Bu projede daha önce çözülen imaj derleme hataları (aynı hatayı yeniden yapma)") + nl + nl.join(lines)
+
+
 def crash_section(hub, run, limit: int = 3) -> str:
     """Earlier crashed test runs that were fixed here: what crashed, where the cause was, how it was fixed (shown to diagnosis and fix prompts)."""
     rows = recent(hub, run, limit, events=("crash_fixed",))

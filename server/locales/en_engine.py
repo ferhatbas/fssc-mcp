@@ -1,5 +1,7 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    "## Bu projede daha önce çözülen imaj derleme hataları (aynı hatayı yeniden yapma)":
+        "## Image build failures already fixed in this project (do not make the same mistake again)",
     'İmaj derleniyor: #{n} {title}':
         'Building the images: #{n} {title}',
     'İmaj derlenemedi: ':

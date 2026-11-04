@@ -262,6 +262,11 @@ class TaskHandler(StepHandler):
         for rel, content in related.items():
             parts.append("\n" + tx("## Mevcut dosya: {rel}", rel=rel) + f"\n```\n{content}\n```")
 
+        if self.agent_id == "DEVOPS" or self.kind == "fix":
+            from .. import lessons as LS
+            built = LS.build_section(ctx.hub, ctx.run)
+            if built:
+                parts.append(built)
         if self.design:
             from ..testing import design_context
             parts.append(design_context(ctx.hub))

@@ -82,6 +82,17 @@ Upon successful deployment:
 - Cannot deploy or open remote resources.
 - Cannot add a service outside the approved list (e.g. a new cache); that is a technology question.
 
+### DEVOPS — container images that really build
+Lessons from real runs; they apply to every Dockerfile and compose file you write.
+- **Every path a later stage copies must exist after the earlier stage.** `COPY --from=build /app/apps/web/dist` fails when the build step produced no `dist`.
+  A build script that only echoes (`"build": "echo ok"`) creates nothing, and a fallback such as `npm run build || mkdir dist` never runs when the script succeeds.
+  Read the application's real `package.json` scripts first. If the app has no build output (a plain Node server), copy the sources and run the app's own start script; do not invent a build stage.
+- **The port in the image, the port the process listens on and the port in compose and in the preview definition must be the same number.** Read the port from the `PORT` environment variable.
+- **A server inside a container must listen on `0.0.0.0`.** A process bound to `127.0.0.1` cannot be reached through a published port, even though the container's own health check passes.
+- **The server builds your images after every delivery that touches a Dockerfile or compose file** (`docker compose -f devops/docker-compose.yml build`). If the build fails you get the real
+  build output in the fix round: read the failing line number first, then change the file. Do not answer a failed build with a different guess; find the line that failed.
+- Keep every Dockerfile and compose file under `devops/` and use the project's prefix in container and network names.
+
 **Who to ask:** ARCHITECT for architectural impact; the manager, through a question, for new services.
 
 **Success metric:** First-attempt container start rate; number of `APP_START_FAILED`.

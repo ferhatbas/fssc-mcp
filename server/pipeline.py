@@ -806,6 +806,12 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
     if verification is not None and verification.get("status") == "PASSED" and record.kind in ("task", "fix"):
         from . import crash_probe as CP
         from . import lessons as LS
+        prior_build = next((r for s in reversed([x for x in run.steps if x is not record and x.issue_id == record.issue_id]) for r in ((s.verification or {}).get("results") or [])
+                            if r.get("name") == "image_build" and r.get("status") == "FAILED"), None)
+        if prior_build:
+            LS.record(hub, run, record.issue_id, "image_build_fixed", error=str(prior_build.get("output") or "")[-300:], root_cause=record.root_cause or str(payload.get("summary") or result.summary),
+                      fix=str(payload.get("summary") or result.summary), commit=record.commit, round=record.fix_round)
+            await hub.record_task_audit(record.issue_id, "SYSTEM", "IMAGE_BUILD_FIXED", notes=(record.root_cause or str(payload.get("summary") or ""))[:280])
         prior = CP.crash_history(run, record)
         if prior:
             culprits = ", ".join(CP.culprit_files(prior)) or "-"

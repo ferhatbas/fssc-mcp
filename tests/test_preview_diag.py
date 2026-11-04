@@ -43,12 +43,12 @@ def test_the_source_lines_that_choose_the_listen_address_are_collected_as_facts(
 
 def test_the_answer_is_validated_and_needs_a_cause_per_problem():
     ok = PD.validate(json.loads(ANSWER))
-    assert ok["problems"][0]["priority"] == "P0" and ok["problems"][0]["code"] == "model_diagnosis" and ok["covered_by"] == ["JIRA-96"]
+    assert ok["problems"][0]["priority"] == "P0" and ok["problems"][0]["code"] == "model_diagnosis" and ok["covered_by"] == [{"id": "JIRA-96", "urgency": "backlog"}]
     with pytest.raises(ValueError):
         PD.validate({"problems": [{"service": "x", "role": "BACKEND_DEV", "title": "short title ok", "instruction": "too short", "evidence": "e"}]})
     with pytest.raises(ValueError):
         PD.validate({"problems": []})
-    assert PD.validate({"problems": [], "covered_by": ["JIRA-97"]})["covered_by"] == ["JIRA-97"]     # the open task already covers it
+    assert PD.validate({"problems": [], "covered_by": ["JIRA-97"]})["covered_by"] == [{"id": "JIRA-97", "urgency": "backlog"}]     # the open task already covers it
 
 
 async def test_a_failing_service_is_diagnosed_with_evidence_and_the_task_the_model_names_is_filed(hub, tmp_project, monkeypatch):
