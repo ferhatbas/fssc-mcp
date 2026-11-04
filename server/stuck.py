@@ -552,17 +552,17 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
     # one open follow-up per failing file (the new item waits for it), and a hard cap per run. They bound the model's choice; they do not replace it.
     last_failed = next((s.verification for s in reversed(run.steps) if s.issue_id == issue_id and isinstance(s.verification, dict) and s.verification.get("status") == "FAILED"), None)
     files = sorted(set(spec.get("files") or []) | _failed_test_files(last_failed or {}) | _failed_test_files((issue.get("stuck_context") or {}).get("verification") or {}))
-    per_file = max((sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and not i.get("deleted") and f in (i.get("foreign_files") or []))
-                    for f in files), default=0)
-    if per_file >= MAX_FOLLOWUPS_PER_FILE_RUN:
-        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu test için bu koşuda zaten {n} takip görevi denendi; yenisi açılmadı (zincir koruması).", n=per_file)[:280]})
-        return None
     open_same = next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("id") != issue_id and not i.get("deleted") and i.get("status") != "DONE"
                       and files and set(i.get("foreign_files") or []) & set(files) and not tried_and_failed(run, i["id"], set(files))), None)
     if open_same is not None:
         if open_same["id"] not in (issue.get("depends_on") or []):
             await hub.update_jira_issue(issue_id, {"depends_on": [*(issue.get("depends_on") or []), open_same["id"]], "audit_action": "FOLLOWUP_TASK_SKIPPED",
                                                    "audit_notes": tx("Aynı test(ler) için açık takip görevi var ({id}); ona bağlandı.", id=open_same["id"])[:280]})
+        return None
+    per_file = max((sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and not i.get("deleted") and f in (i.get("foreign_files") or []))
+                    for f in files), default=0)
+    if per_file >= MAX_FOLLOWUPS_PER_FILE_RUN:
+        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu test için bu koşuda zaten {n} takip görevi denendi; yenisi açılmadı (zincir koruması).", n=per_file)[:280]})
         return None
     if sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and not i.get("deleted")) >= MAX_FOREIGN_TASKS_PER_RUN:
         await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu koşuda takip görevi sınırı ({n}) doldu; yenisi açılmadı.", n=MAX_FOREIGN_TASKS_PER_RUN)[:280]})

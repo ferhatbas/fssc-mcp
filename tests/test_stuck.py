@@ -739,11 +739,11 @@ async def test_follow_up_tasks_cannot_chain_duplicate_or_exceed_the_cap_even_whe
     assert t2 and hub.jira_issues[t2]["foreign_files"] == ["orderEvents.test.js"]
     run.steps.append(ST.StepRecord(order=hub.jira_issues[t2]["order"], issue_id=t2, role="BACKEND_DEV", kind="task", status="DONE", verification=_vf("FAIL src/realtime/__tests__/orderEvents.test.js")))
     assert await ST.file_followup_task(hub, run, t2, {**spec, "title": "Third attempt at orderEvents"}, "why", "t") is None   # a third task for the same file in this run is refused
-    # another item failing on the same file waits for the open follow-up
+    # a third item failing on the same file: every follow-up for it was tried, so nothing is filed and nothing is waited for
     await hub.update_jira_issue("JIRA-90", {"kind": "task", "title": "other", "status": "IN_PROGRESS"})
     await hub.update_jira_issue("JIRA-90", {"stuck_context": {"verification": _vf("FAIL src/x/orderEvents.test.js")}})          # a new item drops unknown fields on creation
     assert await ST.file_followup_task(hub, run, "JIRA-90", spec, "why", "t") is None
-    assert t1 in hub.jira_issues["JIRA-90"]["depends_on"]
+    assert not hub.jira_issues["JIRA-90"].get("depends_on")                    # both follow-ups already tried and failed on the file: nothing to wait for, nothing new filed
     assert len([i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS"]) == 2
     # hard cap per run
     for n in range(ST.MAX_FOREIGN_TASKS_PER_RUN):
