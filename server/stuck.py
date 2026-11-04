@@ -69,6 +69,10 @@ _FAILED_TEST_FILE = re.compile(r"^\s*(?:FAIL|✖|FAILED)\s+(\S+?\.(?:test|spec)\
 
 def _failed_test_files(verification: Any) -> set:
     names: set = set()
+    from . import crash_probe as CP
+    crashed = CP.culprit_files(verification.get("crash")) if isinstance(verification, dict) else []
+    if crashed:
+        return {c.replace("\\", "/").rsplit("/", 1)[-1] for c in crashed}        # a crashed run: the other suites are collateral, the culprit is the test that matters
     for r in (verification.get("results") or []) if isinstance(verification, dict) else []:
         if isinstance(r, dict) and r.get("status") == "FAILED":
             for m in _FAILED_TEST_FILE.finditer(str(r.get("output") or "")):
@@ -127,6 +131,8 @@ def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any, oth
     """If verification failed on a test broken by other work (the failing test file is not among this delivery's files AND the same file also failed earlier in ANOTHER item's
         verification), returns that item's record. This task's fix rounds cannot fix such a failure; no round is spent, no question is opened.
         `other_runs`: earlier runs of the same project; the broken test is often committed by a previous run (JIRA-84 in a failed run broke JIRA-61 in the next one)."""
+    if isinstance(verification, dict) and verification.get("crash"):
+        return None            # a crashed test process is nobody else's broken test; the model gets the crash facts (crash_probe) and decides
     failed = _failed_test_files(verification)
     if not failed:
         return None
@@ -245,6 +251,10 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 2600)
         plus how often this item was already fixed / re-scoped and how often the same error signature came back. Costs no tokens; '' when there is nothing to add."""
     nl = chr(10)
     lines: List[str] = []
+    from . import crash_probe as CP
+    crash_text = CP.crash_md(record.verification)
+    if crash_text:
+        lines.append(crash_text)
     mine = {str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in (record.artifacts or [])}
     runs = [r for r in hub.runs.values() if r.project_id == run.project_id] or [run]
     for name in sorted(_failed_test_files(record.verification or {})):
@@ -313,6 +323,8 @@ def covering_question(hub, files: set) -> Optional[Dict[str, Any]]:
 async def attach_to_root_cause(hub, run: PipelineRun, record: StepRecord) -> bool:
     """One root cause, one decision: if the failing test files are already covered by an open follow-up task or an open stuck question, this item is linked
         to it and waits; no new paid diagnosis and no new question. Deterministic dedupe (the decision itself was made by the model/manager once)."""
+    if isinstance(record.verification, dict) and record.verification.get("crash"):
+        return False           # a crash is not "the same broken test as another task": the model diagnoses it with the crash evidence
     files = _failed_test_files(record.verification or {})
     if not files:
         return False

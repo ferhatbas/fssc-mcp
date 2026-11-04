@@ -915,6 +915,7 @@ def public_summary(verification: Optional[Dict[str, Any]]) -> Optional[Dict[str,
         "scope": verification.get("scope", "full"),
         "tests": verification.get("tests"),
         "failed_tests": list(verification.get("failed_tests") or [])[:25],
+        "crash": verification.get("crash"),
         "results": [
             {"name": r.get("name"), "status": r.get("status"), "exit_code": r.get("exit_code"), "duration_ms": r.get("duration_ms"),
              "cmd": r.get("cmd"), "output": (str(r.get("output") or "")[:1500]), "log_file": r.get("log_file"), "tests": r.get("tests"), "noop": bool(r.get("noop"))}

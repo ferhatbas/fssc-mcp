@@ -227,7 +227,9 @@ class TaskHandler(StepHandler):
             from ..verify import failure_excerpt
             prev = getattr(ctx, "verification", None)
             excerpt = failure_excerpt(prev, limit=6000, project_dir=ctx.project_dir)     # G1: failed tests one by one + the END of the log
-            parts.append("\n" + tx("## Başarısız doğrulama (bunu düzelt)") + "\n" + (excerpt or tx("Doğrulama başarısız oldu; ayrıntı yok.")))
+            from ..crash_probe import crash_md
+            crash_text = crash_md(prev)
+            parts.append("\n" + tx("## Başarısız doğrulama (bunu düzelt)") + "\n" + (crash_text + "\n\n" if crash_text else "") + (excerpt or tx("Doğrulama başarısız oldu; ayrıntı yok.")))
             parts.append(tx("Kural: Yalnızca sorunu çözen dosyaları ver; verdiğin her dosyanın TAM içeriğini ver. Testleri zayıflatma, silme; kök nedeni düzelt."))
 
         # Architecture context (budgeted)

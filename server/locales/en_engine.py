@@ -1,5 +1,15 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    'Test koşusu ÇÖKTÜ ({kind}): `{line}`. Çöken işçinin yanında koşan diğer test dosyalarının «Test suite failed to run» hataları bir assert hatası değil, çökmenin yan etkisidir; bunlar başka işin kırığı ya da bu testlerin hatası sayılmamalı.':
+        "The test run CRASHED ({kind}): `{line}`. The «Test suite failed to run» errors of the other test files that ran next to the dying worker are a side effect of the crash, not assertion failures; do not treat them as another item's breakage or as faults of those tests.",
+    'Sunucu seçili test dosyalarını tek tek koştu (küçük bellek, süre sınırı):':
+        'The server ran the selected test files one by one (small heap, time limit):',
+    'Çöken ya da takılan dosya(lar): {files}. Nedeni bu dosyada (ya da yüklediği kodda: sonsuz döngü, sızan zamanlayıcı/dinleyici, kontrolsüz büyüyen veri) ara.':
+        'File(s) that crash or hang: {files}. Look for the cause in this file (or the code it loads): an infinite loop, a leaking timer/listener, unboundedly growing data.',
+    'Tek tek koşuda hiçbir dosya çökmedi: bellek sorunu dosyaların birlikte koşmasından (paylaşılan durum, sızıntı) kaynaklanıyor olabilir.':
+        'No file crashed when run alone: the memory problem may come from the files running together (shared state, a leak).',
+    'Test koşusu çöktü ({kind}); çöken dosya: {files}':
+        'The test run crashed ({kind}); crashing file: {files}',
     "Şimdi teslimi yalnızca tek bir ```json bloğu ile gönder.":
         "Now send the delivery as a single ```json block only.",
     '«{text}» dosyada bulunamadı.':

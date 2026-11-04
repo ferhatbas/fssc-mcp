@@ -1423,6 +1423,22 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
         run.install_done = True
     from . import known_red as KR
     ignored_red = KR.apply(hub, run, record, verification, written)          # tests that were already red for other items do not fail this one (deterministic, see known_red.py)
+    if verification.get("status") == "FAILED" and hub.get_settings().get("crash_probe", True):
+        # a crashed test process (out of memory, worker killed) is not a failed test: find the file that crashes (facts only, no model call; see crash_probe.py)
+        from . import crash_probe as CP
+        crash = CP.crash_signature(verification)
+        if crash:
+            if sb["mode"] != "container":
+                from .verify import run_command, subprocess_env
+                hb2 = asyncio.create_task(_heartbeat(run, VERIFY_HEARTBEAT_S))
+                try:
+                    crash["probe"] = await CP.probe(ctx.project_dir, verification, run_command, subprocess_env(ctx.project_dir, python_isolation(hub)))
+                finally:
+                    hb2.cancel()
+            verification["crash"] = crash
+            bad = CP.culprit_files(crash)
+            await hub.record_task_audit(record.issue_id, "SYSTEM", "TEST_RUN_CRASHED",
+                                        notes=(tx("Test koşusu çöktü ({kind}); çöken dosya: {files}", kind=crash["kind"], files=", ".join(bad) or tx("bulunamadı")))[:280])
     record.verification = public_summary(verification)
     if ignored_red:
         await hub.record_task_audit(record.issue_id, "SYSTEM", "KNOWN_RED_IGNORED", notes=", ".join(ignored_red)[:280])
