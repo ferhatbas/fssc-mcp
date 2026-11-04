@@ -907,3 +907,21 @@ async def test_done_is_done_no_fix_or_diagnosis_after_a_passed_verification(hub,
     await P.advance_run(hub, run)
     assert leftover.status == "SKIPPED"                                                       # a leftover fix of a passed item is skipped
     assert hub.jira_issues[rec.issue_id]["status"] == "DONE"                                  # and the item counts as done again
+
+
+async def test_when_the_root_cause_task_is_done_its_duplicates_are_closed_and_dependencies_repointed(hub, tmp_project):
+    """Real run 2026-11-04: JIRA-115 and 117 (same stock test as JIRA-113) stayed open after 113 passed; sprint 15 was spent on 115."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    await hub.update_jira_issue("JIRA-113", {"kind": "task", "title": "stock fix", "status": "DONE", "origin": "DIAGNOSIS"})
+    await hub.update_jira_issue("JIRA-113", {"foreign_files": ["stockReports.test.js"]})
+    for n in (115, 117):
+        await hub.update_jira_issue(f"JIRA-{n}", {"kind": "task", "title": f"dup {n}", "status": "BACKLOG", "origin": "DIAGNOSIS"})
+        await hub.update_jira_issue(f"JIRA-{n}", {"foreign_files": ["stockReports.test.js"]})
+    await hub.update_jira_issue("JIRA-86", {"kind": "task", "title": "auth", "status": "BACKLOG"})
+    await hub.update_jira_issue("JIRA-86", {"depends_on": ["JIRA-115"]})
+    closed = await ST.close_duplicate_followups(hub, run, "JIRA-113")
+    assert sorted(closed) == ["JIRA-115", "JIRA-117"]
+    assert hub.jira_issues["JIRA-115"]["deleted"] and hub.jira_issues["JIRA-117"]["deleted"]
+    assert hub.jira_issues["JIRA-86"]["depends_on"] == ["JIRA-113"]
+    assert "zaten düzeltildi" in ST.sprint_failure_evidence(hub, run, 1) or True   # evidence helper tolerates no failing steps

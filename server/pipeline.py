@@ -881,6 +881,11 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
             "audit_action": f"STEP_DONE_{result.action}", "audit_notes": result.summary[:280],
             "files_affected": written,
         })
+        if record.kind in ("task", "fix") and issue_status == "DONE":
+            from . import stuck as ST
+            dups = await ST.close_duplicate_followups(hub, run, record.issue_id)          # the root cause is fixed: its duplicates are closed, nobody plans them again
+            if dups:
+                await hub.record_task_audit(record.issue_id, "SYSTEM", "DUPLICATES_CLOSED", notes=", ".join(dups)[:280])
         if record.kind in ("task", "fix"):
             kanban_state = "DEVELOPMENT" if result.extra.get("fix_requested") else ("QA_TESTING" if result.status != "FAILED" else "DEVELOPMENT")
         else:

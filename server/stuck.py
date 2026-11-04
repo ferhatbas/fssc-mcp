@@ -598,6 +598,9 @@ def sprint_failure_evidence(hub, run: PipelineRun, sprint: int, limit: int = 120
         covering = [i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") != "DONE" and f in (i.get("foreign_files") or [])]
         if covering:
             lines.append(tx("- {file} için açık düzeltme görevi: {ids}", file=f, ids=", ".join(f"{i['id']} ({i.get('status')})" for i in covering[:4])))
+        fixed = [i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") == "DONE" and f in (i.get("foreign_files") or [])]
+        if fixed:
+            lines.append(tx("- {file} zaten düzeltildi: {ids} (DONE); bu test için yeni görev açma, hâlâ düşüyorsa neden farklıdır", file=f, ids=", ".join(i["id"] for i in fixed[:3])))
     return nl.join(lines)[:limit]
 
 
@@ -613,6 +616,35 @@ async def resolve_leftover_chain_questions(hub) -> List[str]:
             except Exception as e:  # noqa: BLE001
                 log.warning("stuck: could not resolve leftover chain question %s: %s", q.get("id"), e)
     return done
+
+
+async def close_duplicate_followups(hub, run: PipelineRun, done_id: str) -> List[str]:
+    """The root-cause task `done_id` passed: other open, not yet started follow-up tasks that cover the same failing test files are duplicates. They are soft-deleted
+        with the reason, and items that depended on a duplicate now depend on the done task (real run: JIRA-115/117 stayed open after JIRA-113 fixed the stock contract
+        and the planner picked one of them for a whole sprint)."""
+    from . import jira_plus as JP
+    done = hub.jira_issues.get(done_id) or {}
+    files = set(done.get("foreign_files") or [])
+    if not files or done.get("status") != "DONE":
+        return []
+    closed: List[str] = []
+    for i in list(hub.jira_issues.values()):
+        if i.get("id") == done_id or i.get("origin") != "DIAGNOSIS" or i.get("deleted") or i.get("status") != "BACKLOG":
+            continue
+        if not (set(i.get("foreign_files") or []) & files):
+            continue
+        try:
+            await JP.delete_issue(hub, i["id"], "SYSTEM", tx("{done} ile aynı kırık testi kapsıyordu; {done} geçti, bu iş kopya olarak kapatıldı.", done=done_id))
+            closed.append(i["id"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("stuck: could not close duplicate %s: %s", i.get("id"), e)
+    if closed:
+        for i in hub.jira_issues.values():
+            deps = list(i.get("depends_on") or [])
+            if any(d in closed for d in deps):
+                i["depends_on"] = list(dict.fromkeys([done_id if d in closed else d for d in deps]))
+        hub.mark_dirty()
+    return closed
 
 
 async def advise_circuit_break(hub, run: PipelineRun, detail: str, sprint: int) -> None:

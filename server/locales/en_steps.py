@@ -810,6 +810,10 @@ EN = {
         'The same problem persists across sprints: the evidence was given to the next planning meeting as input.',
     'İş zaten geçti; teşhis uygulanmadı (done is done).':
         'The item already passed; the diagnosis was not applied (done is done).',
+    '{done} ile aynı kırık testi kapsıyordu; {done} geçti, bu iş kopya olarak kapatıldı.':
+        'Covered the same broken test as {done}; {done} passed, this item is closed as a duplicate.',
+    '- {file} zaten düzeltildi: {ids} (DONE); bu test için yeni görev açma, hâlâ düşüyorsa neden farklıdır':
+        '- {file} is already fixed: {ids} (DONE); open no new task for this test, if it still fails the cause is different',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':
