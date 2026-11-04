@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowUp, Folder, FolderGit2, FolderCheck, HardDrive, Home, RefreshCw, Search, X, Check } from 'lucide-react';
+import { ArrowUp, Folder, FolderGit2, FolderCheck, FolderPlus, HardDrive, Home, RefreshCw, Search, X, Check } from 'lucide-react';
 import { api } from '../config';
 import { useI18n } from '../i18n';
 
@@ -10,7 +10,7 @@ interface BrowseResult {
   parent: string | null;
   dirs: BrowseDir[];
   roots: { name: string; path: string }[];
-  suggestions: { name: string; path: string }[];
+  suggestions: { key?: string; name: string; path: string }[];
   is_root_list: boolean;
   has_workspace?: boolean;
   is_git?: boolean;
@@ -31,6 +31,9 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [manual, setManual] = useState('');
+  const [creating, setCreating] = useState(false);          // the inline "New folder" row
+  const [newName, setNewName] = useState('');
+  const [createBusy, setCreateBusy] = useState(false);
 
   const load = useCallback(async (path: string) => {
     setLoading(true);
@@ -55,6 +58,26 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
   useEffect(() => {
     if (isOpen) load(initialPath || '');
   }, [isOpen, initialPath, load]);
+  useEffect(() => { if (!isOpen) { setCreating(false); setNewName(''); } }, [isOpen]);
+
+  // creates the folder inside the folder that is open, then goes into it (so "Select This Folder" picks the new one)
+  const createFolder = async () => {
+    if (!data?.path || !newName.trim()) return;
+    setCreateBusy(true);
+    setError('');
+    try {
+      const res = await fetch(api('/api/fs/mkdir'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parent: data.path, name: newName.trim() }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(body.error || `HTTP ${res.status}`); return; }
+      setCreating(false);
+      setNewName('');
+      await load(body.path);
+    } catch (e: any) {
+      setError(String(e?.message || e));
+    } finally {
+      setCreateBusy(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -106,10 +129,20 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
           ))}
           {(data?.suggestions || []).map(s => (
             <button key={s.path} onClick={() => load(s.path)} title={s.path} className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-sunk border border-line text-ink2 hover:text-ink hover:border-line2 transition">
-              <Home className="w-3 h-3 text-info" />{s.name}
+              <Home className="w-3 h-3 text-info" />{s.key ? t(`project.folder.sug.${s.key}`, undefined, s.name) : s.name}
             </button>
           ))}
-          <div className="ml-auto relative">
+          <button
+            type="button"
+            onClick={() => { setCreating(v => !v); setNewName(''); setError(''); }}
+            disabled={!canSelect}
+            aria-pressed={creating}
+            title={t('project.folder.newFolderTitle', undefined, 'Açık klasörün içinde yeni bir klasör oluştur')}
+            className={`ml-auto inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md border transition disabled:opacity-40 ${creating ? 'bg-ink text-bg border-ink' : 'bg-sunk border-line text-ink2 hover:text-ink hover:border-line2'}`}
+          >
+            <FolderPlus className="w-3 h-3" />{t('project.folder.newFolder', undefined, 'Yeni klasör')}
+          </button>
+          <div className="relative">
             <Search className="w-3 h-3 text-ink3 absolute left-2 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -120,6 +153,28 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ isOpen, initialPat
             />
           </div>
         </div>
+
+        {creating && (
+          <form className="px-4 py-2 border-b border-line flex items-center gap-2 bg-panel2/60" onSubmit={e => { e.preventDefault(); createFolder(); }}>
+            <FolderPlus className="w-4 h-4 text-ac shrink-0" />
+            <input
+              autoFocus
+              type="text"
+              value={newName}
+              onChange={e => setNewName(e.target.value)}
+              placeholder={t('project.folder.newFolderPlaceholder', undefined, 'Yeni klasörün adı')}
+              maxLength={100}
+              aria-label={t('project.folder.newFolder', undefined, 'Yeni klasör')}
+              className="flex-1 bg-sunk border border-line rounded-md px-2.5 py-1.5 text-[11px] font-mono text-ink placeholder-ink3 focus:outline-none focus:border-ac"
+            />
+            <button type="submit" disabled={createBusy || !newName.trim()} className="px-3 py-1.5 rounded-md bg-ink text-bg text-xs font-bold hover:opacity-90 transition disabled:opacity-40">
+              {t('project.folder.create', undefined, 'Oluştur')}
+            </button>
+            <button type="button" onClick={() => { setCreating(false); setNewName(''); }} className="px-2.5 py-1.5 rounded-md border border-line bg-panel text-ink text-xs hover:border-line2 transition">
+              {t('common.cancel', undefined, 'Vazgeç')}
+            </button>
+          </form>
+        )}
 
         {/* Folder list */}
         <div className="flex-1 overflow-y-auto p-2 min-h-[220px]">

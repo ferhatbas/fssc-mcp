@@ -931,6 +931,16 @@ async def browse_folders(path: str = "", show_hidden: int = 0):
         return JSONResponse(status_code=e.status_code, content={"error": str(e)})
 
 
+@app.post("/api/fs/mkdir")
+async def make_folder_endpoint(body: Dict[str, Any]):
+    """Dashboard folder picker 'New folder': creates one folder inside an existing folder (validated name, no intermediate folders)."""
+    from .fs_browse import BrowseError, make_folder
+    try:
+        return JSONResponse(content={"status": "OK", **make_folder(str((body or {}).get("parent") or ""), str((body or {}).get("name") or ""))})
+    except BrowseError as e:
+        return JSONResponse(status_code=e.status_code, content={"error": str(e)})
+
+
 @app.post("/api/projects/add")
 async def add_project(body: Dict[str, Any]):
     """Registers a new project folder with the system."""

@@ -1,5 +1,9 @@
 """İngilizce katalog: REST/MCP yanıt metinleri ve API yardımcı modülleri (main, stdio_proxy, claude_log, claude_transcripts, durability, fs_browse, migrate_docs, migrate_layout, purge, llm.parsing, mcp_models)."""
 EN = {
+    "Çalışma alanları": "Workspaces",
+    "Bu ad zaten var: {name}": "This name already exists: {name}",
+    "Klasör oluşturulamadı: {e}": "Could not create the folder: {e}",
+    "Geçersiz klasör adı: ad boş olamaz, \\ / : * ? \" < > | içeremez ve en çok 100 karakter olabilir.": "Invalid folder name: it cannot be empty, cannot contain \\ / : * ? \" < > | and can be at most 100 characters.",
     "… (kırpıldı; {n} karakter)": "… (truncated; {n} characters)",
     "Düşünce metni bu transkriptte saklanmamış (yalnızca imza).": "Thinking text was not stored in this transcript (signature only).",
     "\n… (kırpıldı; toplam {n} karakter)": "\n… (truncated; {n} characters total)",

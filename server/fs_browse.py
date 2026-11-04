@@ -9,6 +9,7 @@ The server is bound to 127.0.0.1; this endpoint is used only by the dashboard on
 from __future__ import annotations
 
 import os
+import re
 import stat
 import sys
 from .i18n import translate as tx, N_
@@ -57,9 +58,37 @@ def suggestions() -> List[Dict[str, str]]:
     """Commonly used starting points: the user folder, the parent of the repo root, Desktop/Documents."""
     home = os.path.expanduser("~")
     repo_parent = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    cands = [(tx("Kullanıcı klasörü"), home), (tx("Projeler (depo üstü)"), repo_parent),
-             (tx("Masaüstü"), os.path.join(home, "Desktop")), (tx("Belgeler"), os.path.join(home, "Documents"))]
-    return [{"name": n, "path": p} for n, p in cands if os.path.isdir(p)]
+    # `key` lets the dashboard translate the label in ITS language (the server text follows the project language, which is why an English dashboard showed Turkish labels)
+    cands = [("home", tx("Kullanıcı klasörü"), home), ("projects", tx("Projeler (depo üstü)"), repo_parent),
+             ("desktop", tx("Masaüstü"), os.path.join(home, "Desktop")), ("documents", tx("Belgeler"), os.path.join(home, "Documents")),
+             ("workspaces", tx("Çalışma alanları"), "/workspaces")]                    # the Docker version keeps generated projects in /workspaces
+    return [{"key": k, "name": n, "path": p} for k, n, p in cands if os.path.isdir(p)]
+
+
+_BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+
+
+def make_folder(parent: str, name: str) -> Dict[str, str]:
+    """Creates ONE new folder inside an existing folder (the dashboard's "New folder" button in the folder picker). The name is validated: no path separators,
+    no `..`, no characters Windows forbids, no reserved device names, no trailing dot or space, at most 100 characters. Never creates intermediate folders."""
+    name = str(name or "").strip()
+    if (not name or len(name) > 100 or name in (".", "..") or _BAD_NAME.search(name) or name.endswith((".", " "))
+            or name.split(".")[0].lower() in _RESERVED):
+        raise BrowseError(tx("Geçersiz klasör adı: ad boş olamaz, \\ / : * ? \" < > | içeremez ve en çok 100 karakter olabilir."), 400)
+    base = os.path.abspath(os.path.expanduser(str(parent or "").strip().strip('"')))
+    if not str(parent or "").strip() or not os.path.isdir(base):
+        raise BrowseError(tx("Klasör bulunamadı: {norm}", norm=base), 404)
+    target = os.path.join(base, name)
+    if os.path.exists(target):
+        raise BrowseError(tx("Bu ad zaten var: {name}", name=name), 409)
+    try:
+        os.mkdir(target)
+    except PermissionError:
+        raise BrowseError(tx("Erişim reddedildi: {norm}", norm=base), 403)
+    except OSError as e:
+        raise BrowseError(tx("Klasör oluşturulamadı: {e}", e=e), 400)
+    return {"path": target, "name": name, "parent": base}
 
 
 def browse(path: Optional[str], show_hidden: bool = False, limit: int = 400) -> Dict[str, Any]:
