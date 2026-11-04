@@ -32,8 +32,8 @@ ARCHITECTURE_FILES = ["<docs>/PRD.md", "<docs>/ARCHITECTURE.md", "<docs>/openapi
 NL = chr(10)
 
 
-HINT_TOTAL_BUDGET = 70000      # characters of existing files shown to a task/fix step
-HINT_PER_FILE = 30000          # one file is shown whole up to this size (a bigger file is cut and the cut is marked)
+HINT_TOTAL_BUDGET = 120000      # characters of existing files shown to a task/fix step
+HINT_PER_FILE = 60000          # one file is shown whole up to this size (a bigger file is cut and the cut is marked)
 
 class TaskHandler(StepHandler):
     """A single development task derived from a Jira item (or its fix round)."""
@@ -73,6 +73,8 @@ class TaskHandler(StepHandler):
         self.payload_schema = {
             "task_key": self.task_key,
             "files": [{"path": tx("göreli/dosya/yolu"), "content": tx("dosyanın TAM içeriği (parça değil)")}],
+            "edits": [{"path": tx("göreli/dosya/yolu"), "find": tx("dosyada TAM BİR KEZ geçen metin"), "replace": tx("yerine yazılacak metin")}],
+            "need_context": [{"path": tx("göreli/dosya/yolu"), "from_line": 1, "to_line": 120}],
             "tests_added": [tx("eklenen/güncellenen test dosyaları")],
             "notes_for_qa": tx("QA için kısa not (nasıl test edilir, bilinen sınırlar)"),
             "root_cause": tx("(yalnızca düzeltme turunda) hatanın kök nedeni"),
@@ -239,7 +241,21 @@ class TaskHandler(StepHandler):
             parts.append("\n" + snap)
         # Whole files, not their first 9000 characters: the delivery contract asks for the WHOLE file back, and a model that was shown 66% of a 13.7k file
         # (orderService.js, sprint 21) rewrote the part it never saw and broke other items' tests, round after round.
-        related = ctx.read_files_budget(self._hint_files(ctx), total_budget=HINT_TOTAL_BUDGET, per_file=HINT_PER_FILE)
+        # Files the diagnosis asked to see whole (the model decided it needs them) come first
+        from .. import context_audit as CA
+        asked_specs = CA.valid_requests(ctx.project_dir, self.issue.get("context_files"))
+        asked = CA.whole_paths(asked_specs)
+        related = ctx.read_files_budget(asked, total_budget=CA.REQUESTED_TOTAL, per_file=CA.REQUESTED_PER_FILE) if asked else {}
+        related.update(ctx.read_files_budget([h for h in self._hint_files(ctx) if h not in asked], total_budget=HINT_TOTAL_BUDGET, per_file=HINT_PER_FILE))
+        for label, text in CA.requested_blocks(ctx.project_dir, asked_specs).items():
+            parts.append("\n" + tx("## İstenen bölüm: {label}", label=label) + f"\n```\n{text}\n```")
+        seen = CA.manifest(ctx.project_dir, related)
+        mine = next((s for s in reversed(ctx.run.steps) if s.order == ctx.order and s.issue_id == ctx.issue_id and s.kind in ("task", "fix")), None)
+        if mine is not None:
+            mine.context = seen                  # a fact for the next diagnosis: what the model really saw
+        notice = CA.cut_notice(ctx.project_dir, seen)
+        if notice:
+            parts.append("\n" + notice)
         for rel, content in related.items():
             parts.append("\n" + tx("## Mevcut dosya: {rel}", rel=rel) + f"\n```\n{content}\n```")
 
@@ -259,6 +275,12 @@ class TaskHandler(StepHandler):
                 "- Bağımlılık eklediysen manifesti (requirements.txt / package.json / composer.json) de güncelle.\n"
                 "- Sunucu teslimden sonra sözdizimi, build ve test komutlarını koşacak; başarısız olursa düzeltme turu açılır.")
         )
+        parts.append(tx("## Bağlam isteme ve küçük düzenleme\n"
+                        "- Bir dosyanın yalnızca bir bölümünü görmen yetiyorsa ya da dosya kesik gösterildiyse, bu turda teslim yerine `need_context` ver: "
+                        "[{\"path\": ..., \"from_line\": ..., \"to_line\": ...}] ya da [{\"path\": ..., \"around\": \"işlevAdı\", \"lines\": 120}] ya da yalnızca [{\"path\": ...}] (tam dosya). "
+                        "Sunucu o bölümleri satır numarasıyla geri verir; sonra teslimi ver. Gereksiz yere isteme: gördüklerin yetiyorsa doğrudan teslim et.\n"
+                        "- Büyük bir dosyada küçük değişiklik için dosyanın tamamını yazma: `edits` ver ([{\"path\": ..., \"find\": \"dosyada TAM BİR KEZ geçen metin\", \"replace\": \"yeni metin\"}]); "
+                        "sunucu yeni dosyayı kendisi kurar. `find` birden çok yerde geçiyorsa çevre satırlarla benzersiz yap."))
         return ctx.r("\n".join(parts))
 
     def output_contract(self, ctx: StepContext) -> str:
@@ -373,6 +395,16 @@ class TaskHandler(StepHandler):
         return bool(feats) and feats[0].get("id") == ctx.issue_id
 
     def render(self, ctx: StepContext, env: Dict[str, Any]) -> StepResult:
+        from .. import context_audit as CA
+        from ..llm.parsing import StepOutputError
+        payload0 = env.get("payload", {}) if isinstance(env.get("payload"), dict) else {}
+        need = payload0.get("need_context")
+        if need and not payload0.get("files") and not payload0.get("edits") and int(getattr(ctx.record, "attempts", 0) or 0) <= 1:
+            specs = CA.valid_requests(ctx.project_dir, need)          # the model asked for pieces instead of delivering: answer with exactly those (the step is asked again)
+            if specs:
+                msg = tx("İstediğin bağlam aşağıda (satır numaralı). Şimdi teslimi bu bölümlere göre ver (`files` ya da `edits`); yeniden bağlam isteme.")
+                raise StepOutputError(msg, [msg + "\n" + CA.requested_reply(ctx.project_dir, specs)])
+        CA.apply_edits(ctx.project_dir, payload0)                    # `edits` -> whole files, so every later guard sees the full result
         result = super().render(ctx, env)
         if self.design:
             from ..llm.parsing import StepOutputError

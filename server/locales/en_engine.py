@@ -1,5 +1,57 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    '«{text}» dosyada bulunamadı.':
+        "'{text}' was not found in the file.",
+    '`edits` bir liste olmalı: [{path, find, replace}].':
+        '`edits` must be a list: [{path, find, replace}].',
+    'Geçersiz düzenleme: {path} (var olan bir dosya yolu ve boş olmayan `find` gerekir).':
+        'Invalid edit: {path} (an existing file path and a non-empty `find` are required).',
+    '{path}: `find` metni dosyada {n} kez geçiyor (TAM BİR KEZ geçmeli). Daha çok çevre satırı ekleyerek benzersiz yap ya da bölümü `need_context` ile iste.':
+        '{path}: the `find` text occurs {n} times in the file (it must occur EXACTLY ONCE). Make it unique with more surrounding lines, or ask for the section with `need_context`.',
+    'DİKKAT: şu dosyalar bağlam sınırı yüzünden KESİK gösterildi: {files}. Görmediğin kodu varsayma ve kesik dosyayı baştan yazma. İhtiyacın olan bölümleri `need_context` ile iste (bu turda `files` ve `edits` vermeden): [{{"path": ..., "from_line": ..., "to_line": ...}}] ya da [{{"path": ..., "around": "işlevAdı", "lines": 120}}]. Kesik dosyada değişikliği `edits` ile ver: [{{"path": ..., "find": "dosyada TAM BİR KEZ geçen metin", "replace": "yeni metin"}}].':
+        'WARNING: these files were shown CUT because of the context limit: {files}. Do not assume code you did not see and do not rewrite a cut file from the top. Ask for the parts you need with `need_context` (in this round, without `files` and `edits`): [{{"path": ..., "from_line": ..., "to_line": ...}}] or [{{"path": ..., "around": "functionName", "lines": 120}}]. Deliver changes to a cut file with `edits`: [{{"path": ..., "find": "text that occurs EXACTLY ONCE in the file", "replace": "new text"}}].',
+    'Dosya içeriği ({path}, satır no ile): {items}':
+        'File contents ({path}, with line numbers): {items}',
+    'göreli/dosya/yolu (tam dosya)':
+        'relative/file/path (whole file)',
+    'işlevAdı':
+        'functionName',
+    'Kendine sor: önceki turlar neden işe yaramadı? Geliştirici gereken dosyaların hepsini TAMAMEN görebildi mi (KESİK dosya var mı)? Her düzeltme önceden geçen testleri bozuyor mu (YENİ düşenler)? Cevap «görmediği kodu yeniden yazdı» ise geliştiricinin görmesi gereken bölümleri `context_files` içinde ver (dosya yolu, satır aralığı ya da bir işlev adı çevresi; büyük dosyanın hepsini istemek gerekmez); sunucu onları bir sonraki turda gösterir.':
+        "Ask yourself: why did the earlier rounds not work? Could the developer see ALL the files it needed in full (is any file CUT)? Does every fix break tests that passed before (NEW failures)? If the answer is 'it rewrote code it never saw', give the parts the developer must see in `context_files` (file path, a line range or the surroundings of a function name; asking for the whole of a big file is not necessary); the server shows them in the next round.",
+    '## İstenen bölüm: {label}':
+        '## Requested section: {label}',
+    '## Bağlam isteme ve küçük düzenleme\n- Bir dosyanın yalnızca bir bölümünü görmen yetiyorsa ya da dosya kesik gösterildiyse, bu turda teslim yerine `need_context` ver: [{"path": ..., "from_line": ..., "to_line": ...}] ya da [{"path": ..., "around": "işlevAdı", "lines": 120}] ya da yalnızca [{"path": ...}] (tam dosya). Sunucu o bölümleri satır numarasıyla geri verir; sonra teslimi ver. Gereksiz yere isteme: gördüklerin yetiyorsa doğrudan teslim et.\n- Büyük bir dosyada küçük değişiklik için dosyanın tamamını yazma: `edits` ver ([{"path": ..., "find": "dosyada TAM BİR KEZ geçen metin", "replace": "yeni metin"}]); sunucu yeni dosyayı kendisi kurar. `find` birden çok yerde geçiyorsa çevre satırlarla benzersiz yap.':
+        '## Asking for context and small edits\n- If you only need to see part of a file, or a file was shown cut, give `need_context` instead of a delivery in this round: [{"path": ..., "from_line": ..., "to_line": ...}] or [{"path": ..., "around": "functionName", "lines": 120}] or just [{"path": ...}] (whole file). The server returns those sections with line numbers; then deliver. Do not ask needlessly: if what you saw is enough, deliver directly.\n- For a small change in a big file do not write the whole file: give `edits` ([{"path": ..., "find": "text that occurs EXACTLY ONCE in the file", "replace": "new text"}]); the server builds the new file itself. If `find` occurs in several places, make it unique with surrounding lines.',
+    'İstediğin bağlam aşağıda (satır numaralı). Şimdi teslimi bu bölümlere göre ver (`files` ya da `edits`); yeniden bağlam isteme.':
+        'The context you asked for is below (with line numbers). Now deliver based on these sections (`files` or `edits`); do not ask for context again.',
+    'dosyada TAM BİR KEZ geçen metin':
+        'text that occurs EXACTLY ONCE in the file',
+    'yerine yazılacak metin':
+        'text to put in its place',
+    'Teşhis: geliştiriciye şu dosyalar/bölümler gösterilecek: {files}':
+        'Diagnosis: the developer will be shown these files/sections: {files}',
+    '- {path}: modele {shown} / {size} karakter gösterildi (KESİK)':
+        '- {path}: the model was shown {shown} / {size} characters (CUT)',
+    '- {path}: {size} karakter, tamamı gösterildi':
+        '- {path}: {size} characters, shown whole',
+    'DİKKAT: şu dosyalar bağlam sınırı yüzünden KESİK gösterildi: {files}. Kesik dosyayı baştan yazma; eksik kısmı varsayma. Bu dosyalarda yalnızca gösterilen bölümü ve açıkça gerekeni değiştir, değiştiremiyorsan teslimde `questions` alanına hangi dosyanın tamamına ihtiyacın olduğunu yaz.':
+        'WARNING: these files were shown CUT because of the context limit: {files}. Do not rewrite a cut file from the top and do not assume the missing part. In these files change only what you can see and what is explicitly needed; if you cannot, write in `questions` which file you need whole.',
+    '- tur {n}: düşen test dosyaları: {files}':
+        '- round {n}: failing test files: {files}',
+    ' · önceki turda geçip bu turda YENİ düşenler: {new}':
+        ' · NEW failures (passed in the round before): {new}',
+    'geliştiricinin TAMAMINI görmesi gereken, kanıt paketinde KESİK görünen ya da eksik olan proje dosyaları (yoksa boş liste)':
+        'project files the developer must see WHOLE: files that look CUT or missing in the evidence pack (empty list if none)',
+    '## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler, geliştiricinin gördüğü dosyalar)':
+        "## Evidence pack (verified by the server: who delivered the broken test, the item's state, earlier attempts, the files the developer saw)",
+    'Kendine sor: önceki turlar neden işe yaramadı? Geliştirici gereken dosyaların hepsini TAMAMEN görebildi mi (KESİK dosya var mı)? Her düzeltme önceden geçen testleri bozuyor mu (YENİ düşenler)? Cevap «görmediği kodu yeniden yazdı» ise ilgili dosyaları `context_files` içinde ver; sunucu onları bir sonraki turda tam gösterir.':
+        "Ask yourself: why did the earlier rounds not work? Could the developer see ALL the files it needed in full (is any file CUT)? Does every fix break tests that passed before (NEW failures)? If the answer is 'it rewrote code it never saw', give those files in `context_files`; the server shows them whole in the next round.",
+    '- Turlara göre düşen testler (yeni düşenler = bir önceki düzeltmenin bozduğu testler):':
+        '- Failing tests per round (new failures = tests broken by the previous fix):',
+    '- Geliştirici son turda şu dosyaları gördü (teslim sözleşmesi dosyanın TAMAMINI ister; kesik görülen dosyada görmediği kodu silmiş ya da yeniden yazmış olabilir):':
+        '- In the last round the developer saw these files (the delivery contract asks for the WHOLE file; in a file seen cut it may have dropped or rewritten code it never saw):',
+    'Teşhis: geliştiriciye şu dosyalar tam gösterilecek: {files}':
+        'Diagnosis: the developer will be shown these files whole: {files}',
     "Teslim mevcut dosyadan kod siliyor ({file}: {names}); dosyanın tamamını verirken mevcut dışa aktarımları koru.":
         "The delivery removes code from an existing file ({file}: {names}); keep the existing exports when giving the whole file.",
     "{file}: şu işlevler/dışa aktarımlar yeni içerikte yok: {names}. Sana verilen kopya kesik olabilir; dosyanın TAMAMINI ver ve mevcut işlevleri koru, yalnızca ekle ya da değiştir.":

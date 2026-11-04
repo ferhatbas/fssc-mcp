@@ -209,8 +209,10 @@ def normalize_diagnosis(payload: Dict[str, Any]) -> Dict[str, Any]:
     rec = str(payload.get("recommended") or "").strip().upper()[:1]
     if rec not in {o["key"] for o in opts}:
         rec = next((o["key"] for o in opts if o["kind"] in ("fix", "task")), opts[0]["key"])
+    ctx_files = payload.get("context_files")
     return {"cause": str(payload.get("cause") or "")[:120], "diagnosis": diagnosis[:600], "options": opts, "recommended": rec,
-            "rationale": str(payload.get("rationale") or "")[:500], "needs_manager": bool(payload.get("needs_manager"))}
+            "rationale": str(payload.get("rationale") or "")[:500], "needs_manager": bool(payload.get("needs_manager")),
+            "context_files": [x for x in ctx_files if isinstance(x, (str, dict))][:12] if isinstance(ctx_files, list) else []}
 
 
 def diagnosis_enabled(hub, run: PipelineRun) -> bool:
@@ -237,7 +239,7 @@ def history_summary(hub, run: PipelineRun, issue_id: str) -> str:
     return nl.join(lines)
 
 
-def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500) -> str:
+def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 2600) -> str:
     """Facts the server already knows that decide WHO must fix a failure (the model otherwise only sees the failed output):
         for every failing test file: which item delivered it (in this run or an earlier one), that item's state, whether it is among THIS delivery's files, and where else it failed;
         plus how often this item was already fixed / re-scoped and how often the same error signature came back. Costs no tokens; '' when there is nothing to add."""
@@ -270,6 +272,14 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500)
     sigs = [s.error_sig for s in same if getattr(s, "error_sig", None)]
     repeated = max((sigs.count(x) for x in set(sigs)), default=0)
     lines.append(tx("- Bu işte düzeltme turu: {f}, yeniden kapsamlama: {r}, aynı hata imzasının tekrarı: {n}", f=fixes, r=rescopes, n=repeated))
+    from . import context_audit as CA
+    trend = CA.round_trend(same, _failed_test_files)
+    if trend:
+        lines.append(tx("- Turlara göre düşen testler (yeni düşenler = bir önceki düzeltmenin bozduğu testler):") + nl + nl.join(trend))
+    seen = next((s.context for s in reversed(same) if s.kind in ("task", "fix") and s.context), None)
+    if seen:
+        lines.append(tx("- Geliştirici son turda şu dosyaları gördü (teslim sözleşmesi dosyanın TAMAMINI ister; kesik görülen dosyada görmediği kodu silmiş ya da yeniden yazmış olabilir):")
+                     + nl + nl.join(CA.manifest_lines(seen)))
     return (nl.join(lines))[:limit]
 
 
@@ -397,6 +407,15 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
         await hub.update_jira_issue(issue_id, {"audit_action": "DIAGNOSIS_IGNORED", "audit_notes": tx("İş zaten geçti; teşhis uygulanmadı (done is done).")[:280]})
         return
     rec_opt = next(o for o in diag["options"] if o["key"] == diag["recommended"])
+    if diag.get("context_files"):
+        # the model said which files the developer must see whole; the server only checks that they exist inside the project (hard caps in context_audit)
+        from . import context_audit as CA
+        asked = CA.valid_requests(P.project_dir_for(hub, run), diag["context_files"])
+        if asked:
+            merged = CA.valid_requests(P.project_dir_for(hub, run), [*asked, *(issue.get("context_files") or [])])
+            label = ", ".join(f"{a['path']}" + (f":{a.get('from_line') or ''}-{a.get('to_line') or ''}" if (a.get("from_line") or a.get("to_line")) else (f"~{a['around']}" if a.get("around") else "")) for a in merged)
+            await hub.update_jira_issue(issue_id, {"context_files": merged, "audit_action": "CONTEXT_REQUESTED",
+                                                   "audit_notes": tx("Teşhis: geliştiriciye şu dosyalar/bölümler gösterilecek: {files}", files=label)[:280]})
     from . import lessons as LS
     sig = hashlib.sha1(f"{rec_opt['kind']}|{rec_opt['role']}|{rec_opt['instruction']}".encode("utf-8")).hexdigest()[:12]
     tried = list(issue.get("auto_remedies") or [])

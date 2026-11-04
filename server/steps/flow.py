@@ -170,6 +170,7 @@ class DiagnoseHandler(StepHandler):
                         {"key": "C", "kind": "stop", "label": tx("Dur, ben bakacağım")}],
             "recommended": "A", "rationale": tx("neden bu seçenek önerildi"),
             "needs_manager": False,
+            "context_files": [{"path": tx("göreli/dosya/yolu"), "from_line": 1, "to_line": 200}, {"path": tx("göreli/dosya/yolu"), "around": tx("işlevAdı"), "lines": 120}, tx("göreli/dosya/yolu (tam dosya)")],
         }
 
     def build_user_prompt(self, ctx: StepContext) -> str:
@@ -189,7 +190,9 @@ class DiagnoseHandler(StepHandler):
             parts.append(nl + tx("## SON TEŞHİS: bu işte önceki denemeler başarısız oldu. Önce neden başarısız olduklarını açıkla (hangi düzeltme neden işe yaramadı), sonra daha önce denenenden FARKLI çözümler sun.")
                          + nl + str(sc.get("history") or ""))
         if sc.get("evidence"):
-            parts.append(nl + tx("## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler)") + nl + str(sc["evidence"]))
+            parts.append(nl + tx("## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler, geliştiricinin gördüğü dosyalar)") + nl + str(sc["evidence"]))
+            parts.append(tx("Kendine sor: önceki turlar neden işe yaramadı? Geliştirici gereken dosyaların hepsini TAMAMEN görebildi mi (KESİK dosya var mı)? Her düzeltme önceden geçen testleri bozuyor mu "
+                            "(YENİ düşenler)? Cevap «görmediği kodu yeniden yazdı» ise geliştiricinin görmesi gereken bölümleri `context_files` içinde ver (dosya yolu, satır aralığı ya da bir işlev adı çevresi; büyük dosyanın hepsini istemek gerekmez); sunucu onları bir sonraki turda gösterir."))
         if sc.get("excerpt"):
             parts.append(nl + tx("## Başarısız doğrulama çıktısı") + nl + "```" + nl + str(sc["excerpt"]) + nl + "```")
         if sc.get("sources"):

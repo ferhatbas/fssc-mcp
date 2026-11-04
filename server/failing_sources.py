@@ -79,7 +79,7 @@ def sources_for(verification: Optional[Dict[str, Any]], project_dir: str, max_te
     return out
 
 
-def sources_md(verification: Optional[Dict[str, Any]], project_dir: str, title: str, per_file: int = 6000, total: int = 14000) -> str:
+def sources_md(verification: Optional[Dict[str, Any]], project_dir: str, title: str, per_file: int = 40000, total: int = 90000) -> str:
     """Markdown with the contents (clipped) for prompts that are plain text (the diagnosis)."""
     nl = chr(10)
     parts: List[str] = []
@@ -89,9 +89,11 @@ def sources_md(verification: Optional[Dict[str, Any]], project_dir: str, title: 
             break
         try:
             with open(os.path.join(project_dir, *rel.split("/")), encoding="utf-8", errors="replace") as fh:
-                text = fh.read(min(per_file, remaining))
+                whole = fh.read(400000)
         except OSError:
             continue
+        text = whole[:min(per_file, remaining)]
         remaining -= len(text)
-        parts.append(f"### {rel}{nl}```{nl}{text}{nl}```")
+        note = f" (shown {len(text)} of {len(whole)} characters: CUT)" if len(text) < len(whole) else ""
+        parts.append(f"### {rel}{note}{nl}```{nl}{text}{nl}```")
     return (f"{title}{nl}" + nl.join(parts)) if parts else ""

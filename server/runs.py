@@ -56,6 +56,7 @@ class StepRecord:
     dod: Optional[List[Dict[str, Any]]] = None   # strict DoD conditions (autonomy.strict_dod)
     error_sig: str = ""              # error signature of the failed verification (loop breaker)
     commit_note: str = ""            # reason if the commit was stopped/skipped (e.g. secret finding)
+    context: List[Dict[str, Any]] = field(default_factory=list)   # what the model was shown: [{path, size, shown, cut}] (server/context_audit.py)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
