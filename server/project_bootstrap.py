@@ -23,7 +23,20 @@ END = "<!-- fssc:end -->"
 _BLOCK_RE = re.compile(re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", re.DOTALL)
 
 
+CONTAINER_NAME = "fssc"          # devops/compose.yaml container_name
+
+
+def in_container() -> bool:
+    return os.path.exists("/.dockerenv") or os.environ.get("FSSC_IN_CONTAINER") == "1"
+
+
 def mcp_config() -> Dict[str, Any]:
+    if in_container():
+        # The server runs in Docker but Claude runs on the host: the container's interpreter and /app do not exist there (real run 2026-11-04: CONNECTION_CLOSED).
+        # Reach the stdio proxy through `docker exec` instead.
+        return {"mcpServers": {"fssc-visual-observer": {
+            "command": "docker", "args": ["exec", "-i", CONTAINER_NAME, "python", "-m", "server.main", "--mode", "stdio"],
+        }}}
     return {"mcpServers": {"fssc-visual-observer": {
         "command": sys.executable, "args": ["-m", "server.main", "--mode", "stdio"], "cwd": REPO_ROOT,
         "env": {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "OBSERVER_PORT": str(SERVER_PORT), "PYTHONPATH": REPO_ROOT},
