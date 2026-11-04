@@ -32,7 +32,7 @@ export const SprintKpiStrip: React.FC = () => {
   }, [t]);
   useEffect(() => {
     void load();
-    const iv = setInterval(load, 30000);
+    const iv = setInterval(load, 5000);
     return () => clearInterval(iv);
   }, [load]);
 

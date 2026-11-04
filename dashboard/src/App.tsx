@@ -98,7 +98,7 @@ const CurrentSprintPill: React.FC = () => {
   useEffect(() => {
     const load = () => fetch('/api/sprints/board').then(r => r.json()).then(j => setN(j?.current ? `Sprint ${j.current.sprint_number}` : '')).catch(() => undefined);
     load();
-    const t = setInterval(load, 30000);
+    const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, []);
   return n ? <span className="inline-flex items-center h-[22px] px-2.5 rounded-full bg-acd text-ac border border-ac/30 text-[11.5px] font-medium whitespace-nowrap">{n}</span> : null;

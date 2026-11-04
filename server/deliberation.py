@@ -133,6 +133,13 @@ class DeliberationEngine:
         session.auto_rounds = True
         self.active_session = session
 
+        # Owner rule: the model writes the deliberation about THIS project's real state (sprints, failing tests, open tasks); the template below is the fallback
+        from . import deliberation_llm as DLM
+        model_out = None
+        try:
+            model_out = await DLM.generate(self.hub, spec_data, project_dir)
+        except Exception:  # noqa: BLE001 - never let the model path break the session
+            model_out = None
         # Deliberation steps
         steps = [
             {
@@ -191,6 +198,9 @@ class DeliberationEngine:
             }
         ]
 
+        if model_out is not None:
+            steps = model_out["turns"]
+            session.auto_rounds = False                  # a revision round is asked from the model again, not produced from the template
         # Publish the messages one by one
         for step in steps:
             msg_dict = session.add_message(
@@ -223,7 +233,7 @@ class DeliberationEngine:
             if delay_between_messages > 0:
                 await asyncio.sleep(delay_between_messages)
 
-        session.proposals = [
+        template_proposals = [
             {"id": "A", "title": tx("Plan A: Çok Katmanlı Modüler Monolit"), "summary": tx("{be} + {cl}, OpenAPI 3.0 sözleşmesiyle ayrışmış katmanlar.", be=be, cl=cl),
              "stack": [be, cl, db, "Docker"], "pros": [tx("Hızlı MVP"), tx("Düşük karmaşıklık"), tx("Tek dağıtım birimi")],
              "cons": [tx("Çok büyük ölçekte bölünmesi gerekir")], "risk": "LOW", "recommended": True},
@@ -231,13 +241,17 @@ class DeliberationEngine:
              "stack": [be, "RabbitMQ/Kafka", cl, "Kubernetes"], "pros": [tx("Bağımsız ölçekleme"), tx("Ekip başına sahiplik")],
              "cons": [tx("Operasyon yükü"), tx("Dağıtık izleme gereksinimi"), tx("MVP süresi uzar")], "risk": "MEDIUM", "recommended": False},
         ]
+        session.proposals = model_out["proposals"] if model_out is not None else template_proposals
+        rec_plan = next((p for p in session.proposals if p.get("recommended")), session.proposals[0])
         # Agents produce a consensus PROPOSAL; the final decision is the manager's (approve -> CONSENSUS_REACHED, revise -> new round)
         session.status = "AWAITING_APPROVAL"
         session.consensus_summary = {
-            "chosen_plan": tx("Plan A: Çok Katmanlı Modüler {be} Servisi", be=be),
-            "proposed_plan_id": "A",
+            "chosen_plan": (rec_plan.get("title") or "") if model_out is not None else tx("Plan A: Çok Katmanlı Modüler {be} Servisi", be=be),
+            "proposed_plan_id": rec_plan.get("id") or "A",
             "decision": "PROPOSED_BY_CONSENSUS",
-            "agreed_stack": [be, cl, db, tt, "Playwright", "Docker"],
+            "source": "model" if model_out is not None else "template",
+            "summary": (model_out or {}).get("summary") or "",
+            "agreed_stack": (rec_plan.get("stack") or []) if model_out is not None else [be, cl, db, tt, "Playwright", "Docker"],
             "total_participants": 8,
             "completed_at": datetime.datetime.now().isoformat()
         }
