@@ -523,6 +523,8 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
       setBulkMsg(`${t('board.jira.bulkDone', { action, ok: r.ok }, '{action}: {ok} tamam')}${r.failed ? t('board.jira.bulkFailed', { n: r.failed, errors: r.results.filter(x => !x.ok).map(x => `${x.id}: ${x.error}`).join('; ') }, ', {n} kaldı ({errors})') : ''}`);
     } catch (err) { setBulkMsg(`⚠ ${(err as Error).message}`); }
   };
+  // declared before matchesFilter: the filter reads it while the list is computed during render (a later declaration threw "Cannot access before initialization")
+  const [sprints, setSprints] = useState<SprintInfo[]>([]);
   const matchesFilter = (issue: JiraIssue) => {
     if (filterAssignee !== 'ALL' && issue.assignee !== filterAssignee) return false;
     if (filterStatus !== 'ALL' && issue.status !== filterStatus) return false;
@@ -690,7 +692,6 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
 
   // --- Sprint view and manager editing ---
   type SprintInfo = { sprint_number: number; status: string; goal?: string; committed_issue_ids?: string[]; completed_issue_ids?: string[]; blocked?: { reason: string; since?: string; detail?: string } | null };
-  const [sprints, setSprints] = useState<SprintInfo[]>([]);
   const [editing, setEditing] = useState<JiraIssue | null>(null);
   const [editErr, setEditErr] = useState('');
   const loadSprints = async () => {
@@ -1273,7 +1274,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
           >
             <option value="ALL">{t('board.jira.all', undefined, 'Tümü')}</option>
             <option value="BACKLOG">{t('board.jira.backlogUnassigned', undefined, 'Backlog (atanmamış)')}</option>
-            {sprints.map(sp => (
+            {sprints.filter(sp => !(prefs.hideClosed && sp.status === 'CLOSED' && filterSprint !== sp.sprint_number)).map(sp => (
               <option key={sp.sprint_number} value={String(sp.sprint_number)}>
                 Sprint {sp.sprint_number} · {sp.status} {sp.completed_issue_ids?.length || 0}/{sp.committed_issue_ids?.length || 0}
               </option>
