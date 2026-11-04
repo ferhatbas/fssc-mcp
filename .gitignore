@@ -22,6 +22,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+# the dashboard sources live in dashboard/src/lib: the Python `lib/` rule above must not hide them
+!dashboard/src/lib/
 lib64/
 parts/
 sdist/
