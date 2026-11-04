@@ -60,13 +60,26 @@ def normalize_question(q: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def merge_questions(spec_questions: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """Default question set + spec-specific questions (if the same id exists, the one in the spec wins)."""
+    """Default question set + spec-specific questions. If the same id exists, the spec's question text, reason and recommendation win, but the OPTIONS are joined: the spec's own options first,
+    then the default ones it did not repeat. (Real run 2026-11-04: the PM reused the ids `backend`, `database`, `client`, `hosting`, `realtime` with placeholder options and replaced the detailed
+    default choices, so the manager was asked fewer, poorer questions than three days before.)"""
     merged: Dict[str, Dict[str, Any]] = {q["id"]: {**q, "question": tx(q["question"]), "why": tx(q["why"]), "source": "default"} for q in DEFAULT_TECH_QUESTIONS}
     for raw in spec_questions or []:
         q = normalize_question(raw)
         if q:
             base = merged.get(q["id"], {})
-            merged[q["id"]] = {**base, **{k: v for k, v in q.items() if v}}
+            combined = {**base, **{k: v for k, v in q.items() if v}}
+            if base.get("options") and q.get("options"):
+                seen, joined = set(), []
+                for o in [*q["options"], *base["options"]]:
+                    if str(o).strip().lower() not in seen:
+                        seen.add(str(o).strip().lower())
+                        joined.append(o)
+                combined["options"] = joined
+                rec = str(combined.get("recommended") or "")
+                if rec.strip().lower() not in seen:
+                    combined["recommended"] = base.get("recommended") or joined[0]          # the recommendation must be one of the offered options
+            merged[q["id"]] = combined
     return list(merged.values())
 
 

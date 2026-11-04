@@ -109,7 +109,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "verification": {},        # {install, test, build, lint, run, health_url, app_url} - proposed by the architect/DevOps, editable by the user
     "python_isolation": "venv",  # G1: project dependencies are installed into the project's virtual environment (.fs-workspace/venv); 'host' = the FS-SC interpreter (old behaviour)
     "llm_fallback": False,     # G1: no template fallback is PRODUCED on invalid LLM output (the step is FAILED); True = old behaviour (for trials only)
-    "project_language": "tr",  # project language (tr | en): agent output, server texts, agent prompts (see server/i18n.py); the dashboard language is a separate preference
+    "project_language": (os.environ.get("AGY_PROMPT_LANG") or "tr").strip().lower()[:2] if (os.environ.get("AGY_PROMPT_LANG") or "tr").strip().lower()[:2] in ("tr", "en") else "tr",  # project language (tr | en): agent output, server texts, agent prompts (see server/i18n.py); the dashboard language is a separate preference
     "product_first": True,     # product-first mode: backlog cap (backlog_cap), goal-focused work, screen-conformance acceptance gate (fidelity_gate)
     "backlog_cap": 25,         # in product-first mode, once the open backlog items reach this number the architect/PO/decision section opens no new work
     "fidelity_gate": True,     # a design screen task is not counted as done until it is compared with the mockup
@@ -1092,6 +1092,13 @@ class TelemetryHub:
         self.active_project_id = ""
         self.pending_step_approval = None
         self._load_active_from_projects({})
+        # Nothing of the deleted project may stay on the screen: `_load_active_from_projects({})` fills the demo seed (10 default Jira items) and the question store
+        # (owner 2026-11-04: after deleting the project the board still showed 10 items and 7 blocking technology questions).
+        self.jira_issues = {}
+        self.question_store = {}
+        self.sprint_state = {}
+        self.uploaded_specs = []
+        self.tasks = {}
         self.mark_dirty()
         await self.broadcast(self._project_switched_payload(None))
 
@@ -2555,6 +2562,8 @@ class TelemetryHub:
 
     async def ensure_tech_requirements(self, project_dir: Optional[str] = None) -> Dict[str, Any]:
         """Builds the item list from the notes (or processes the diff with a new note); KEEPS approvals but does not grant any."""
+        if not self.active_project_id:
+            return {"items": [], "questions": [], "status": "NONE"}      # no project: nothing to build, and no question may be created in an empty hub
         from .pipeline import collect_spec_text
         from .tech_requirements import _spec_hash, build_requirements
         existing = self.tech_requirements()
