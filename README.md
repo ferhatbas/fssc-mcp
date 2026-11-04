@@ -399,7 +399,21 @@ What this means in practice:
 - Preview environments get their own ports and container names per run, and each run has its own token budget and its own stop and resume controls.
 - Finished work is **merged back** into the project's main line with conflict handling, and a conflict becomes a question for a person instead of a silent failure.
 
-These two goals build on each other: shared work needs identity and access control first; parallel runs need isolation and claiming. Ideas and design proposals are welcome as issues.
+### Several different projects at the same time on one computer
+
+**Goal:** one FS-SC station works on **several different projects at once**, and the dashboard lets you **move between them on screen** without stopping any of them.
+
+Today you can connect many projects and switch between them from the top bar, but the server keeps only the *active* project live: its board, settings and state are loaded into memory, and switching saves one project and loads the other. Only the active project is worked on.
+
+What this means in practice:
+
+- Every connected project has its **own live state** (board, runs, questions, preview environment, token budget) that stays loaded in the background. A run in project A keeps going while you look at project B.
+- The top bar shows, for every project, whether it is running, waiting for you, paused or idle, so a question or a failure in a project you are not looking at is not missed.
+- Switching projects only changes what the screen shows. Notifications, approvals and open questions are labelled with their project.
+- Projects stay isolated from each other: separate folders, git history, preview ports and container names, and a separate token budget per project. One project cannot read or write another project's files.
+- The machine's limits are respected: a configurable number of simultaneous runs, with the rest queued, so a laptop is not overloaded by four test suites at once.
+
+These goals build on each other: shared work needs identity and access control first; parallel runs of one project and live state per project both need isolation, claiming and resource limits. Ideas and design proposals are welcome as issues.
 
 ## Contributing and development
 
