@@ -152,7 +152,7 @@ def foreign_failure(run: PipelineRun, record: StepRecord, verification: Any, oth
 
 MAX_DIAGNOSE_PER_ISSUE = 3        # at most this many model diagnoses for the same item (token limit): afterwards a rule-based question
 FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
-DIAG_KINDS = ("fix", "task", "split", "carry", "stop")
+DIAG_KINDS = ("fix", "task", "split", "carry", "stop", "verification")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
 MAX_FOLLOWUPS_PER_FILE_RUN = 2      # at most this many follow-up tasks per failing test file per run (a follow-up may find a NEW root cause, not loop on the same file)
@@ -207,14 +207,22 @@ def normalize_diagnosis(payload: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(tx("Her seçeneğin `label` metni olmalı."))
         if kind in ("fix", "task") and (role not in FIX_ROLES or len(instruction) < 15):
             raise ValueError(tx("`fix` ve `task` seçeneği için `role` ({roles}) ve somut bir `instruction` (ne düzeltilecek) zorunlu.", roles=" | ".join(FIX_ROLES)))
+        cmd_key = str(o.get("command_key") or "").strip().lower()
+        command = str(o.get("command") or "").strip()
+        if kind == "verification":
+            from . import verify as V
+            if cmd_key not in ("install", "lint", "build", "test") or V.sanitize_verification({cmd_key: command}).get(cmd_key) != command:
+                raise ValueError(tx("`verification` seçeneği için `command_key` (install | lint | build | test) ve güvenli, tam bir `command` zorunlu."))
+            instruction = instruction or f"Set the project's verification.{cmd_key} command to: {command}"
         prio = str(o.get("priority") or "P0").strip().upper()
         opts.append({"key": key, "kind": kind, "role": role if kind in ("fix", "task") else "", "label": label[:260], "instruction": instruction[:1200],
-                     "priority": prio if prio in ("P0", "P1", "P2") else "P0", "title": str(o.get("title") or label).strip()[:140]})
-    if not any(o["kind"] in ("fix", "task") for o in opts) and not any(o["kind"] == "stop" for o in opts):
+                     "priority": prio if prio in ("P0", "P1", "P2") else "P0", "title": str(o.get("title") or label).strip()[:140],
+                     "command_key": cmd_key if kind == "verification" else "", "command": command[:1000] if kind == "verification" else ""})
+    if not any(o["kind"] in ("fix", "task", "verification") for o in opts) and not any(o["kind"] == "stop" for o in opts):
         raise ValueError(tx("En az bir seçenek hatayı doğrudan çözen `fix`/`task` ya da `stop` olmalı."))
     rec = str(payload.get("recommended") or "").strip().upper()[:1]
     if rec not in {o["key"] for o in opts}:
-        rec = next((o["key"] for o in opts if o["kind"] in ("fix", "task")), opts[0]["key"])
+        rec = next((o["key"] for o in opts if o["kind"] in ("fix", "task", "verification")), opts[0]["key"])
     ctx_files = payload.get("context_files")
     return {"cause": str(payload.get("cause") or "")[:120], "diagnosis": diagnosis[:600], "options": opts, "recommended": rec,
             "rationale": str(payload.get("rationale") or "")[:500], "needs_manager": bool(payload.get("needs_manager")),
@@ -245,7 +253,30 @@ def history_summary(hub, run: PipelineRun, issue_id: str) -> str:
     return nl.join(lines)
 
 
-def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 2600) -> str:
+def verification_facts(hub, run: PipelineRun, record: StepRecord) -> str:
+    """Which changed files no verification command covers, and the commands that are registered / that the server would infer from the project files (facts only)."""
+    v = record.verification if isinstance(record.verification, dict) else {}
+    if not v.get("uncovered"):
+        return ""
+    import json as _json
+    from . import layout as LAY
+    from . import pipeline as P
+    from . import verify as V
+    nl = chr(10)
+    reg = {k: x for k, x in (hub.get_settings().get("verification") or {}).items() if k in ("install", "lint", "build", "test")}
+    try:
+        inferred = V.infer_commands(P.project_dir_for(hub, run), P.python_isolation(hub), LAY.app_roots(LAY.layout_of(hub)))
+    except Exception:  # noqa: BLE001
+        inferred = {}
+    return nl.join([
+        tx("- Hiçbir doğrulama komutu şu değişen dosyaları kapsamıyor: {files}. Bu dosyalarda geliştirici testi nasıl yazarsa yazsın hiçbir test koşmaz; sorun geliştiricide değil projenin doğrulama ayarında.",
+           files=", ".join(v["uncovered"][:8])),
+        "- Registered verification commands: " + _json.dumps(reg, ensure_ascii=False)[:700],
+        "- Commands the server infers from the project files (each application with a manifest and a script is included): " + _json.dumps({k: x for k, x in inferred.items() if k in ("install", "lint", "build", "test")}, ensure_ascii=False)[:900],
+    ])
+
+
+def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 3800) -> str:
     """Facts the server already knows that decide WHO must fix a failure (the model otherwise only sees the failed output):
         for every failing test file: which item delivered it (in this run or an earlier one), that item's state, whether it is among THIS delivery's files, and where else it failed;
         plus how often this item was already fixed / re-scoped and how often the same error signature came back. Costs no tokens; '' when there is nothing to add."""
@@ -255,6 +286,9 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 2600)
     crash_text = CP.crash_md(record.verification)
     if crash_text:
         lines.append(crash_text)
+    gap_text = verification_facts(hub, run, record)
+    if gap_text:
+        lines.append(gap_text)
     mine = {str(p).replace("\\", "/").rsplit("/", 1)[-1] for p in (record.artifacts or [])}
     runs = [r for r in hub.runs.values() if r.project_id == run.project_id] or [run]
     for name in sorted(_failed_test_files(record.verification or {})):
@@ -433,7 +467,8 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
     tried = list(issue.get("auto_remedies") or [])
     stuck_rec = next((s for s in reversed(run.steps) if s.order == int(ctx.get("order") or diag_record.order) and s.issue_id == issue_id and s.kind in ("task", "fix", "phase", "structure")), None)
     final = bool(ctx.get("final"))
-    llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", "")} for o in diag["options"]}
+    llm = {o["key"]: {"kind": o["kind"], "role": o["role"], "instruction": o["instruction"], "priority": o.get("priority", "P0"), "title": o.get("title", ""),
+                      "command_key": o.get("command_key", ""), "command": o.get("command", "")} for o in diag["options"]}
     action = {"type": ACTION_TYPE, "run_id": run.run_id, "order": int(ctx.get("order") or diag_record.order), "issue_id": issue_id,
               "files": sorted(_failed_test_files((ctx.get("verification") or {}))), "needs_manager": bool(diag.get("needs_manager")),
               "reason": str(ctx.get("reason") or "fix_limit"), "detail": str(ctx.get("detail") or "")[:300], "diagnosis": diag["diagnosis"], "llm_options": llm,
@@ -441,7 +476,7 @@ async def resolve_diagnosis(hub, run: PipelineRun, diag_record: StepRecord, payl
               "resume_chain": str(ctx.get("reason") or "") == "circuit_break"}
     # The one rule (owner, 2026-11-03): ask the model with the problem, apply what it recommends, move on. The manager is asked only when the model
     # itself says the decision is theirs (`needs_manager`), when it recommends `stop`, or when the very same remedy comes back (loop bound).
-    auto = rec_opt["kind"] in ("fix", "task", "split", "carry") and not diag.get("needs_manager")
+    auto = rec_opt["kind"] in ("fix", "task", "split", "carry", "verification") and not diag.get("needs_manager")
     if auto and sig not in tried and not run.is_terminal:
         LS.record(hub, run, issue_id, "diagnosed", cause=diag["cause"], diagnosis=diag["diagnosis"], action="auto_" + rec_opt["kind"], options=[rec_opt["kind"]],
                   instruction=rec_opt["instruction"], reason=ctx.get("reason"))
@@ -743,6 +778,33 @@ async def apply_quarantine(hub, q: Dict[str, Any]) -> None:
     await hub.update_jira_issue(issue_id, fields)
 
 
+async def _apply_verification(hub, q: Dict[str, Any], act: Dict[str, Any], spec: Dict[str, Any]) -> None:
+    """The model's `verification` option: the project's verification command (install | lint | build | test) is replaced, then the item gets a fix step that re-delivers under the
+        new command. The server only validated the command (known key, safe command, see normalize_diagnosis); the decision was the model's."""
+    from . import lessons as LS
+    key, command = str(spec.get("command_key") or ""), str(spec.get("command") or "")
+    if not key or not command:
+        return
+    issue_id = str(act.get("issue_id") or "")
+    run = _run_for_action(hub, act)
+    current = dict(hub.get_settings().get("verification") or {})
+    current[key] = command
+    await hub.update_settings({"verification": current})
+    if issue_id in hub.jira_issues:
+        await hub.update_jira_issue(issue_id, {"audit_action": "VERIFICATION_CHANGED",
+                                               "audit_notes": tx("Projenin doğrulama komutu ({key}) değiştirildi: {cmd}", key=key, cmd=command[:200])[:280]})
+    if run is None:
+        return
+    LS.record(hub, run, issue_id, "verification_changed", key=key, command=command, reason=str(act.get("diagnosis") or act.get("detail") or ""))
+    if act.get("post_close") or run.is_terminal or issue_id not in hub.jira_issues:
+        return
+    record = _step_of(run, int(act.get("order") or 0), issue_id)
+    role = record.role if record is not None and record.role in DEV_ROLES else None
+    note = (f"The project's verification command `{key}` was changed so that it covers the files you changed: `{command}`. Deliver again under the new command: "
+            "give the files you changed (whole files) and make sure at least one test of the covered application runs and passes.")
+    await _manager_fix(hub, run, record, issue_id, note, q, force_role=role)
+
+
 async def _apply_post_close(hub, q: Dict[str, Any], act: Dict[str, Any], spec: Optional[Dict[str, Any]], key: str) -> None:
     """The manager's answer to a diagnosis asked after a sprint closed (a quarantined item). The sprint is over, so nothing is scheduled into it:
         fix/task -> a P0 backlog task is filed, the item waits for it and leaves quarantine; split/custom -> leaves quarantine and is re-scoped at the next sprint start;
@@ -755,6 +817,10 @@ async def _apply_post_close(hub, q: Dict[str, Any], act: Dict[str, Any], spec: O
     opt = next((o for o in q.get("options", []) if o.get("key") == key), {})
     release = {"quarantine_released": True, "audit_action": "QUARANTINE_RELEASED", "audit_notes": tx("Yönetici karantinayı kaldırdı ({id}).", id=q.get("id"))}
     if kind in ("carry", "stop"):
+        return
+    if kind == "verification":
+        await _apply_verification(hub, q, act, spec)
+        await hub.update_jira_issue(issue_id, release)
         return
     if kind in ("fix", "task"):
         await file_followup_task(hub, run, issue_id, {**(spec or {}), "kind": "task"}, str(act.get("diagnosis") or act.get("detail") or ""), str(q.get("id") or ""))
@@ -827,6 +893,9 @@ async def apply(hub, q: Dict[str, Any]) -> None:
             key = "A"
         elif kind == "fix":
             key, act = "A", {**act, "remedy": spec.get("instruction") or "", "remedy_role": spec.get("role") or ""}
+        elif kind == "verification":
+            await _apply_verification(hub, q, act, spec)
+            return
         elif kind == "task":
             trun = _run_for_action(hub, act)
             if trun is not None:                       # the question's run may have finished meanwhile: the task still goes to the backlog (real run: Q-52/Q-53 were lost)

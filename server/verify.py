@@ -637,6 +637,26 @@ _JS_FILE = re.compile(r"\.[cm]?[jt]sx?$", re.IGNORECASE)
 _TEST_ONLY = re.compile(r"(\.(spec|test)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$|_test\.go$|(^|/)__tests__/|(^|/)tests?/)", re.IGNORECASE)
 
 
+_CODE_EXT = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".py", ".php", ".go", ".java", ".rb")
+_CD_TARGET = re.compile(r"(?:^|[;&|]\s*)cd\s+([^\s&;|]+)")
+
+
+def uncovered_changes(test_cmd: str, files: List[str], limit: int = 12) -> List[str]:
+    """Changed code files that no folder of the test command covers (`cd apps/backend && npm test` covers apps/backend only).
+        A delivery there can never get a test to run, however the developer writes it: the project's verification setting is what is wrong.
+        A command without `cd` (root level) covers everything; no command means nothing to compare. A fact for the evidence pack, no decision."""
+    subs = [m.replace("\\", "/").strip("/") for m in _CD_TARGET.findall(test_cmd or "")]
+    subs = [x for x in subs if x and not x.startswith("..")]
+    if not subs:
+        return []
+    out = []
+    for f in files or []:
+        f = str(f).replace("\\", "/")
+        if f.endswith(_CODE_EXT) and not f.startswith(".fs-workspace/") and not any(f.startswith(x + "/") for x in subs):
+            out.append(f)
+    return sorted(dict.fromkeys(out))[:limit]
+
+
 def only_test_files(files: List[str]) -> bool:
     """Are all files in the delivery test files? (the build is not re-run if only tests were added)"""
     return bool(files) and all(_TEST_ONLY.search(str(f).replace("\\", "/")) for f in files)
@@ -898,6 +918,7 @@ async def _run_commands(project_dir: str, commands: Dict[str, str], do_install: 
         if res["status"] == "PASSED" and name != "install":
             status = "PASSED"
     return {"status": status, "results": results, "failed_step": failed, "ran_install": ran_install, "isolation": label, "scope": scope,
+            "uncovered": uncovered_changes((commands or {}).get("test") or "", incremental_files) if incremental_files is not None else [],
             "summary": _summary(status, results, failed), "tests": ({k: tests[k] for k in ("total", "passed", "failed", "errors", "skipped")} if tests else None),
             "failed_tests": failed_tests}
 
@@ -959,6 +980,7 @@ def public_summary(verification: Optional[Dict[str, Any]]) -> Optional[Dict[str,
         "tests": verification.get("tests"),
         "failed_tests": list(verification.get("failed_tests") or [])[:25],
         "crash": verification.get("crash"),
+        "uncovered": list(verification.get("uncovered") or [])[:12],
         "results": [
             {"name": r.get("name"), "status": r.get("status"), "exit_code": r.get("exit_code"), "duration_ms": r.get("duration_ms"),
              "cmd": r.get("cmd"), "output": (str(r.get("output") or "")[:1500]), "log_file": r.get("log_file"), "tests": r.get("tests"), "noop": bool(r.get("noop")),

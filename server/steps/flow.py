@@ -167,6 +167,8 @@ class DiagnoseHandler(StepHandler):
             "options": [{"key": "A", "kind": "fix", "role": "BACKEND_DEV", "label": tx("yöneticiye gösterilecek kısa çözüm cümlesi"),
                          "instruction": tx("geliştiriciye verilecek somut talimat: hangi dosyada ne değişecek")},
                         {"key": "B", "kind": "carry", "label": tx("İşi sonraya taşı (gerekçe)")},
+                        {"key": "D", "kind": "verification", "command_key": "test", "command": tx("projenin doğrulama komutunun TAMAMI (yalnızca kanıt paketinde doğrulama komutları kapsam dışıysa)"),
+                         "label": tx("doğrulama komutunu şu şekilde genişlet")},
                         {"key": "C", "kind": "stop", "label": tx("Dur, ben bakacağım")}],
             "recommended": "A", "rationale": tx("neden bu seçenek önerildi"),
             "needs_manager": False,
@@ -191,6 +193,9 @@ class DiagnoseHandler(StepHandler):
                          + nl + str(sc.get("history") or ""))
         if sc.get("evidence"):
             parts.append(nl + tx("## Kanıt paketi (sunucu doğruladı: kırık testi kim teslim etti, işin durumu, önceki denemeler, geliştiricinin gördüğü dosyalar)") + nl + str(sc["evidence"]))
+            parts.append(tx("Kanıt paketinde «hiçbir doğrulama komutu değişen dosyaları kapsamıyor» yazıyorsa sebep geliştirici değil projenin doğrulama ayarıdır: bir `fix` değil, `verification` seçeneği sun "
+                            "(`command_key`: install | lint | build | test; `command`: o anahtarın TAM yeni komutu, kanıt paketindeki sunucunun çıkardığı komutları ve projedeki gerçek betikleri temel al). "
+                            "Sunucu komutu doğrular, uygular ve geliştiriciye yeni komutla yeniden teslim ettirir."))
             parts.append(tx("Kendine sor: önceki turlar neden işe yaramadı? Geliştirici gereken dosyaların hepsini TAMAMEN görebildi mi (KESİK dosya var mı)? Her düzeltme önceden geçen testleri bozuyor mu "
                             "(YENİ düşenler)? Cevap «görmediği kodu yeniden yazdı» ise geliştiricinin görmesi gereken bölümleri `context_files` içinde ver (dosya yolu, satır aralığı ya da bir işlev adı çevresi; büyük dosyanın hepsini istemek gerekmez); sunucu onları bir sonraki turda gösterir."))
         if sc.get("excerpt"):

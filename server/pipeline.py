@@ -1517,6 +1517,13 @@ async def request_fix(hub, run: PipelineRun, record: StepRecord, handler: StepHa
             await ST.schedule_diagnosis(hub, run, record, "foreign_failure",
                                         tx("Doğrulama başka işte ({other}) kırılan testte düştü: {detail}", other=other.issue_id, detail=ST.failure_detail(verification, "", limit=200)))
         return None
+    if run.mode == "sprint" and isinstance(verification, dict) and verification.get("uncovered") and ST.diagnosis_enabled(hub, run):
+        # The facts say no verification command covers the files this delivery changed (real run 2026-11-04: #49, #96, #97 spent 4 fix rounds and 3 diagnoses each because the saved
+        # test command only covered apps/backend). More developer rounds cannot make a test run; the model gets the evidence (commands, uncovered files) and decides what to change.
+        gap = tx("Hiçbir doğrulama komutu değişen dosyaları kapsamıyor: {files}", files=", ".join(verification["uncovered"][:6]))
+        if await ST.schedule_diagnosis(hub, run, record, "verification_gap", gap):
+            await hub.record_task_audit(record.issue_id, "SYSTEM", "VERIFICATION_GAP", notes=gap[:280])
+            return None
     if run.mode == "sprint" and record.sprint and record.error_sig:
         prev = next((s for s in reversed(run.steps[:run.cursor]) if s.issue_id == record.issue_id and s.sprint == record.sprint and s.error_sig), None)
         if prev is not None and prev.error_sig == record.error_sig:

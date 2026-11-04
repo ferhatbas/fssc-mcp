@@ -1,5 +1,19 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    'Hiçbir doğrulama komutu değişen dosyaları kapsamıyor: {files}':
+        'No verification command covers the changed files: {files}',
+    'projenin doğrulama komutunun TAMAMI (yalnızca kanıt paketinde doğrulama komutları kapsam dışıysa)':
+        'the WHOLE verification command of the project (only if the evidence pack shows that the verification commands do not cover the changed files)',
+    'doğrulama komutunu şu şekilde genişlet':
+        'extend the verification command like this',
+    'Kanıt paketinde «hiçbir doğrulama komutu değişen dosyaları kapsamıyor» yazıyorsa sebep geliştirici değil projenin doğrulama ayarıdır: bir `fix` değil, `verification` seçeneği sun (`command_key`: install | lint | build | test; `command`: o anahtarın TAM yeni komutu, kanıt paketindeki sunucunun çıkardığı komutları ve projedeki gerçek betikleri temel al). Sunucu komutu doğrular, uygular ve geliştiriciye yeni komutla yeniden teslim ettirir.':
+        "If the evidence pack says «no verification command covers the changed files», the cause is not the developer but the project's verification setting: offer a `verification` option, not a `fix` (`command_key`: install | lint | build | test; `command`: the WHOLE new command for that key, based on the commands the server inferred in the evidence pack and the real scripts in the project). The server validates the command, applies it and has the developer deliver again under the new command.",
+    '`verification` seçeneği için `command_key` (install | lint | build | test) ve güvenli, tam bir `command` zorunlu.':
+        'A `verification` option needs a `command_key` (install | lint | build | test) and a safe, complete `command`.',
+    '- Hiçbir doğrulama komutu şu değişen dosyaları kapsamıyor: {files}. Bu dosyalarda geliştirici testi nasıl yazarsa yazsın hiçbir test koşmaz; sorun geliştiricide değil projenin doğrulama ayarında.':
+        "- No verification command covers these changed files: {files}. In these files no test runs however the developer writes it; the fault is not the developer's but the project's verification setting.",
+    'Projenin doğrulama komutu ({key}) değiştirildi: {cmd}':
+        "The project's verification command ({key}) was changed: {cmd}",
     "[FS-SC] Önizleme: {svc}: {t}":
         "[FS-SC] Preview: {svc}: {t}",
     "## Bu projede daha önce çözülen test çökmeleri (benzer belirti görürsen aynı nedeni ara)":
