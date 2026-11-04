@@ -1,6 +1,6 @@
 # FS-SC in one container: how to run it and what to measure
 
-Status: files written (`devops/Dockerfile`, `devops/compose.yaml`, `devops/Dockerfile.dockerignore`); first build and the measurement below are pending.
+Status: built and verified (see "Verified" below). The user-facing instructions are in the README, section "Installation and running".
 Background and open risks: `PROCESS_ISOLATION_AND_DOCKER.md` section 6.
 
 ## Layout
@@ -8,7 +8,7 @@ Background and open risks: `PROCESS_ISOLATION_AND_DOCKER.md` section 6.
 |---|---|---|
 | `/app` | image | server code, built dashboard, agent prompts |
 | `/app/history` | named volume `fssc-data` | registry, `server.log`, state (a NEW registry: the Windows registry has `D:\...` paths that do not exist in Linux) |
-| `/workspaces` | bind mount of `FSSC_WORKSPACES` (default `D:/Personal/projects/fssc-workspaces`) | projects FS-SC generates; also visible on the host |
+| `/workspaces` | bind mount of `FSSC_WORKSPACES` (default `./workspaces` next to the compose file; set it in the git-ignored `devops/.env`) | projects FS-SC generates; also visible on the host |
 
 The dashboard is published on `127.0.0.1:8099` only (it has no login).
 

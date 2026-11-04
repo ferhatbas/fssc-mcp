@@ -8,14 +8,14 @@ services:
       context: ..
       dockerfile: devops/Dockerfile
     ports:
-      - "127.0.0.1:8099:8099"          # the dashboard has no login: never publish it beyond localhost
+      - "127.0.0.1:${FSSC_PORT:-8099}:8099"   # the dashboard has no login: never publish it beyond localhost (FSSC_PORT changes the host port)
     environment:
       OBSERVER_HOST: "0.0.0.0"
       OBSERVER_PORT: "8099"
       MODEL_API_KEY: "${MODEL_API_KEY:-}"   # optional, only for the API driver; read from the host environment
     volumes:
       - fssc-data:/app/history                          # registry, logs, state (survives container removal)
-      - ${FSSC_WORKSPACES:-D:/Personal/projects/fssc-workspaces}:/workspaces   # generated projects, visible on the host
+      - ${FSSC_WORKSPACES:-./workspaces}:/workspaces   # generated projects, visible on the host (set FSSC_WORKSPACES to another folder, e.g. in devops/.env, which is not committed)
     restart: unless-stopped
 
 volumes:

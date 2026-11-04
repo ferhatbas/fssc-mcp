@@ -76,6 +76,7 @@ service-account*.json
 
 # Runtime state of generated projects and local tooling (never part of this repository)
 .fs-workspace/
+devops/workspaces/
 .claude/settings.local.json
 *.sqlite
 *.db

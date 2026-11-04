@@ -13,3 +13,10 @@ dashboard/dist
 **/__pycache__
 *.log
 .env
+.env.*
+**/.env
+*.pem
+*.key
+.fs-workspace
+workspaces
+devops/workspaces
