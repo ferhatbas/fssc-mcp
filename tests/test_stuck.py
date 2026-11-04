@@ -925,3 +925,20 @@ async def test_when_the_root_cause_task_is_done_its_duplicates_are_closed_and_de
     assert hub.jira_issues["JIRA-115"]["deleted"] and hub.jira_issues["JIRA-117"]["deleted"]
     assert hub.jira_issues["JIRA-86"]["depends_on"] == ["JIRA-113"]
     assert "zaten düzeltildi" in ST.sprint_failure_evidence(hub, run, 1) or True   # evidence helper tolerates no failing steps
+
+
+async def test_min_tasks_floor_pads_the_commitment_in_product_first_mode_too(hub, tmp_project):
+    """Real run 2026-11-04: min_tasks=4 was set but sprints still took 1-2 items because product_first (the default) skipped the padding."""
+    from server import sprint as SP
+    from server import sprint_flow as SPF
+    await hub.update_settings({"sprint": {"enabled": True, "max_tasks": 8, "min_tasks": 4}, "product_first": True})
+    st = SP.ensure_state(hub)
+    for n in (1, 2, 3):                                                 # low velocity: the velocity capacity would be 1
+        sp = SP.new_sprint(hub, n, "g")
+        sp["status"], sp["metrics"], sp["completed_issue_ids"] = "CLOSED", {"x": 1}, []
+    for k in range(8):
+        hub.jira_issues[f"F{k}"] = {"id": f"F{k}", "order": 30 + k, "kind": "task", "status": "BACKLOG", "priority": "P1", "title": f"f{k}", "assignee": "BACKEND_DEV", "work_type": "FEATURE"}
+    st["meeting_commitments"]["4"] = {"items": ["F0"], "out_of_scope": []}
+    cap, _ = SP.capacity(hub)
+    chosen, _ = SPF._proposal(hub, 4, cap)
+    assert cap == 4 and len(chosen) == 4 and chosen[0]["id"] == "F0"

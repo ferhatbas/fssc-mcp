@@ -786,7 +786,7 @@ def _proposal(hub, n: int, cap: int):
         if chosen:
             # The meeting's commitment is the model's decision: it is honoured even when the test/quality share is exceeded (the shares are told to the planner as limits).
             # The server only tops it up to the manager's configured floor (`min_tasks`), never by its own rule.
-            if len(chosen) < min(cap, SP.cfg(hub)["min_tasks"]) and not hub.get_settings().get("product_first"):      # product first: the meeting's narrow commitment is not padded with other work
+            if len(chosen) < min(cap, SP.cfg(hub)["min_tasks"]):      # the manager's explicit floor (min_tasks) also applies in product-first mode (it was silently ignored there: sprints kept taking 1-2 items)
                 # The meeting committed to fewer than the configured floor: it is topped up with dependency-satisfied work from the server's balanced selection
                 have = {c["id"] for c in chosen}
                 done = {k for k, v in hub.jira_issues.items() if v.get("status") == "DONE"}
