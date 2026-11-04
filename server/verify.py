@@ -616,23 +616,42 @@ def _all_specs(base: str) -> List[str]:
     return sorted(out)
 
 
-def select_specs(specs: List[str], changed: List[str]) -> List[str]:
-    """The "required tests" for changed files: the changed spec itself; for a changed source, the specs in the same folder and the specs that mention its name (root word).
+def _requires_module(text: str, module_base: str) -> bool:
+    """Does the spec load a module named `module_base` (`require('../orderService')`, `import x from './orderService.js'`)?"""
+    rx = r"""(?:require\(\s*|from\s+|import\s+)['"][^'"]*(?:^|/)""" + re.escape(module_base) + r"""(?:\.[cm]?[jt]sx?)?['"]"""
+    return re.search(rx, text) is not None
+
+
+def select_specs(specs: List[str], changed: List[str], base: Optional[str] = None) -> List[str]:
+    """The "required tests" for changed files: the changed spec itself; for a changed source, the specs in the same folder, the specs that mention its name (stem) and,
+        when `base` (the application folder) is given, the specs that LOAD it (`require`/`import`, one level). A camelCase root word or a whole `__tests__` folder is NOT used:
+        it made `orderService.js` select 25 specs, most of them red for other reasons (sprint 21).
         The transitive relation (`--findRelatedTests`) is deliberately not used: hub files such as main/app.module/controller pulled in almost the whole package (step #95: 229 s)."""
     picked: set = set()
     spec_set = set(specs)
+    texts: Dict[str, str] = {}
+
+    def text_of(sp: str) -> str:
+        if sp not in texts:
+            try:
+                with open(os.path.join(base, *sp.split("/")), encoding="utf-8", errors="replace") as fh:
+                    texts[sp] = fh.read(60000)
+            except OSError:
+                texts[sp] = ""
+        return texts[sp]
     for c in changed:
         if _SPEC_FILE.search(c):
             if c in spec_set:
                 picked.add(c)
             continue
         d = os.path.dirname(c)
-        stem = re.split(r"[.\-_]", os.path.basename(c))[0].lower()
-        root = (re.match(r"[a-z]+", re.split(r"[.\-_]", os.path.basename(c))[0]) or re.match(r"", "")).group(0).lower()     # camelCase root: stockService -> stock
-        words = {w for w in (stem, root) if len(w) >= 4 and w not in _GENERIC_STEMS}
+        name = os.path.basename(c)
+        stem = re.split(r"[.\-_]", name)[0].lower()
+        module_base = re.sub(r"\.[cm]?[jt]sx?$", "", name)
         for sp in specs:
-            sd = os.path.dirname(sp)
-            if sd == d or sd in (d + "/__tests__", d + "/tests", d + "/test") or any(w in os.path.basename(sp).lower() for w in words):
+            if os.path.dirname(sp) == d or (len(stem) >= 4 and stem not in _GENERIC_STEMS and stem in os.path.basename(sp).lower()):
+                picked.add(sp)
+            elif base and module_base not in _GENERIC_STEMS and _requires_module(text_of(sp), module_base):
                 picked.add(sp)
     return sorted(picked)
 
@@ -655,7 +674,8 @@ def scoped_test_command(cmd: str, written: List[str], project_dir: str) -> Optio
         files = [c[len(sub) + 1:] for c in changed if c.startswith(sub + "/") and _JS_FILE.search(c)]
         if not files:
             return f'cd {sub} && node -e "process.exit(0)"'            # no change in this application: test skipped
-        picked = select_specs(_all_specs(os.path.join(project_dir, *sub.split("/"))), files)
+        app_dir = os.path.join(project_dir, *sub.split("/"))
+        picked = select_specs(_all_specs(app_dir), files, app_dir)
         if not picked:
             # Owner rule (2026-11-03): test the change, never the whole suite. No spec relates to these files: the step fails with a clear demand
             # (add a test for the change) instead of failing on other items' broken tests.

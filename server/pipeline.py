@@ -1376,7 +1376,11 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
             await _ask_allow_command(hub, run, record, r["name"], r["cmd"], r["output"])
     if verification.get("ran_install"):
         run.install_done = True
+    from . import known_red as KR
+    ignored_red = KR.apply(hub, run, record, verification, written)          # tests that were already red for other items do not fail this one (deterministic, see known_red.py)
     record.verification = public_summary(verification)
+    if ignored_red:
+        await hub.record_task_audit(record.issue_id, "SYSTEM", "KNOWN_RED_IGNORED", notes=", ".join(ignored_red)[:280])
     passed = verification.get("status") == "PASSED"
     skipped = verification.get("status") == "SKIPPED"
     action = "VERIFICATION_PASSED" if passed else ("VERIFICATION_SKIPPED" if skipped else "VERIFICATION_FAILED")
