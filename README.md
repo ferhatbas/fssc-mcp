@@ -49,8 +49,9 @@ Then connect your client ([how](#connect-your-ai-client)) and try the sample bri
 11. [Safety model](#safety-model)
 12. [Troubleshooting](#troubleshooting)
 13. [Project layout](#project-layout)
-14. [Contributing and development](#contributing-and-development)
-15. [License](#license)
+14. [Roadmap](#roadmap)
+15. [Contributing and development](#contributing-and-development)
+16. [License](#license)
 
 A complete screen-by-screen guide is in the **[User Manual](docs/USER_MANUAL.md)**.
 
@@ -368,6 +369,37 @@ configs/           sample Claude Code hooks
 tests/             pytest suite
 docs/              user manual and screenshots
 ```
+
+## Roadmap
+
+These are goals, not features. None of them is built yet; they are written down so contributors can see where FS-SC is heading and which parts of the current design they touch.
+
+### Shared work on one station
+
+**Goal:** three or four developers work on the *same project*, each on their own computer, while the FS-SC **station stays shared**: one server, one board, one set of decisions, one project workspace.
+
+What this means in practice:
+
+- Each developer connects their own AI client (Claude Code, Claude Desktop, Meta Muse Code, Antigravity) to the shared station and pulls work from it. The client runs on the developer's machine; the station coordinates.
+- Every action on the board, every answered question, every approval and every manual change is attributed to a **person**, not only to an agent role or to "the manager".
+- The station is reachable over the network behind **authentication and roles** (for example manager, developer, viewer). Today the server binds to `127.0.0.1` and has no login, see the [Safety model](#safety-model).
+- Developers can see the same live state: board, runs, open questions, preview environment. Two people answering the same question, or pulling the same task, must not collide.
+- Developers get the generated code on their own computer through git (branches and a remote), so they can review, run and extend it locally.
+
+What has to change in the current design: identity and permissions (there is a single implicit manager), network exposure and access control, per-person notifications, and the way a developer's changes flow back into the station's workspace.
+
+### Several runs of the same project on one station
+
+**Goal:** a station can run **more than one run of the same project at the same time**, for example one run per developer or per feature branch. Today a project has one active run and work inside a run proceeds strictly in order.
+
+What this means in practice:
+
+- Every run gets an **isolated working copy** of the project (for example a git worktree and its own branch), so runs never overwrite each other's files and verification runs do not disturb one another.
+- Backlog items are **claimed** by a run, so two runs never pick the same task; carry-over, quarantine and sprint rules still apply per project.
+- Preview environments get their own ports and container names per run, and each run has its own token budget and its own stop and resume controls.
+- Finished work is **merged back** into the project's main line with conflict handling, and a conflict becomes a question for a person instead of a silent failure.
+
+These two goals build on each other: shared work needs identity and access control first; parallel runs need isolation and claiming. Ideas and design proposals are welcome as issues.
 
 ## Contributing and development
 
