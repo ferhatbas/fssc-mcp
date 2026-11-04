@@ -1906,8 +1906,8 @@ async def continue_chain_if_pending(hub, run: PipelineRun) -> bool:
 async def start_next_sprint_if_idle(hub) -> bool:
     """Server start: an ACTIVE sprint project with auto_chain on, no run in flight and its last sprint CLOSED continues by itself (the chain broke with the restart)."""
     pid = hub.active_project_id
-    if not pid or not SP.enabled(hub) or not SP.cfg(hub)["auto_chain"]:
-        return False
+    if not pid or not SP.enabled(hub) or not SP.cfg(hub)["auto_chain"] or not SP.cfg(hub).get("auto_start_on_boot"):
+        return False                                   # owner rule 2026-11-04: a server start never starts a run unless sprint.auto_start_on_boot is set
     st = SP.ensure_state(hub)
     if st.get("project_status") != "ACTIVE" or st.get("pause_reason"):
         return False

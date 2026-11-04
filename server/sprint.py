@@ -18,7 +18,8 @@ DEFAULT_SPRINT: Dict[str, Any] = {"enabled": True, "max_tasks": 8, "commit_appro
                                   "carry_over_limit": 2, "max_sprints": 20, "wip_limit": 0,      # wip_limit 0 = warning off (G5)
                                   "test_share_pct": 50, "ac_test_batch": 4, "feature_share_pct": 50,
                                   "min_tasks": 0, "ui_min_tasks": 2, "no_tests": False,
-                                  "carry_over_action": "quarantine"}      # at carry_over_limit: "quarantine" = park the item, keep going with other work; "block" = stop the sprint (old behaviour)      # min_tasks: floor of the sprint capacity (does not drop below it even if the velocity average falls; 0 = off)      # max share (%) of test work in the sprint capacity; AC grouping size of PO rejection tasks
+                                  "carry_over_action": "quarantine",
+                                  "auto_start_on_boot": False}   # a server (re)start continues an idle chain only when this is on      # at carry_over_limit: "quarantine" = park the item, keep going with other work; "block" = stop the sprint (old behaviour)      # min_tasks: floor of the sprint capacity (does not drop below it even if the velocity average falls; 0 = off)      # max share (%) of test work in the sprint capacity; AC grouping size of PO rejection tasks
 COMMIT_MODES = ("manual", "timeout_default", "auto")
 PLAN_BASE = 1000                      # virtual order of the flow steps (plan/close); it is not a Jira item's order
 TASK_ROLES = {"BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA", "ARCHITECT", "DOCUMENTOR"}   # E2E_TESTER and SCM cannot take tasks (A16)
@@ -66,7 +67,8 @@ def sanitize_sprint_settings(raw: Any, fallback: Optional[Dict[str, Any]] = None
 
     out["enabled"] = bool(raw.get("enabled", out["enabled"]))
     out["auto_chain"] = bool(raw.get("auto_chain", out["auto_chain"]))
-    out["no_tests"] = bool(raw.get("no_tests", out.get("no_tests", False)))          # temporary: test writing/test work stops (only existing tests run)
+    out["no_tests"] = bool(raw.get("no_tests", out.get("no_tests", False)))
+    out["auto_start_on_boot"] = bool(raw.get("auto_start_on_boot", out.get("auto_start_on_boot", False)))          # temporary: test writing/test work stops (only existing tests run)
     if raw.get("commit_approval") in COMMIT_MODES:
         out["commit_approval"] = raw["commit_approval"]
     if raw.get("carry_over_action") in ("quarantine", "block"):
