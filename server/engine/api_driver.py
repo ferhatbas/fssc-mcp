@@ -225,6 +225,12 @@ async def _produce(api, hub, run, step: Dict[str, Any], llm: ModelApiClient) -> 
             _set(run.run_id, state=tx("adım #{n} kabul edildi", n=order), last_reject=None)
             return
         errs = chr(10).join(f"- {e}" for e in (res.get("validation_errors") or [])[:5]) or str(res.get("message") or "")
+        if res.get("context_reply"):
+            # the model asked for more context and got it: not a rejection, and not one of the step's attempts (the server caps the asks at 2 per step)
+            calls[key] = max(0, calls.get(key, 1) - 1)
+            messages = messages + [{"role": "assistant", "content": _clip(comp.text, reject_chars)},
+                                   {"role": "user", "content": errs + chr(10) + tx("Şimdi teslimi yalnızca tek bir ```json bloğu ile gönder.")}]
+            continue
         u["rejected"] += 1
         _persist_usage(hub, run, u)
         sigs = _last_sig.setdefault(run.run_id, {})

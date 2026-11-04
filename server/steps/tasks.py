@@ -399,11 +399,14 @@ class TaskHandler(StepHandler):
         from ..llm.parsing import StepOutputError
         payload0 = env.get("payload", {}) if isinstance(env.get("payload"), dict) else {}
         need = payload0.get("need_context")
-        if need and not payload0.get("files") and not payload0.get("edits") and int(getattr(ctx.record, "attempts", 0) or 0) <= 1:
+        if need and not payload0.get("files") and not payload0.get("edits") and int(getattr(ctx.record, "context_asks", 0) or 0) < 2:
             specs = CA.valid_requests(ctx.project_dir, need)          # the model asked for pieces instead of delivering: answer with exactly those (the step is asked again)
             if specs:
                 msg = tx("İstediğin bağlam aşağıda (satır numaralı). Şimdi teslimi bu bölümlere göre ver (`files` ya da `edits`); yeniden bağlam isteme.")
-                raise StepOutputError(msg, [msg + "\n" + CA.requested_reply(ctx.project_dir, specs)])
+                ctx.record.context_asks = int(getattr(ctx.record, "context_asks", 0) or 0) + 1
+                exc = StepOutputError(msg, [msg + "\n" + CA.requested_reply(ctx.project_dir, specs)])
+                exc.context_reply = True               # an answer, not a failed delivery: it does not use up one of the step's attempts
+                raise exc
         CA.apply_edits(ctx.project_dir, payload0)                    # `edits` -> whole files, so every later guard sees the full result
         result = super().render(ctx, env)
         if self.design:

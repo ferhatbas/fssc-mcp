@@ -1,5 +1,7 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    "Şimdi teslimi yalnızca tek bir ```json bloğu ile gönder.":
+        "Now send the delivery as a single ```json block only.",
     '«{text}» dosyada bulunamadı.':
         "'{text}' was not found in the file.",
     '`edits` bir liste olmalı: [{path, find, replace}].':

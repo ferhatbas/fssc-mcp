@@ -71,8 +71,8 @@ def test_an_edit_that_drops_an_export_is_still_stopped_by_the_lost_symbols_guard
         P.write_files(str(tmp_path), payload["files"])
 
 
-def _ctx(root, attempts=0):
-    rec = type("Rec", (), {"attempts": attempts})()
+def _ctx(root, asks=0):
+    rec = type("Rec", (), {"attempts": 0, "context_asks": asks})()
     return type("Ctx", (), {"project_dir": str(root), "record": rec, "hub": None, "run": None, "issue": {}})()
 
 
@@ -83,9 +83,10 @@ def test_a_developer_step_can_ask_for_context_instead_of_delivering_and_gets_exa
     with pytest.raises(StepOutputError) as e:
         h.render(_ctx(tmp_path), env)
     text = "\n".join(e.value.errors)
+    assert e.value.context_reply is True                                                            # an answer: the mcp client does not count it as a failed attempt
     assert "function fn7(" in text and "|" in text and "fn300" not in text                        # the piece, not the file
     try:                                                                                            # a repeated ask in the same step is not served again (hard cap)
-        h.render(_ctx(tmp_path, attempts=2), env)
+        h.render(_ctx(tmp_path, asks=2), env)
     except Exception as ex:  # noqa: BLE001 - the fake context cannot render a real delivery; only the answer matters
         assert "fn7" not in str(getattr(ex, "errors", ex))
 

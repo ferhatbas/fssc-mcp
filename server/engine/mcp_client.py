@@ -288,6 +288,11 @@ class McpClientEngine:
         try:
             outcome = await P.finish_step(hub, run, envelope, tokens_in=tokens_in, tokens_out=tokens_out)
         except StepOutputError as e:
+            if getattr(e, "context_reply", False):
+                record.validation_errors = list(e.errors)[:5]
+                hub.mark_dirty()
+                return {"status": "REJECTED", "run_id": run.run_id, "order": record.order, "attempt": record.attempts, "context_reply": True,
+                        "validation_errors": record.validation_errors, "message": str(e)}
             record.attempts += 1
             record.validation_errors = list(e.errors)[:5]
             hub.mark_dirty()
