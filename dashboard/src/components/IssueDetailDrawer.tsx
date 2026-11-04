@@ -38,6 +38,14 @@ const fmtWith = (lang: string, ts?: string | null) => {
   const d = new Date(ts);
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleString(lang);
 };
+// Duration between two ISO timestamps: "3 dk 17 sn" (empty when either is missing)
+const fmtDuration = (from?: string | null, to?: string | null) => {
+  if (!from || !to) return '';
+  const ms = new Date(to).getTime() - new Date(from).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} sn` : `${Math.floor(s / 60)} dk ${s % 60} sn`;
+};
 const attName = (a: string | JiraAttachment) => (typeof a === 'string' ? a.split('/').pop() || a : a.name);
 const attRef = (a: string | JiraAttachment) => (typeof a === 'string' ? a : a.url || a.path || '');
 const attId = (a: string | JiraAttachment) => (typeof a === 'string' ? a : a.id);
@@ -363,14 +371,20 @@ export const IssueDetailDrawer: React.FC<Props> = ({ issue, issues, jira, sprint
             <>
               {!evidence && <div className="text-ink3">{t('board.issue.loading', undefined, 'Yükleniyor…')}</div>}
               {evidence && evidence.steps.length === 0 && <div className="text-ink3">{t('board.issue.noWork', undefined, 'Bu görev için henüz işlem yok.')}</div>}
-              {evidence && evidence.steps.map((st, i) => (
+              {evidence && evidence.steps.length > 1 && <div className="text-[10px] text-ink3">{t('board.issue.workOrderHint', undefined, 'Sıra: en eskiden en yeniye (başlangıç zamanına göre).')}</div>}
+              {evidence && [...evidence.steps].sort((a, b) => (a.started_at || '9999').localeCompare(b.started_at || '9999')).map((st, i) => (
                 <div key={`${st.run_id}-${st.order}-${i}`} className="rounded-lg border border-line bg-sunk/40 p-2.5 space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                    <span className="font-mono text-ink3">{i + 1}.</span>
                     <span className="font-semibold">{st.role}</span>
                     <span className="font-mono text-ink3">#{st.order} · {st.kind}{st.fix_round ? ` · ${t('board.issue.fixRound', { n: st.fix_round }, `düzeltme ${st.fix_round}`)}` : ''}</span>
                     <span className={`px-1.5 py-0.5 rounded border font-mono ${st.status === 'DONE' ? 'bg-okd text-ok border-ok/40' : st.status === 'FAILED' || st.status === 'REJECTED' ? 'bg-errd text-err border-err/40' : 'bg-sunk text-ink3 border-line'}`}>{st.status}</span>
                     {st.commit && <button type="button" onClick={() => openCommit(String(st.commit))} className="font-mono text-[10px] px-1.5 py-0.5 rounded border border-line text-ink3 hover:text-ink">⎇ {String(st.commit).slice(0, 7)}</button>}
                     {onInspectTask && <button type="button" onClick={() => onInspectTask(st.order, issue)} className="text-ac hover:underline ml-auto">{t('board.issue.inspectStep', undefined, 'Adımı incele')} →</button>}
+                  </div>
+                  <div className="font-mono text-[10px] text-ink3">
+                    {st.started_at ? `${t('board.issue.startedAt', undefined, 'başladı')} ${fmt(st.started_at)}` : t('board.issue.notStarted', undefined, 'henüz başlamadı')}
+                    {st.finished_at ? ` · ${t('board.issue.finishedAt', undefined, 'bitti')} ${fmt(st.finished_at)}${fmtDuration(st.started_at, st.finished_at) ? ` (${fmtDuration(st.started_at, st.finished_at)})` : ''}` : (st.started_at ? ` · ${t('board.issue.running', undefined, 'sürüyor')}` : '')}
                   </div>
                   {st.summary && <div className="text-ink2 text-[11px] whitespace-pre-wrap">{st.summary}</div>}
                   {st.verification && st.verification.status !== 'SKIPPED' && <div className="text-[11px] text-ink3">{t('board.issue.verification', undefined, 'Doğrulama')}: {st.verification.status} · {st.verification.summary}</div>}
