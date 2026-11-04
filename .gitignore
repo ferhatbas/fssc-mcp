@@ -52,12 +52,33 @@ demo_project/
 .DS_Store
 Thumbs.db
 
-# Runtime registry (changes on every event, contains test-profile passwords)
-history/*.json
-history/*.bak
-history/*.log
-history/*.corrupt-*
+# Runtime registry (changes on every event, contains test-profile passwords): nothing in history/ is committed except the placeholder
+history/*
 !history/.gitkeep
+
+# Secrets must never be committed: environment files, keys, certificates, local credentials (keys are read from the environment only)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+*.kdbx
+secrets/
+credentials*.json
+service-account*.json
+
+# Runtime state of generated projects and local tooling (never part of this repository)
+.fs-workspace/
+.claude/settings.local.json
+*.sqlite
+*.db
 .pytest_data/
 
 # Claude Desktop kayıt betiği günlüğü

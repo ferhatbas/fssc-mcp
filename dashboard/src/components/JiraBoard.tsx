@@ -474,8 +474,8 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   const [filterStatus, setFilterStatus] = useState<JiraIssueStatus | 'ALL'>('ALL');
   // Hide finished / work type (Design, Frontend...) / only work in the running run; the preference is stored per project
   const prefKey = `fssc_jira_pref:${projectName || 'default'}`;
-  const [prefs, setPrefs] = useState<{ hideDone: boolean; inRun: boolean; desc: boolean }>(() => {
-    try { return { hideDone: false, inRun: false, desc: false, ...JSON.parse(localStorage.getItem(prefKey) || '{}') }; } catch { return { hideDone: false, inRun: false, desc: false }; }
+  const [prefs, setPrefs] = useState<{ hideDone: boolean; hideClosed: boolean; inRun: boolean; desc: boolean }>(() => {
+    try { return { hideDone: false, hideClosed: false, inRun: false, desc: false, ...JSON.parse(localStorage.getItem(prefKey) || '{}') }; } catch { return { hideDone: false, hideClosed: false, inRun: false, desc: false }; }
   });
   const setPref = (p: Partial<typeof prefs>) => setPrefs(prev => {
     const next = { ...prev, ...p };
@@ -494,7 +494,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     return () => window.removeEventListener('fssc:query', h);
   }, []);
   const selVis = selectedIds.size < issues.length ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity';
-  const filterActive = filterSprint !== 'ALL' || filterAssignee !== 'ALL' || filterStatus !== 'ALL' || filterQuery.trim() !== '' || filterWork !== 'ALL' || prefs.hideDone || prefs.inRun;
+  const filterActive = filterSprint !== 'ALL' || filterAssignee !== 'ALL' || filterStatus !== 'ALL' || filterQuery.trim() !== '' || filterWork !== 'ALL' || prefs.hideDone || prefs.hideClosed || prefs.inRun;
   // G5: text containing an operator is a JQL-like query (runs on the server); plain text is a key/title/label search
   const isJql = (q: string) => /(=|!=|~|\sin\s|\border by\b|\sand\s|\sor\s|\bis (not )?empty\b)/i.test(q);
   React.useEffect(() => {
@@ -529,6 +529,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
     if (filterWork !== 'ALL' && (issue.work_type || '') !== filterWork) return false;
     if (prefs.inRun && !runIssueIds.has(issue.id)) return false;
     if (prefs.hideDone && (issue.status === 'DONE' || lastStepRecord(runs, issue.order)?.step.status === 'DONE')) return false;
+    if (prefs.hideClosed && issue.sprint && sprints.some(x => x.sprint_number === issue.sprint && x.status === 'CLOSED')) return false;
     if (filterSprint === 'BACKLOG' && (issue.sprint || issue.planned_sprint)) return false;
     if (typeof filterSprint === 'number' && issue.sprint !== filterSprint && issue.planned_sprint !== filterSprint) return false;
     if (queryIds) return queryIds.has(issue.id);
@@ -644,7 +645,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   const [revealTarget, setRevealTarget] = useState<string | null>(null);
   const revealIssue = (issueId: string) => {
     if (!filteredIssues.some(i => i.id === issueId)) {
-      setFilterStatus('ALL'); setFilterAssignee('ALL'); setFilterQuery(''); setFilterSprint('ALL'); setFilterWork('ALL'); setPref({ hideDone: false, inRun: false });
+      setFilterStatus('ALL'); setFilterAssignee('ALL'); setFilterQuery(''); setFilterSprint('ALL'); setFilterWork('ALL'); setPref({ hideDone: false, hideClosed: false, inRun: false });
     }
     setRevealTarget(issueId);
   };
@@ -958,7 +959,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
   const renderSprintView = () => {
     const work = filteredIssues.filter(i => i.issue_type === 'TASK' || i.issue_type === 'BUG');
     const sprintNumbers = Array.from(new Set([...sprints.map(x => x.sprint_number), ...work.map(i => i.planned_sprint || 0).filter(Boolean) as number[]])).sort((a, b) => a - b);
-    const blocks = sprintNumbers.map(n => {
+    const blocks = sprintNumbers.filter(n => !(prefs.hideClosed && sprints.find(x => x.sprint_number === n)?.status === 'CLOSED')).map(n => {
       const info = sprints.find(x => x.sprint_number === n);
       const inSprint = work.filter(i => i.sprint === n);
       const pinned = work.filter(i => !i.sprint && i.planned_sprint === n);
@@ -1304,6 +1305,11 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
           className={`px-2.5 py-1 rounded-full border shrink-0 transition ${prefs.hideDone ? 'bg-ink text-bg border-ink' : 'bg-panel text-ink2 border-line hover:border-line2'}`}>
           {t('board.jira.hideDone', undefined, 'Bitenleri gizle')}
         </button>
+        <button type="button" onClick={() => setPref({ hideClosed: !prefs.hideClosed })} aria-pressed={prefs.hideClosed}
+          title={t('board.jira.hideClosedTitle', undefined, 'Kapanmış sprintleri ve içindeki işleri listeden gizle')}
+          className={`px-2.5 py-1 rounded-full border shrink-0 transition ${prefs.hideClosed ? 'bg-ink text-bg border-ink' : 'bg-panel text-ink2 border-line hover:border-line2'}`}>
+          {t('board.jira.hideClosed', undefined, 'Kapalı sprintleri gizle')}
+        </button>
         <button type="button" onClick={() => setPref({ inRun: !prefs.inRun })} aria-pressed={prefs.inRun} disabled={runIssueIds.size === 0}
           title={t('board.jira.inRunTitle', undefined, 'Yalnızca çalışan koşunun adımlarındaki işler')}
           className={`px-2.5 py-1 rounded-full border shrink-0 transition disabled:opacity-40 ${prefs.inRun ? 'bg-ink text-bg border-ink' : 'bg-panel text-ink2 border-line hover:border-line2'}`}>
@@ -1311,7 +1317,7 @@ export const JiraBoard: React.FC<JiraBoardProps> = ({
         </button>
         {filterActive && (
           <button
-            onClick={() => { setFilterStatus('ALL'); setFilterAssignee('ALL'); setFilterQuery(''); setFilterSprint('ALL'); setFilterWork('ALL'); setPref({ hideDone: false, inRun: false }); }}
+            onClick={() => { setFilterStatus('ALL'); setFilterAssignee('ALL'); setFilterQuery(''); setFilterSprint('ALL'); setFilterWork('ALL'); setPref({ hideDone: false, hideClosed: false, inRun: false }); }}
             className="px-2 py-1 rounded text-ink3 hover:text-ink flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <X className="w-3 h-3" /> {t('board.jira.clear', undefined, 'Temizle')}
