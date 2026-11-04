@@ -814,6 +814,8 @@ EN = {
         'Covered the same broken test as {done}; {done} passed, this item is closed as a duplicate.',
     '- {file} zaten düzeltildi: {ids} (DONE); bu test için yeni görev açma, hâlâ düşüyorsa neden farklıdır':
         '- {file} is already fixed: {ids} (DONE); open no new task for this test, if it still fails the cause is different',
+    'Bu test için bu koşuda zaten {n} takip görevi denendi; yenisi açılmadı (zincir koruması).':
+        'Already {n} follow-up task(s) tried for this test in this run; no new one was opened (chain guard).',
     'Kök neden düzeltmesi: {title}':
         'Root cause fix: {title}',
     'Neden ({id} takıldı): {why}':

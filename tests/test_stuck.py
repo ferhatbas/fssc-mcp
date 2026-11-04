@@ -731,15 +731,20 @@ async def test_follow_up_tasks_cannot_chain_duplicate_or_exceed_the_cap_even_whe
     spec = {"role": "BACKEND_DEV", "priority": "P0", "title": "Fix orderEvents", "instruction": "Export emitOrderStatusChanged from the realtime module."}
     t1 = await ST.file_followup_task(hub, run, rec.issue_id, spec, "why", "t")
     assert t1 and hub.jira_issues[t1]["foreign_files"] == ["orderEvents.test.js"]
-    # the follow-up itself cannot spawn another follow-up
+    # the follow-up itself may find a NEW root cause, but not loop on the same file more than twice per run
     await hub.update_jira_issue(t1, {"stuck_context": {"verification": _vf("FAIL src/realtime/__tests__/orderEvents.test.js")}})
-    assert await ST.file_followup_task(hub, run, t1, spec, "why", "t") is None
+    run.steps.append(ST.StepRecord(order=hub.jira_issues[t1]["order"], issue_id=t1, role="BACKEND_DEV", kind="task", status="DONE", verification=_vf("FAIL src/realtime/__tests__/orderEvents.test.js")))
+    spec2 = {**spec, "title": "Second attempt at orderEvents exports", "instruction": "Check the realtime module wiring and export the missing emitters again."}
+    t2 = await ST.file_followup_task(hub, run, t1, spec2, "why", "t")          # t1 tried and failed on the file: its own coverage no longer blocks a second try
+    assert t2 and hub.jira_issues[t2]["foreign_files"] == ["orderEvents.test.js"]
+    run.steps.append(ST.StepRecord(order=hub.jira_issues[t2]["order"], issue_id=t2, role="BACKEND_DEV", kind="task", status="DONE", verification=_vf("FAIL src/realtime/__tests__/orderEvents.test.js")))
+    assert await ST.file_followup_task(hub, run, t2, {**spec, "title": "Third attempt at orderEvents"}, "why", "t") is None   # a third task for the same file in this run is refused
     # another item failing on the same file waits for the open follow-up
     await hub.update_jira_issue("JIRA-90", {"kind": "task", "title": "other", "status": "IN_PROGRESS"})
     await hub.update_jira_issue("JIRA-90", {"stuck_context": {"verification": _vf("FAIL src/x/orderEvents.test.js")}})          # a new item drops unknown fields on creation
     assert await ST.file_followup_task(hub, run, "JIRA-90", spec, "why", "t") is None
     assert t1 in hub.jira_issues["JIRA-90"]["depends_on"]
-    assert len([i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS"]) == 1
+    assert len([i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS"]) == 2
     # hard cap per run
     for n in range(ST.MAX_FOREIGN_TASKS_PER_RUN):
         hub.jira_issues[f"CAP-{n}"] = {"id": f"CAP-{n}", "origin": "DIAGNOSIS", "run_id": run.run_id, "status": "DONE"}
@@ -942,3 +947,18 @@ async def test_min_tasks_floor_pads_the_commitment_in_product_first_mode_too(hub
     cap, _ = SP.capacity(hub)
     chosen, _ = SPF._proposal(hub, 4, cap)
     assert cap == 4 and len(chosen) == 4 and chosen[0]["id"] == "F0"
+
+
+async def test_a_covering_task_that_failed_in_this_run_does_not_block_the_items_waiting_for_it(hub, tmp_project):
+    """Real run 2026-11-04 sprint 20: JIRA-116 (covering orderEvents + orderListDetailCancel) failed on the second test; 87, 83 and 92 waited for it and the sprint closed 0/4."""
+    api = LocalRunsApi(hub)
+    rid, run, rec = await _two_step_run(hub, api)
+    run.mode = "sprint"
+    await hub.update_jira_issue("JIRA-116", {"kind": "task", "title": "root cause", "status": "BACKLOG", "origin": "DIAGNOSIS"})
+    await hub.update_jira_issue("JIRA-116", {"foreign_files": ["orderEvents.test.js", "orderListDetailCancel.test.js"]})
+    v = _vf("FAIL src/orders/__tests__/orderListDetailCancel.test.js\n  x")
+    rec.verification = v
+    assert ST.covering_task(hub, {"orderListDetailCancel.test.js"}, run)["id"] == "JIRA-116"          # nobody tried it yet: it covers
+    run.steps.append(ST.StepRecord(order=116, issue_id="JIRA-116", role="BACKEND_DEV", kind="task", status="DONE", verification=v))
+    assert ST.covering_task(hub, {"orderListDetailCancel.test.js"}, run) is None                          # it ran and failed on that file: it no longer covers it
+    assert await ST.attach_to_root_cause(hub, run, rec) is False                                           # the waiting item gets its own handling instead of waiting

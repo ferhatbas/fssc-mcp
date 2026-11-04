@@ -149,6 +149,7 @@ FIX_ROLES = ("BACKEND_DEV", "FRONTEND_DEV", "DESIGNER", "DEVOPS", "QA")
 DIAG_KINDS = ("fix", "task", "split", "carry", "stop")
 MAX_RESCOPES_PER_ISSUE = 2       # the same item is not split again after being re-scoped this many times; the run stops
 MAX_STUCK_ANSWERS = 3             # after this many answered questions for the same item no new question is opened; the run stops
+MAX_FOLLOWUPS_PER_FILE_RUN = 2      # at most this many follow-up tasks per failing test file per run (a follow-up may find a NEW root cause, not loop on the same file)
 MAX_FOREIGN_TASKS_PER_RUN = 3     # hard cap of follow-up tasks per run, whoever proposes them (each one costs model calls)
 MAX_FIX_STEPS_PER_ITEM = 4        # hard cap of fix steps per item per run, whoever asks for them (fix rounds + remedies); beyond it the item is carried over
 MAX_DIAGNOSES_PER_ITEM_RUN = 3    # hard cap of diagnosis steps per item per run, final ones included
@@ -259,7 +260,7 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500)
         lines.append(tx("- {file}: bu teslimin dosyaları arasında {inmine}; teslim eden: {owners}; başka işlerde de düştü: {failed}",
                         file=name, inmine=tx("VAR") if name in mine else tx("YOK"), owners="; ".join(dict.fromkeys(owners[-3:])) or tx("bilinmiyor"),
                         failed=", ".join(failed_in[:6]) or "-"))
-    task = covering_task(hub, _failed_test_files(record.verification or {}))
+    task = covering_task(hub, _failed_test_files(record.verification or {}), run)
     if task is not None and task["id"] != record.issue_id:
         lines.append(tx("- Bu test(ler) için açık görev zaten var: {id} «{title}» ({status}); aynı düzeltmeyi bu işte tekrarlama, ona bağlanmayı öner.",
                         id=task["id"], title=str(task.get("title") or "")[:80], status=task.get("status"))[:300])
@@ -272,12 +273,22 @@ def build_evidence(hub, run: PipelineRun, record: StepRecord, limit: int = 1500)
     return (nl.join(lines))[:limit]
 
 
-def covering_task(hub, files: set) -> Optional[Dict[str, Any]]:
-    """An open follow-up task that already covers one of these failing test files (the manager or the model opened it for the root cause)."""
+def tried_and_failed(run: Optional[PipelineRun], issue_id: str, files: set) -> bool:
+    """The item already ran in this run and its verification failed on one of these test files: waiting for it to fix them would be a deadlock."""
+    if run is None or not files:
+        return False
+    return any(s.issue_id == issue_id and s.kind in ("task", "fix") and isinstance(s.verification, dict) and s.verification.get("status") == "FAILED"
+               and files & _failed_test_files(s.verification) for s in run.steps)
+
+
+def covering_task(hub, files: set, run: Optional[PipelineRun] = None) -> Optional[Dict[str, Any]]:
+    """An open follow-up task that already covers one of these failing test files (the manager or the model opened it for the root cause).
+    A task that already ran in `run` and failed on those files does not cover them any more (real run: JIRA-116 failed on a second broken test while
+    three other items waited for it, 0/4)."""
     if not files:
         return None
     return next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and not i.get("deleted") and i.get("status") != "DONE"
-                 and set(i.get("foreign_files") or []) & set(files)), None)
+                 and set(i.get("foreign_files") or []) & set(files) and not tried_and_failed(run, i["id"], set(files))), None)
 
 
 def covering_question(hub, files: set) -> Optional[Dict[str, Any]]:
@@ -296,7 +307,7 @@ async def attach_to_root_cause(hub, run: PipelineRun, record: StepRecord) -> boo
     if not files:
         return False
     issue = hub.jira_issues.get(record.issue_id) or {}
-    task = covering_task(hub, files)
+    task = covering_task(hub, files, run)
     if task is not None and task["id"] != record.issue_id:
         deps = list(dict.fromkeys([*(issue.get("depends_on") or []), task["id"]]))
         await hub.update_jira_issue(record.issue_id, {"depends_on": deps, "audit_action": "WAITING_FOR_ROOT_CAUSE_FIX",
@@ -541,11 +552,13 @@ async def file_followup_task(hub, run: PipelineRun, issue_id: str, spec: Dict[st
     # one open follow-up per failing file (the new item waits for it), and a hard cap per run. They bound the model's choice; they do not replace it.
     last_failed = next((s.verification for s in reversed(run.steps) if s.issue_id == issue_id and isinstance(s.verification, dict) and s.verification.get("status") == "FAILED"), None)
     files = sorted(set(spec.get("files") or []) | _failed_test_files(last_failed or {}) | _failed_test_files((issue.get("stuck_context") or {}).get("verification") or {}))
-    if str(issue.get("origin") or "") == "DIAGNOSIS":
-        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu iş zaten bir takip görevi; yenisi açılmadı (zincir koruması).")[:280]})
+    per_file = max((sum(1 for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("run_id") == run.run_id and not i.get("deleted") and f in (i.get("foreign_files") or []))
+                    for f in files), default=0)
+    if per_file >= MAX_FOLLOWUPS_PER_FILE_RUN:
+        await hub.update_jira_issue(issue_id, {"audit_action": "FOLLOWUP_TASK_SKIPPED", "audit_notes": tx("Bu test için bu koşuda zaten {n} takip görevi denendi; yenisi açılmadı (zincir koruması).", n=per_file)[:280]})
         return None
     open_same = next((i for i in hub.jira_issues.values() if i.get("origin") == "DIAGNOSIS" and i.get("id") != issue_id and not i.get("deleted") and i.get("status") != "DONE"
-                      and files and set(i.get("foreign_files") or []) & set(files)), None)
+                      and files and set(i.get("foreign_files") or []) & set(files) and not tried_and_failed(run, i["id"], set(files))), None)
     if open_same is not None:
         if open_same["id"] not in (issue.get("depends_on") or []):
             await hub.update_jira_issue(issue_id, {"depends_on": [*(issue.get("depends_on") or []), open_same["id"]], "audit_action": "FOLLOWUP_TASK_SKIPPED",
