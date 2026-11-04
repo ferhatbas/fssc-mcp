@@ -168,6 +168,8 @@ docker compose -f devops/compose.yaml up -d --build
 | `/app/history` | named volume `fssc-data` | project registry, server log, state (survives `down` and rebuilds) |
 | `/workspaces` | folder on your computer (`FSSC_WORKSPACES`, default `devops/workspaces`) | the projects FS-SC generates; you can open them on the host |
 
+**Finding your projects on your computer:** open the `FSSC_WORKSPACES` folder (default `devops/workspaces`) in Explorer or Finder. Do not use Docker Desktop's *Open folder* link, it points into Docker's internal WSL machine and cannot be opened.
+
 **Projects are created inside the container, so use the container path.** In the dashboard open the project switcher, choose *Add New* and enter
 `/workspaces/my-app` (a new, empty folder). On your computer the same folder appears under your `FSSC_WORKSPACES` folder.
 The Windows registry is not shared: the container starts with its own, empty registry.
@@ -451,6 +453,7 @@ Environment variables:
 | Port 8099 is busy | `scripts\fssc.ps1 set-port -Port <n>`, then reconnect the clients |
 | Docker: `port is already allocated` | Another server uses 8099 (often the local one). Stop it, or set `FSSC_PORT=8100` in `devops/.env` and run `up -d` again |
 | Docker: container is `unhealthy` or restarts | `docker compose -f devops/compose.yaml logs fssc` shows the reason; `down` and `up -d --build` usually fixes a half-built image |
+| Docker Desktop's *Open folder* link for the workspaces mount shows "is not accessible" (`\\wsl.localhost\...`) | That link opens a path inside Docker's own WSL machine. Open the real folder instead: the `FSSC_WORKSPACES` path on your computer (for example `D:\work\fssc-workspaces`, or `devops\workspaces` in the repository by default) in Explorer |
 | Docker: the project folder is empty on the host | Add the project with a path under `/workspaces/` (a container path), and check that `FSSC_WORKSPACES` points to an existing folder |
 | Docker: the AI client cannot reach the tools | The container must be running (`docker ps`); register `docker exec -i fssc python -m server.main --mode stdio` as the MCP command and restart the client |
 | Docker: the API driver says no key | `MODEL_API_KEY` is empty inside the container. Set it in `devops/.env` or your shell, then `up -d` (the value is read when the container is created) |
