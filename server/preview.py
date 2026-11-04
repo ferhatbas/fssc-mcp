@@ -221,6 +221,27 @@ def _probe_root(url: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+_COMPOSE_TARGET = re.compile(r"target ([\w.\-]+):")
+
+
+def compose_failure(output: str, services: List[Dict[str, Any]]) -> Dict[str, str]:
+    """One `docker compose up --build` failure belongs to the service whose image could not be built (`target web: failed to solve ...`), not to every service
+    (owner screenshot 2026-11-04: backend and web showed the same error). Returns {preview service name: message}; the services that did not fail get a message that says so.
+    Without a recognisable target every service keeps the whole error."""
+    text = str(output or "")
+    failing = list(dict.fromkeys(_COMPOSE_TARGET.findall(text)))
+    line = next((ln.strip() for ln in text.splitlines() if _COMPOSE_TARGET.search(ln)), "") or text.strip()[-300:]
+    out: Dict[str, str] = {}
+    names = [s["name"] for s in services]
+    hit = [n for n in names if any(f == n or f.endswith("-" + n) or f.endswith("_" + n) or n in f for f in failing)]
+    if not failing or not hit:
+        return {n: tx("docker compose başarısız: {out}", out=text[-300:]) for n in names}
+    for n in names:
+        out[n] = (tx("docker compose bu servisin imajını derleyemedi: {line}", line=line[:360]) if n in hit
+                  else tx("Başlatılmadı: docker compose {svc} servisinin imajını derleyemediği için hiçbir servis başlamadı (bu servisin kendi hatası yok).", svc=", ".join(hit)))
+    return out
+
+
 def _compose_file(pd: str) -> str:
     p = os.path.join(pd, "devops", "docker-compose.yml")
     return p if os.path.isfile(p) else ""
@@ -294,11 +315,12 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
             now = time.time()
             for svc in cfg["services"]:
                 mgr.states[svc["name"]]["since"] = now
+            why = {} if res["ok"] else compose_failure(res["output"], cfg["services"])
             for svc in cfg["services"]:
                 if svc["name"] in bad_by_svc:        # it can never come up: fail now with the reason instead of waiting in "starting"
                     mgr.states[svc["name"]].update(state="failed", error=bad_by_svc[svc["name"]], last_build={"step": "docker", "cmd": cmd, **res})
                     continue
-                mgr.states[svc["name"]].update(state="starting" if res["ok"] else "failed", error="" if res["ok"] else tx("docker compose başarısız: {out}", out=res["output"][-300:]),
+                mgr.states[svc["name"]].update(state="starting" if res["ok"] else "failed", error="" if res["ok"] else why.get(svc["name"], ""),
                                                last_build={"step": "docker", "cmd": cmd, **res})
         mgr.tasks["__compose__"] = asyncio.create_task(_compose())
         return {"status": "STARTING", "mode": "docker", "problems": problems, "problem_tasks": mgr.problem_tasks}

@@ -113,6 +113,9 @@ async def gather_evidence(hub, failing: List[Dict[str, Any]]) -> str:
     if compose and PV._use_docker(hub, cfg, pd):
         rel = os.path.relpath(compose, pd).replace("\\", "/")
         base = f"docker compose -f {rel}"
+        build_log = PV._read_tail(PV._console_path(pd, "compose"), 3500)
+        if build_log.strip():
+            parts.append(nl + "## output of the last `docker compose up --build` (tail; a failed image build leaves no container and no container log)" + nl + build_log)
         parts.append(nl + "## docker compose ps" + nl + (await _run(f"{base} ps -a", pd))[:1500])
         services = [x.strip() for x in (await _run(f"{base} ps -a --services", pd)).splitlines() if x.strip() and " " not in x.strip()][:6]
         parts.append(nl + "## container logs (tail)" + nl + (await _run(f"{base} logs --no-color --tail 25", pd, 40))[-2500:])
@@ -139,7 +142,8 @@ async def gather_evidence(hub, failing: List[Dict[str, Any]]) -> str:
             for f in sorted(files):
                 if f.startswith("Dockerfile") and not f.endswith("ignore"):
                     p = os.path.join(cur, f)
-                    parts.append(nl + f"## {os.path.relpath(p, pd).replace(chr(92), '/')}" + nl + _read(p, 1200))
+                    parts.append(nl + f"## {os.path.relpath(p, pd).replace(chr(92), '/')} (numbered)" + nl
+                                 + nl.join(f"{n:>3}| {ln}" for n, ln in enumerate(_read(p, 3000).splitlines(), 1)))
     return (nl.join(parts))[:EVIDENCE_LIMIT]
 
 

@@ -1447,6 +1447,22 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
             await _ask_allow_command(hub, run, record, r["name"], r["cmd"], r["output"])
     if verification.get("ran_install"):
         run.install_done = True
+    from . import verify as V
+    if (hub.get_settings().get("verify_image_build", True) and verification.get("status") != "FAILED" and sb["mode"] != "container"
+            and V.container_files_changed(written) and G.docker_available()):
+        ok_cmd, _bad = G.command_allowed(hub, f"docker compose -f devops/docker-compose.yml build")
+        if ok_cmd:
+            await hub.set_agent_status("QA", "WORKING", what_doing=tx("İmaj derleniyor: #{n} {title}", n=record.order, title=ctx.title))
+            hb3 = asyncio.create_task(_heartbeat(run, VERIFY_HEARTBEAT_S))
+            try:
+                built = await V.image_build_check(ctx.project_dir, written)
+            finally:
+                hb3.cancel()
+            if built is not None:
+                verification["results"] = [*verification.get("results", []), built]
+                if built["status"] == "FAILED":
+                    verification["status"], verification["failed_step"] = "FAILED", "image_build"
+                    verification["summary"] = tx("İmaj derlenemedi: ") + str(built.get("output") or "")[-300:].replace(chr(10), " ")
     from . import known_red as KR
     ignored_red = KR.apply(hub, run, record, verification, written)          # tests that were already red for other items do not fail this one (deterministic, see known_red.py)
     if verification.get("status") == "FAILED" and hub.get_settings().get("crash_probe", True):

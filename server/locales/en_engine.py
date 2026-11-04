@@ -1,5 +1,13 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    'İmaj derleniyor: #{n} {title}':
+        'Building the images: #{n} {title}',
+    'İmaj derlenemedi: ':
+        'The image build failed: ',
+    'docker compose bu servisin imajını derleyemedi: {line}':
+        "docker compose could not build this service's image: {line}",
+    'Başlatılmadı: docker compose {svc} servisinin imajını derleyemediği için hiçbir servis başlamadı (bu servisin kendi hatası yok).':
+        'Not started: no service started because docker compose could not build the image of {svc} (this service has no error of its own).',
     'Hiçbir doğrulama komutu değişen dosyaları kapsamıyor: {files}':
         'No verification command covers the changed files: {files}',
     'projenin doğrulama komutunun TAMAMI (yalnızca kanıt paketinde doğrulama komutları kapsam dışıysa)':

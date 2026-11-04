@@ -637,6 +637,29 @@ _JS_FILE = re.compile(r"\.[cm]?[jt]sx?$", re.IGNORECASE)
 _TEST_ONLY = re.compile(r"(\.(spec|test)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$|_test\.go$|(^|/)__tests__/|(^|/)tests?/)", re.IGNORECASE)
 
 
+_CONTAINER_FILE = re.compile(r"(^|/)(Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml)$", re.IGNORECASE)
+IMAGE_BUILD_TIMEOUT_S = float(os.environ.get("IMAGE_BUILD_TIMEOUT_S", "480"))
+
+
+def container_files_changed(files: List[str]) -> bool:
+    """Does the delivery touch a Dockerfile or a compose file? (then the images must build: a Dockerfile nobody built is a guess, see `image_build_check`)"""
+    return any(_CONTAINER_FILE.search(str(f).replace("\\", "/")) and not str(f).replace("\\", "/").endswith("ignore") for f in files or [])
+
+
+async def image_build_check(project_dir: str, files: List[str], compose_rel: str = "devops/docker-compose.yml", runner=None) -> Optional[Dict[str, Any]]:
+    """Builds the project's images (`docker compose -f devops/docker-compose.yml build`) when the delivery changed container files. Returns a verification result
+        {name: "image_build", status, cmd, exit_code, output, duration_ms} or None when nothing applies (no container file changed, no compose file).
+        Real run 2026-11-04: DevOps delivered a multi-stage Dockerfile whose `COPY --from=build /app/apps/web/dist` could not work (the web build script only echoed ok);
+        nobody built it, so the preview failed minutes later with the error the DevOps agent never saw. Now the delivery fails at once with the real build output."""
+    if not container_files_changed(files) or not os.path.isfile(os.path.join(project_dir, *compose_rel.split("/"))):
+        return None
+    cmd = f"docker compose -f {compose_rel} build"
+    res = await (runner or run_command)(cmd, project_dir, IMAGE_BUILD_TIMEOUT_S)
+    ok = res.get("exit_code") == 0
+    return {"name": "image_build", "cmd": cmd, "exit_code": res.get("exit_code"), "duration_ms": res.get("duration_ms", 0), "output": res.get("output", ""),
+            "status": "PASSED" if ok else "FAILED", "timed_out": bool(res.get("timed_out"))}
+
+
 _CODE_EXT = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".py", ".php", ".go", ".java", ".rb")
 _CD_TARGET = re.compile(r"(?:^|[;&|]\s*)cd\s+([^\s&;|]+)")
 
