@@ -1474,7 +1474,7 @@ class TelemetryHub:
             # Full lifecycle fields (backlog tasks): type, key, parent, dependency, file hints
             for extra in ("kind", "task_key", "parent_id", "depends_on", "files_hint", "run_id", "work_type", "sprint", "ac_refs",
                           "origin", "carry_over", "related_to", "supersedes", "needs_rescope", "story_ref", "closed_in_sprint", "structured",
-                          "fix_limit_sprint", "rescoped_at", "local_id", "planned_sprint", "expedite", "redesign", "design_round", "design_brief", "design_screen", "redo_of",
+                          "fix_limit_sprint", "rescoped_at", "local_id", "planned_sprint", "expedite", "redesign", "design_round", "design_brief", "design_screen", "redo_of", "preview_service",
                           # G5 Jira+ fields
                           "labels", "components", "estimate", "due", "links", "comments", "watchers", "history", "board_rank"):
                 if updates.get(extra) is not None:

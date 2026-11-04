@@ -1,5 +1,7 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    "[FS-SC] Önizleme: {svc}: {t}":
+        "[FS-SC] Preview: {svc}: {t}",
     "## Bu projede daha önce çözülen test çökmeleri (benzer belirti görürsen aynı nedeni ara)":
         "## Test crashes already fixed in this project (if you see a similar symptom, look for the same cause)",
     'Bir testte döngü ya da sızıntı oluşuyorsa hata ya testin kendisindedir ya da test ettiği kodda. İkisini de oku ve hangisi olduğuna karar ver: test yanlış kurulmuşsa (hiç bitmeyen bekleme, temizlenmeyen sahte zamanlayıcı, sonuçsuz kalan söz, yanlış girdi) testi düzelt; test doğruysa ve kod bu girdiyle hiç bitmiyorsa (çıkış koşulu eksik yineleme, büyüyen veri, temizlenmeyen dinleyici) kodu düzelt. Nedeni satırıyla göster, sonra kök nedeni düzelt; testi yalnızca yanlışsa düzelt, geçmesi için silme ya da zayıflatma.':

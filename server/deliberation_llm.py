@@ -104,6 +104,13 @@ def project_state(hub, project_dir: Optional[str]) -> str:
             lines.extend(f"- {q['id']} ({q['category']}): {str(q['text'])[:110]}" for q in openq)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import preview as PV
+        pv = PV.facts_md(hub)
+        if pv:
+            lines.append(pv)
+    except Exception:  # noqa: BLE001
+        pass
     sc = SP.cfg(hub)
     lines.append(f"## Sprint settings: max_tasks={sc['max_tasks']}, min_tasks={sc['min_tasks']}, auto_chain={sc['auto_chain']}, carry_over_limit={sc['carry_over_limit']}")
     return nl.join(lines)

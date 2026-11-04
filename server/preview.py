@@ -125,6 +125,7 @@ class _Mgr:
         self.last_action: Dict[str, Any] = {}
         self.docker_up = False
         self.problem_tasks: List[str] = []
+        self.diagnosed: set = set()          # failure signatures already given to the model (server/preview_diag.py)
 
 
 def _mgr(hub) -> _Mgr:
@@ -273,6 +274,7 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
     if rebuild:
         await stop(hub)
     mgr.last_action = {"action": "rebuild" if rebuild else "start", "at": time.time()}
+    mgr.diagnosed = set()                    # a new start may fail differently: the model may look again (hard cap per start in preview_diag)
     if _use_docker(hub, cfg, pd):
         cmd = "docker compose -f devops/docker-compose.yml up -d --build"
         ok, bad = G.command_allowed(hub, cmd)
@@ -368,6 +370,10 @@ async def status(hub) -> Dict[str, Any]:
         services.append({"name": svc["name"], "label": svc["label"], "port": svc["port"], "url": _url(svc), "health": health, "state": st.get("state", "stopped"),
                          "step": st.get("step"), "error": st.get("error") or "", "started_at": st.get("started_at"),
                          "last_build": st.get("last_build"), "pid": app.proc.pid if app is not None and app.alive else None, "ui": ui})
+    failing = [s for s in services if s["state"] in ("unhealthy", "failed")]
+    if failing:
+        from . import preview_diag as PD
+        PD.schedule(hub, mgr, failing)       # one model diagnosis per new failure (facts collected, tasks filed by the model's answer)
     return {"configured": bool(cfg["services"]), "source": source, "config": cfg, "services": services, "last_action": mgr.last_action, "gaps": coverage_gaps(pd, cfg),
             "docker": bool(_compose_file(pd)), "suggestion": detect(pd) if not cfg["services"] else None}
 
@@ -500,14 +506,15 @@ async def file_problem_tasks(hub, problems: List[Dict[str, str]]) -> List[str]:
     open_titles = {str(i.get("title") or "").strip().lower() for i in hub.jira_issues.values() if i.get("status") != "DONE" and not i.get("deleted")}
     made: List[str] = []
     for pr in problems:
-        title = tx("[FS-SC] Önizleme: {svc} servisi çalışamıyor ({code})", svc=pr["service"], code=pr["code"])[:160]
+        title = (tx("[FS-SC] Önizleme: {svc}: {t}", svc=pr["service"], t=pr["title"]) if pr.get("title")
+                 else tx("[FS-SC] Önizleme: {svc} servisi çalışamıyor ({code})", svc=pr["service"], code=pr["code"]))[:160]
         if title.strip().lower() in open_titles:
             continue
         order = max([int(i.get("order", 0) or 0) for i in hub.jira_issues.values()] or [0]) + 1
         iid = f"JIRA-{order}"
         await hub.update_jira_issue(iid, {
-            "order": order, "title": title, "issue_type": "BUG", "status": "BACKLOG", "priority": "P1", "assignee": pr["role"], "kind": "task",
-            "origin": "DIAGNOSIS", "work_type": "BUG", "task_key": SP.next_key(hub, "T"), "needs_grooming": True,
+            "order": order, "title": title, "issue_type": "BUG", "status": "BACKLOG", "priority": pr.get("priority") or "P1", "assignee": pr["role"], "kind": "task",
+            "origin": "DIAGNOSIS", "work_type": "BUG", "task_key": SP.next_key(hub, "T"), "needs_grooming": True, "preview_service": pr["service"],
             "description": pr["instruction"] + chr(10) * 2 + tx("Neden: {detail}", detail=pr["detail"]),
             "acceptance_criteria": [tx("Önizlemede {svc} servisinin sağlık adresi yanıt verir", svc=pr["service"])], "files_hint": [],
             "audit_action": "TASK_CREATED", "audit_notes": tx("Önizleme ön kontrolü açtı: {detail}", detail=pr["detail"])[:280]})
@@ -517,6 +524,18 @@ async def file_problem_tasks(hub, problems: List[Dict[str, str]]) -> List[str]:
     if made:
         SP.adopt_manual_tasks(hub)
     return made
+
+
+def facts_md(hub) -> str:
+    """Facts about the preview environment for the planning and deliberation prompts: which service is red and why, which open tasks would fix it (no probes, no tokens).
+    The model decides the order of work; this only makes sure it knows that the manager cannot try the app."""
+    from . import preview_diag as PD
+    nl = chr(10)
+    lines = [f"- {name}: {st.get('state')} {str(st.get('error') or '')[:200]}" for name, st in (_mgr(hub).states or {}).items() if st.get("state") in ("failed", "unhealthy")]
+    tasks = PD.tasks_md(hub)
+    if not lines and not tasks:
+        return ""
+    return nl.join(["## Preview environment (the manager cannot try the running app while a service is red)", *lines]) + ((nl + tasks) if tasks else "")
 
 
 def coverage_gaps(pd: str, cfg: Dict[str, Any]) -> List[str]:
