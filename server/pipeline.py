@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -196,6 +197,43 @@ def dropped_scripts(target: Path, new_content: str) -> List[str]:
     return [k for k in GUARDED_SCRIPTS if k in old and k not in new]
 
 
+_CODE_EXT = (".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx")
+_TEST_PATH = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$|(^|/)__tests__/|(^|/)tests?/)", re.IGNORECASE)
+_EXPORT_RX = re.compile(r"(?:module\.)?exports\.(\w+)\s*=|^\s*export\s+(?:async\s+)?(?:function|const|class|let)\s+(\w+)", re.MULTILINE)
+_EXPORT_OBJ_RX = re.compile(r"module\.exports\s*=\s*\{([^}]*)\}", re.DOTALL)
+_FUNC_RX = re.compile(r"^\s*(?:async\s+)?function\s+(\w+)\s*\(", re.MULTILINE)
+
+
+def code_symbols(text: str) -> Dict[str, set]:
+    """{'exports': names exported by the file, 'functions': top-level function names}: what other code and tests rely on."""
+    exports = {a or b for a, b in _EXPORT_RX.findall(text)}
+    for body in _EXPORT_OBJ_RX.findall(text):
+        for part in body.split(","):
+            name = part.split(":")[0].strip().split("(")[0].strip()
+            if re.fullmatch(r"\w+", name or ""):
+                exports.add(name)
+    return {"exports": {e for e in exports if e}, "functions": set(_FUNC_RX.findall(text))}
+
+
+def lost_symbols(path: Path, new_content: str) -> List[str]:
+    """Exported names (or, when the file also shrank a lot, functions) the existing code file has and the new content lacks. Empty for new files, tests and other languages."""
+    p = str(path).replace("\\", "/")
+    if not p.endswith(_CODE_EXT) or _TEST_PATH.search(p):
+        return []
+    try:
+        old = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    before, after = code_symbols(old), code_symbols(new_content)
+    lost_exports = sorted(before["exports"] - after["exports"])
+    if lost_exports:
+        return lost_exports[:8]
+    lost_funcs = sorted(before["functions"] - after["functions"])
+    if lost_funcs and len(new_content) < 0.7 * len(old):
+        return lost_funcs[:8]
+    return []
+
+
 def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: bool = True) -> List[str]:
     """Writes the `payload.files` list to the project root; paths escaping the root are rejected.
     G4 (§12 item 4): high-confidence secret patterns (private key, AWS/GitHub/Slack/API key) are rejected BEFORE being written to disk —
@@ -219,6 +257,13 @@ def write_files(project_dir: str, files: List[Dict[str, str]], scan_secrets: boo
                 names = ", ".join(dropped)
                 raise StepOutputError(tx("Teslim package.json'dan mevcut betikleri siliyor ({file}: {names}); doğrulama bunlara dayanır.", file=rel0, names=names),
                                       [tx("{file}: '{names}' betikleri korunmalı; dosyanın tamamını verirken mevcut betikleri koru, yalnızca ekle ya da değiştir.", file=rel0, names=names)])
+    for f in files:                                  # an existing code file must keep what it exports: a whole-file rewrite from a partial view drops code (sprint 21)
+        rel0 = str(f.get("path", "")).strip().replace("\\", "/").lstrip("/")
+        if rel0 and not rel0.startswith(".."):
+            lost = lost_symbols(base / rel0, str(f.get("content", "")))
+            if lost:
+                raise StepOutputError(tx("Teslim mevcut dosyadan kod siliyor ({file}: {names}); dosyanın tamamını verirken mevcut dışa aktarımları koru.", file=rel0, names=", ".join(lost)),
+                                      [tx("{file}: şu işlevler/dışa aktarımlar yeni içerikte yok: {names}. Sana verilen kopya kesik olabilir; dosyanın TAMAMINI ver ve mevcut işlevleri koru, yalnızca ekle ya da değiştir.", file=rel0, names=", ".join(lost))])
     written: List[str] = []
     for f in files:
         rel = str(f.get("path", "")).strip().replace("\\", "/").lstrip("/")

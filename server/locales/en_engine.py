@@ -1,5 +1,9 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    "Teslim mevcut dosyadan kod siliyor ({file}: {names}); dosyanın tamamını verirken mevcut dışa aktarımları koru.":
+        "The delivery removes code from an existing file ({file}: {names}); keep the existing exports when giving the whole file.",
+    "{file}: şu işlevler/dışa aktarımlar yeni içerikte yok: {names}. Sana verilen kopya kesik olabilir; dosyanın TAMAMINI ver ve mevcut işlevleri koru, yalnızca ekle ya da değiştir.":
+        "{file}: these functions/exports are missing from the new content: {names}. The copy you were given may be cut; give the WHOLE file and keep the existing functions, only add or change.",
     "İş zaten geçti; adım atlandı (done is done).": "The item already passed; step skipped (done is done).",
     "İş silindiği için adım atlandı.": "Step skipped because its item was deleted.",
     "Kurumsal Çok Katmanlı Servis ve Modern Arayüz Çözümü":

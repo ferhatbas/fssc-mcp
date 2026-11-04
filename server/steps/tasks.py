@@ -32,6 +32,9 @@ ARCHITECTURE_FILES = ["<docs>/PRD.md", "<docs>/ARCHITECTURE.md", "<docs>/openapi
 NL = chr(10)
 
 
+HINT_TOTAL_BUDGET = 70000      # characters of existing files shown to a task/fix step
+HINT_PER_FILE = 30000          # one file is shown whole up to this size (a bigger file is cut and the cut is marked)
+
 class TaskHandler(StepHandler):
     """A single development task derived from a Jira item (or its fix round)."""
 
@@ -234,7 +237,9 @@ class TaskHandler(StepHandler):
         snap = ctx.project_snapshot_md(max_entries=200)
         if snap:
             parts.append("\n" + snap)
-        related = ctx.read_files_budget(self._hint_files(ctx), total_budget=26000, per_file=9000)
+        # Whole files, not their first 9000 characters: the delivery contract asks for the WHOLE file back, and a model that was shown 66% of a 13.7k file
+        # (orderService.js, sprint 21) rewrote the part it never saw and broke other items' tests, round after round.
+        related = ctx.read_files_budget(self._hint_files(ctx), total_budget=HINT_TOTAL_BUDGET, per_file=HINT_PER_FILE)
         for rel, content in related.items():
             parts.append("\n" + tx("## Mevcut dosya: {rel}", rel=rel) + f"\n```\n{content}\n```")
 
