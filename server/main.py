@@ -2051,6 +2051,20 @@ async def runner_claim(body: Dict[str, Any] = {}):
     return JSONResponse(content=await runs_api().claim_work((body or {}).get("client")))
 
 
+@app.get("/api/host-actions")
+async def host_actions_pending():
+    return JSONResponse(content=await runs_api().get_host_actions())
+
+
+@app.post("/api/host-actions/{action_id}/report")
+async def host_action_report(action_id: str, body: Dict[str, Any] = {}):
+    body = body or {}
+    try:
+        return JSONResponse(content=await runs_api().report_host_action(action_id, bool(body.get("ok")), int(body.get("exit_code") or 0), str(body.get("output") or "")))
+    except RunsApiError as e:
+        return JSONResponse(status_code=e.status, content={"error": str(e)})
+
+
 @app.get("/api/runner/status")
 async def runner_status_endpoint():
     from . import driver as DRV
@@ -2528,6 +2542,22 @@ async def design_start(request: Request):
         return JSONResponse(content={"status": "OK", **await SPF.start_design_now(hub, str((body or {}).get("brief") or ""))})
     except (ValueError, PermissionError, KeyError) as e:
         return JSONResponse(status_code=409, content={"error": str(e)})
+
+
+@app.get("/api/design/rounds")
+async def design_rounds():
+    """Design rounds with their snapshots, the live design files, and whether a new round may start (a round still open blocks a new one)."""
+    from . import design_history as DH
+    return JSONResponse(content=DH.rounds(hub))
+
+
+@app.get("/api/design/file")
+async def design_file(round: str = "current", path: str = ""):
+    from . import design_history as DH
+    text = DH.read_file(hub, round, path)
+    if text is None:
+        return JSONResponse(status_code=404, content={"error": "not found"})
+    return JSONResponse(content={"path": path, "content": text})
 
 
 @app.post("/api/design/reimplement")
@@ -3232,6 +3262,23 @@ async def claim_work(client_name: str = "", ctx: Context = None) -> ClaimResult:
         return ClaimResult(**await runs_api().claim_work(_client_info(ctx, client_name)))
     except RunsApiError as e:
         raise _tool_error(e)
+
+
+@mcp.tool()
+async def get_host_actions() -> str:
+    """Commands the server cannot run itself (it runs in a container without Docker) and that must run in YOUR shell on the user's computer, e.g. the project's preview
+    `docker compose ... up -d --build`. Run each one exactly as given, then call report_host_action. The same list also arrives in `host_actions` of claim_work / get_next_step."""
+    return json.dumps(await runs_api().get_host_actions(), ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
+async def report_host_action(action_id: str, ok: bool, exit_code: int = 0, output: str = "") -> str:
+    """Reports the result of a host action: ok (did the command succeed), the exit code and the last lines of its output. A failure is evidence for the server's preview diagnosis."""
+    try:
+        res = await runs_api().report_host_action(action_id, ok, exit_code, output)
+    except RunsApiError as e:
+        raise _tool_error(e)
+    return json.dumps(res, ensure_ascii=False, default=str)
 
 
 @mcp.tool()

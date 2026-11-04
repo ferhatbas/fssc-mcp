@@ -209,8 +209,11 @@ or export them in your shell before `up`:
 
 **Limits of the Docker version**
 
-- The container has no Docker CLI, so the **docker-mode preview environment** of generated projects (the *Preview* panel) is not available inside it; process-mode previews
-  run inside the container but their ports are not published to your computer. Use the local version when you need to try the generated app in a browser.
+- The container has no Docker engine, so it never runs a generated project's app itself. The **preview** is the project's own Docker environment
+  (`devops/docker-compose.yml`, written by the DevOps agent) and it runs on your computer, as separate containers you can see in Docker Desktop. The *Preview* panel shows the
+  commands (build, start, logs, stop) with your computer's folder path and step-by-step instructions, then watches the published ports through `host.docker.internal`.
+  With the **Client (MCP) driver** the command is handed to the connected Claude session, which runs it in its own shell (you approve it there) and reports the result; with the
+  **API driver** nobody has a shell, so you run the commands yourself. E2E and Playwright tests target that preview, and a stopped preview fails the E2E step with the start command.
 - Projects live on a bind mount; on Docker Desktop for Windows file-heavy steps (`npm install`) are slower than on a local disk (measured about 6 times slower than the
   container's own file system). Point `FSSC_WORKSPACES` at the WSL2 file system if this hurts.
 - The server-side `claude` CLI bridge is not used in the container; a client on your computer pulls work instead.

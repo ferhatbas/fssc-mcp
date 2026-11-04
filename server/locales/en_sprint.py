@@ -133,6 +133,7 @@ EN = {
     "Yönetici onayı alındı": "Manager approval received",
     "Arayüz işi var, tasarım yok: tasarım görevi otomatik açıldı.": "There is UI work but no design: a design task was opened automatically.",
     "Onaylı tasarımdan önce başlamaz ({iid}).": "Does not start before the approved design ({iid}).",
+    "{key} tasarım turu hâlâ sürüyor (durum: {status}); bitmesini bekle, sonra yeni tur aç.": "Design round {key} is still open (status: {status}); wait for it to finish, then start a new round.",
     "Tasarım görevi açılamadı: tasarım zaten tamamlanmış ya da DESIGNER ajanı/sprint kipi kapalı.": "The design task could not be opened: the design is already complete, or the DESIGNER agent / sprint mode is off.",
     "TAAHHÜT DIŞI: uygun değil (yok, bitmiş, taahhütte ya da yeniden kapsamlanmamış)": "OUT OF COMMITMENT: not eligible (missing, done, already committed or not rescoped)",
     "Sprint {n} taahhüdü süre dolunca kesinleşti (yönetici cevaplamadı).": "Sprint {n} commitment was finalized when the timeout expired (the manager did not respond).",

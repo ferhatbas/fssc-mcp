@@ -92,6 +92,10 @@ Gerçek koşulardan çıkan dersler; yazdığın her Dockerfile ve compose dosya
 - **Sunucu, Dockerfile ya da compose dosyasına dokunan her tesliminden sonra imajlarını derler** (`docker compose -f devops/docker-compose.yml build`). Derleme düşerse düzeltme turunda gerçek
   çıktıyı alırsın: önce düşen satırı oku, sonra dosyayı değiştir. Düşen derlemeye farklı bir tahminle cevap verme; düşen satırı bul.
 - Her Dockerfile ve compose dosyası `devops/` altında olsun; konteyner ve ağ adlarında projenin önekini kullan.
+- **Önizleme, projenin kendi Docker ortamıdır; FS-SC'nin içinde süreç olarak çalışmaz.** FS-SC kendisi Docker motoru olmayan bir konteynerde çalışıyor olabilir. O zaman yönetici önizlemeyi kendi
+  bilgisayarında `docker compose -f devops/docker-compose.yml up -d --build` ile başlatır, FS-SC yalnızca yayınlanan portlara bakar. Bu yüzden `devops/docker-compose.yml` önizleme tanımındaki HER servisi
+  (api, web, veritabanı ...) projenin kendi Dockerfile'larından derlenen imajla başlatmalı, her birini önizleme tanımındaki portta yayınlamalı ve her servis sağlık yoluna yanıt vermelidir.
+  Sunucuda ya da FS-SC içinde `npm run dev`'e güvenme.
 
 **Kime başvurur:** Mimari etkide ARCHITECT'e; yeni servis ihtiyacında soru yoluyla yöneticiye.
 

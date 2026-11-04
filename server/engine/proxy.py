@@ -89,6 +89,12 @@ class ProxyRunsApi:
     async def claim_work(self, client=None) -> Dict[str, Any]:
         return await self._call("POST", "/api/runner/claim", json=self._client_params(client))
 
+    async def get_host_actions(self) -> Dict[str, Any]:
+        return await self._call("GET", "/api/host-actions")
+
+    async def report_host_action(self, action_id: str, ok: bool, exit_code: int = 0, output: str = "") -> Dict[str, Any]:
+        return await self._call("POST", f"/api/host-actions/{action_id}/report", json={"ok": ok, "exit_code": exit_code, "output": output})
+
     async def get_activity(self, limit: int = 30) -> Dict[str, Any]:
         return await self._call("GET", "/api/activity", params={"limit": limit})
 

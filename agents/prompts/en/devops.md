@@ -92,6 +92,10 @@ Lessons from real runs; they apply to every Dockerfile and compose file you writ
 - **The server builds your images after every delivery that touches a Dockerfile or compose file** (`docker compose -f devops/docker-compose.yml build`). If the build fails you get the real
   build output in the fix round: read the failing line number first, then change the file. Do not answer a failed build with a different guess; find the line that failed.
 - Keep every Dockerfile and compose file under `devops/` and use the project's prefix in container and network names.
+- **The preview is the project's own Docker environment, never a process inside FS-SC.** FS-SC may itself run in a container without a Docker engine. Then the manager starts the preview on
+  their computer with `docker compose -f devops/docker-compose.yml up -d --build`, and FS-SC only looks at the published ports. So `devops/docker-compose.yml` must start EVERY service of the preview
+  definition (api, web, database ...) with its image built from the project's own Dockerfiles, publish each on the port in the preview definition, and each service must answer its health path.
+  Do not rely on `npm run dev` on the host or inside FS-SC.
 
 **Who to ask:** ARCHITECT for architectural impact; the manager, through a question, for new services.
 

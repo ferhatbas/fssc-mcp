@@ -247,7 +247,19 @@ class LocalRunsApi:
     async def claim_work(self, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         from .. import driver as DRV
         await self.client_seen(client)
-        return await DRV.claim_work(self.hub, self, client)
+        from .. import host_actions as HA
+        return HA.attach(self.hub, await DRV.claim_work(self.hub, self, client))
+
+    async def get_host_actions(self) -> Dict[str, Any]:
+        from .. import host_actions as HA
+        return {"actions": HA.pending(self.hub)}
+
+    async def report_host_action(self, action_id: str, ok: bool, exit_code: int = 0, output: str = "") -> Dict[str, Any]:
+        from .. import host_actions as HA
+        try:
+            return await HA.report(self.hub, action_id, ok, exit_code, output)
+        except KeyError as e:
+            raise RunsApiError(str(e.args[0]), 404)
 
     async def get_activity(self, limit: int = 30) -> Dict[str, Any]:
         from .. import display as DISP
@@ -324,7 +336,8 @@ class LocalRunsApi:
 
     async def next_step(self, run_id: str, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         async with self._lock(run_id):
-            return await self._next_step_unlocked(run_id, client)
+            from .. import host_actions as HA
+            return HA.attach(self.hub, await self._next_step_unlocked(run_id, client))
 
     async def _next_step_unlocked(self, run_id: str, client: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         run = self._run(run_id)

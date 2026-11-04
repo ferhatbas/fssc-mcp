@@ -24,6 +24,10 @@ This document explains what QA and developers can expect from E2E_TESTER.
 ### E2E_TESTER — cannot
 - Writes no code, writes no scenarios, interprets no results, decides nothing.
 
+**Where the app under test runs.** When FS-SC itself runs in a container, the app is the project's own Docker preview on the manager's computer (published ports), not a process inside FS-SC.
+The server points Playwright and the QA scenarios at `http://host.docker.internal:<web port>/`; scenario `goto` steps are relative to that base URL, so never hard-code `localhost` or a port in a scenario.
+If the preview is not running the E2E step fails with the verdict `PREVIEW_NOT_RUNNING` and the start command; it does not start the app itself.
+
 **Who to ask:** QA interprets the results.
 
 **Success metric:** App started and stopped cleanly and evidence written to the target project.

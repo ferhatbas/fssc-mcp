@@ -10,7 +10,8 @@ interface PvService {
   started_at?: number | null; pid?: number | null; last_build?: { step: string; cmd: string; ok: boolean; output: string; seconds: number } | null;
 }
 interface PvConfig { services: { name: string; run: string; port: number; cwd: string; install: string; build: string; health_path: string }[]; test_user: Record<string, string>; mode: string; auto_refresh: boolean; notes: string }
-interface PvStatus { gaps?: string[]; configured: boolean; source: string; config: PvConfig; services: PvService[]; docker: boolean; suggestion: PvConfig | null; last_action?: { action?: string; at?: number } }
+interface HostRun { via?: string; instructions?: string; project_dir: string; up: string; down: string; logs: string; ps: string }
+interface PvStatus { host_run?: HostRun | null; gaps?: string[]; configured: boolean; source: string; config: PvConfig; services: PvService[]; docker: boolean; suggestion: PvConfig | null; last_action?: { action?: string; at?: number } }
 
 const STATE_CLS: Record<string, string> = {
   running: 'bg-okd text-ok border-ok/40', starting: 'bg-warnd text-warn border-warn/40', building: 'bg-warnd text-warn border-warn/40',
@@ -64,6 +65,7 @@ export const PreviewPanel: React.FC = () => {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) setMsg(j.error || j.message || t('pv.failed', undefined, 'İşlem yapılamadı.'));
       else if (action === 'ports') setMsg(t('pv.portsDone', { n: (j.changes || []).length, id: j.devops_issue || '' }, `${(j.changes || []).length} port güncellendi; DevOps görevi: ${j.devops_issue || '-'}.`) + ((j.warnings || []).length ? ' ' + (j.warnings || []).join(' ') : ''));
+      else if (j.status === 'RUN_ON_HOST' || j.status === 'NO_COMPOSE') setMsg(j.message || '');
       else if (action === 'ask-devops') setMsg(t('pv.askDevopsDone', { id: j.issue_id || '' }, `DevOps görevi açıldı (${j.issue_id || ''}); çalışan sprintte hemen sonraki adım olarak yapılacak.`));
       await load();
     } catch { setMsg(t('pv.failed', undefined, 'İşlem yapılamadı.')); } finally { setBusy(false); }
@@ -103,6 +105,20 @@ export const PreviewPanel: React.FC = () => {
         )}
       </div>
       {msg && <div className="text-xs text-ink2" role="alert">{msg}</div>}
+      {st.host_run && (
+        <div className="rounded-xl border border-line bg-panel p-3 space-y-1.5 text-xs">
+          <div className="font-semibold text-ink">{t('pv.hostRun', undefined, 'Önizleme senin bilgisayarında çalışır (projenin kendi Docker ortamı)')}</div>
+          <div className="text-ink3 whitespace-pre-line">{st.host_run.instructions}</div>
+          {st.host_run.via === 'client' && <div className="text-ink3">{t('pv.hostViaClient', undefined, 'Bağlı bir Claude oturumu varsa komutu sizin yerinize o çalıştırır ve sonucu bildirir; yoksa komutları kendiniz çalıştırın.')}</div>}
+          {([['up', t('pv.hostUp', undefined, 'Başlat / derle')], ['logs', t('pv.hostLogs', undefined, 'Günlük')], ['down', t('pv.hostDown', undefined, 'Durdur')]] as ['up' | 'logs' | 'down', string][]).map(([k, label]) => (
+            <div key={k} className="flex items-center gap-2">
+              <span className="w-24 shrink-0 text-ink3">{label}</span>
+              <code className="flex-1 min-w-0 truncate bg-sunk rounded px-2 py-1 font-mono text-[11px] text-ink select-all" title={st.host_run![k]}>{st.host_run![k]}</code>
+              <button onClick={() => { try { navigator.clipboard.writeText(st.host_run![k]); } catch { /* clipboard unavailable */ } }} className="px-2 py-1 rounded-md border border-line bg-panel2 text-ink2 hover:text-ink">{t('pv.copy', undefined, 'Kopyala')}</button>
+            </div>
+          ))}
+        </div>
+      )}
       {changedPorts.length > 0 && (
         <div className="rounded-xl border border-ac/40 bg-acd/30 p-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-ink">{t('pv.portsPending', undefined, 'Port değişikliği bekliyor: tüm projeye uygulanacak.')}</span>

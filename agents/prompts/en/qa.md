@@ -123,6 +123,10 @@ Your primary mission:
 - Cannot give acceptance.
 - E2E_TESTER (server role): writes no code, writes no scenarios, interprets no results, decides nothing; QA writes the scenario, E2E_TESTER runs it.
 
+**Where the app under test runs.** When FS-SC itself runs in a container, the app is the project's own Docker preview on the manager's computer (published ports), not a process inside FS-SC.
+The server points Playwright and the QA scenarios at `http://host.docker.internal:<web port>/`; scenario `goto` steps are relative to that base URL, so never hard-code `localhost` or a port in a scenario.
+If the preview is not running the E2E step fails with the verdict `PREVIEW_NOT_RUNNING` and the start command; it does not start the app itself.
+
 **Who to ask:** PM when the expected behaviour is unclear.
 
 **Success metric:** Acceptance-criterion coverage; defects caught in UAT or E2E that QA missed.

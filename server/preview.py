@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import app_runner as AR
 from . import guard as G
-from .i18n import translate as tx
+from .i18n import translate as tx, N_
 from .proc import hidden
 
 CONFIG_FILE = "devops/preview.json"
@@ -146,6 +146,64 @@ def _url(svc: Dict[str, Any]) -> str:
 
 def _health_url(svc: Dict[str, Any]) -> str:
     return f"http://127.0.0.1:{svc['port']}{svc.get('health_path') or '/'}"
+
+
+HOST_ALIAS = "host.docker.internal"      # how the FS-SC container reaches ports published on the host (compose adds it via extra_hosts)
+
+
+def host_mode(pd: str) -> bool:
+    """FS-SC runs inside a container and the project has a compose file: the preview is the project's own Docker environment, started on the manager's computer
+    (the container has no Docker engine, and the previews must not live inside FS-SC)."""
+    from .project_bootstrap import in_container
+    return bool(pd) and in_container() and bool(_compose_file(pd))
+
+
+def host_commands(pd: str) -> Optional[Dict[str, str]]:
+    """The commands the manager runs on the host, with the project's HOST path (FSSC_HOST_WORKSPACES is the host folder mounted at /workspaces)."""
+    root = (os.environ.get("FSSC_HOST_WORKSPACES") or "").strip().rstrip("/\\")
+    pd = (pd or "").replace("\\", "/")
+    if not root or not pd.startswith("/workspaces/") or not _compose_file(pd):
+        return None
+    host_dir = root + "/" + pd[len("/workspaces/"):].strip("/")
+    base = f'docker compose -f "{host_dir}/devops/docker-compose.yml"'
+    return {"project_dir": host_dir, "up": f"{base} up -d --build", "down": f"{base} down", "logs": f"{base} logs --tail 80", "ps": f"{base} ps"}
+
+
+def client_driver(hub) -> bool:
+    """A connected Claude session (client driver) can run host commands; with the API driver nobody has a shell, so the manager does."""
+    return str((hub.get_settings() or {}).get("execution_driver") or "client") == "client"
+
+
+INSTRUCTIONS = N_("Önizleme projenin kendi Docker ortamıdır ve bilgisayarında çalışır:\n"
+                  "1. Bilgisayarında bir terminal aç (PowerShell, cmd ya da bash); Docker Desktop açık olmalı.\n"
+                  "2. 'Başlat / derle' komutunu çalıştır. İlk seferde imajlar derlenir, birkaç dakika sürebilir.\n"
+                  "3. Servisler hazır olunca bu sayfada 'çalışıyor' görünür; adreslerden uygulamayı aç.\n"
+                  "4. Hata olursa 'Günlük' komutunun çıktısına bak; sorunu 'DevOps'a sor' düğmesiyle ekibe ilet. Durdurmak için 'Durdur' komutunu çalıştır.")
+
+
+def host_run_info(hub, pd: str) -> Optional[Dict[str, Any]]:
+    cmds = host_commands(pd)
+    if not cmds:
+        return None
+    return {**cmds, "via": "client" if client_driver(hub) else "manual", "instructions": tx(INSTRUCTIONS)}
+
+
+async def host_e2e_target(hub) -> Dict[str, Any]:
+    """Where the E2E/Playwright run must point when the app is the project's own Docker preview on the host: the web service (else the first one) through the host alias.
+    `up` is False until every service answers its health path; `down` names the ones that do not."""
+    cfg, _ = config(hub)
+    loop = asyncio.get_running_loop()
+    down: List[str] = []
+    for svc in cfg["services"]:
+        if not AR._healthy(await loop.run_in_executor(None, AR._probe, _probe_url(svc, True))):
+            down.append(svc["name"])
+    web = next((s for s in cfg["services"] if re.search(r"web|client|front|ui", s["name"], re.I)), (cfg["services"] or [None])[0])
+    url = f"http://{HOST_ALIAS}:{web['port']}/" if web else None
+    return {"up": bool(cfg["services"]) and not down, "url": url, "down": down}
+
+
+def _probe_url(svc: Dict[str, Any], host: bool) -> str:
+    return _health_url(svc).replace("127.0.0.1", HOST_ALIAS, 1) if host else _health_url(svc)
 
 
 def _console_path(pd: str, name: str) -> str:
@@ -296,6 +354,17 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
         await stop(hub)
     mgr.last_action = {"action": "rebuild" if rebuild else "start", "at": time.time()}
     mgr.diagnosed = set()                    # a new start may fail differently: the model may look again (hard cap per start in preview_diag)
+    from .project_bootstrap import in_container
+    if in_container() and not _compose_file(pd):
+        devops = await request_devops_now(hub, tx("FS-SC konteynerde çalışıyor; önizleme projenin kendi Docker ortamı olmalı: devops/docker-compose.yml yaz (önizleme tanımındaki her servis için)."))
+        return {"status": "NO_COMPOSE", "devops": devops,
+                "message": tx("Önizleme için devops/docker-compose.yml yok; FS-SC konteynerde olduğundan uygulamayı kendi içinde çalıştırmaz. DevOps görevi açıldı.")}
+    if host_mode(pd):
+        from . import host_actions as HA
+        item = HA.enqueue(hub, "preview_up") if client_driver(hub) else None          # the API driver has no shell: the manager follows the instructions
+        msg = (tx("FS-SC bir konteynerin içinde çalışıyor ve Docker motoru yok: komut bağlı Claude oturumuna iletildi, orada çalıştırıp sonucu bildirir. İstersen aşağıdaki komutu kendin de çalıştırabilirsin; servisler hazır olunca bu sayfa otomatik görür.")
+               if item else tx("FS-SC bir konteynerin içinde çalışıyor ve Docker motoru yok: aşağıdaki talimatı bilgisayarında uygula; servisler hazır olunca bu sayfa otomatik görür."))
+        return {"status": "RUN_ON_HOST", "host_run": host_run_info(hub, pd), "queued": item["id"] if item else None, "message": msg}
     if _use_docker(hub, cfg, pd):
         cmd = "docker compose -f devops/docker-compose.yml up -d --build"
         ok, bad = G.command_allowed(hub, cmd)
@@ -350,6 +419,11 @@ async def start(hub, rebuild: bool = False) -> Dict[str, Any]:
 
 async def stop(hub) -> Dict[str, Any]:
     mgr, pd = _mgr(hub), project_dir(hub)
+    if host_mode(pd):
+        from . import host_actions as HA
+        item = HA.enqueue(hub, "preview_down") if client_driver(hub) else None
+        return {"status": "RUN_ON_HOST", "host_run": host_run_info(hub, pd), "queued": item["id"] if item else None,
+                "message": tx("Önizleme senin bilgisayarında çalışıyor: durdurma komutu bağlı Claude oturumuna iletildi (ya da aşağıdaki 'Durdur' komutunu kendin çalıştır).")}
     for t in list(mgr.tasks.values()):
         if not t.done():
             t.cancel()
@@ -368,12 +442,28 @@ async def stop(hub) -> Dict[str, Any]:
     return {"status": "STOPPED"}
 
 
+def _recent_host_actions(hub) -> List[Dict[str, Any]]:
+    from . import host_actions as HA
+    return HA.recent(hub)
+
+
 async def status(hub) -> Dict[str, Any]:
     cfg, source = config(hub)
     pd, mgr = project_dir(hub), _mgr(hub)
     loop = asyncio.get_running_loop()
     services: List[Dict[str, Any]] = []
+    on_host = host_mode(pd)
     for svc in cfg["services"]:
+        if on_host:                    # started by the manager on the host: FS-SC only looks at the published ports
+            health = await loop.run_in_executor(None, AR._probe, _probe_url(svc, True))
+            up = AR._healthy(health)
+            ui = await loop.run_in_executor(None, _probe_root, _probe_url({**svc, "health_path": "/"}, True)) if up else None
+            from . import host_actions as HA
+            failed_out = "" if up else HA.last_failed_output(hub)          # the client reported a failed start: a failure fact for the model's diagnosis
+            services.append({"name": svc["name"], "label": svc["label"], "port": svc["port"], "url": _url(svc), "health": health,
+                             "state": "running" if up else ("failed" if failed_out else "stopped"), "step": None,
+                             "error": tx("Başlatma komutu başarısız: {out}", out=failed_out[-300:]) if failed_out else "", "started_at": None, "last_build": None, "pid": None, "ui": ui})
+            continue
         st = dict(mgr.states.get(svc["name"]) or {"state": "stopped"})
         app = mgr.apps.get(svc["name"])
         health = None
@@ -397,7 +487,8 @@ async def status(hub) -> Dict[str, Any]:
         from . import preview_diag as PD
         PD.schedule(hub, mgr, failing)       # one model diagnosis per new failure (facts collected, tasks filed by the model's answer)
     return {"configured": bool(cfg["services"]), "source": source, "config": cfg, "services": services, "last_action": mgr.last_action, "gaps": coverage_gaps(pd, cfg),
-            "docker": bool(_compose_file(pd)), "suggestion": detect(pd) if not cfg["services"] else None}
+            "docker": bool(_compose_file(pd)), "suggestion": detect(pd) if not cfg["services"] else None, "host_run": host_run_info(hub, pd) if on_host else None,
+            "host_actions": _recent_host_actions(hub) if on_host else []}
 
 
 def ports_context(hub) -> str:

@@ -112,6 +112,11 @@ async def gather_evidence(hub, failing: List[Dict[str, Any]]) -> str:
     cfg, _src = PV.config(hub)
     nl = chr(10)
     parts: List[str] = ["## Failing services"]
+    if PV.host_mode(pd):
+        from . import host_actions as HA
+        out = HA.last_failed_output(hub)
+        parts.append("FS-SC runs in a container without Docker; the preview is started on the manager's computer by the connected client with `docker compose -f devops/docker-compose.yml up -d --build`."
+                     + ((nl + "## output of the last failed host command (tail)" + nl + out[-3000:]) if out else ""))
     for s in failing:
         parts.append(f"- {s['name']} (port {s.get('port')}, url {s.get('url')}): state={s.get('state')} error={str(s.get('error') or '')[:300]}")
     compose = PV._compose_file(pd)

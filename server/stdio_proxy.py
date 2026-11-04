@@ -232,6 +232,23 @@ async def claim_work(client_name: str = "", ctx: Context = None) -> ClaimResult:
 
 
 @_tool()
+async def get_host_actions() -> str:
+    """Commands the server cannot run itself (it runs in a container without Docker) and that must run in YOUR shell on the user's computer, e.g. the project's preview
+    `docker compose ... up -d --build`. Run each one exactly as given, then call report_host_action. The same list also arrives in `host_actions` of claim_work / get_next_step."""
+    return json.dumps(await runs_api().get_host_actions(), ensure_ascii=False, indent=2, default=str)
+
+
+@_tool()
+async def report_host_action(action_id: str, ok: bool, exit_code: int = 0, output: str = "") -> str:
+    """Reports the result of a host action: ok (did the command succeed), the exit code and the last lines of its output. A failure is evidence for the server's preview diagnosis."""
+    try:
+        res = await runs_api().report_host_action(action_id, ok, exit_code, output)
+    except RunsApiError as e:
+        raise _tool_error(e)
+    return json.dumps(res, ensure_ascii=False, default=str)
+
+
+@_tool()
 async def get_activity_feed(limit: int = 30) -> str:
     """Returns the team's recent activity as readable text: project/sprint state, spend, open questions, runner state and recent events
     (steps, messages between agents, verification results). The answer to 'what is going on in FS-SC?'."""

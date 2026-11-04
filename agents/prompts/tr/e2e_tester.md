@@ -24,6 +24,10 @@ Bu belge, QA ve geliştiricilerin E2E_TESTER'dan ne beklediğini açıklamak iç
 ### E2E_TESTER — yapamaz
 - Kod yazmaz, senaryo yazmaz, sonuç yorumlamaz, karar vermez.
 
+**Test edilen uygulama nerede çalışır?** FS-SC kendisi bir konteynerde çalışıyorsa uygulama, yöneticinin bilgisayarındaki projenin kendi Docker önizlemesidir (yayınlanan portlar); FS-SC içinde süreç değildir.
+Sunucu Playwright'ı ve QA senaryolarını `http://host.docker.internal:<web portu>/` adresine yöneltir; senaryo `goto` adımları bu taban adrese görecelidir, bu yüzden senaryoya `localhost` ya da port yazma.
+Önizleme çalışmıyorsa E2E adımı `PREVIEW_NOT_RUNNING` kararı ve başlatma komutuyla başarısız olur; uygulamayı kendisi başlatmaz.
+
 **Kime başvurur:** Sonuçları yorumlayan QA'dır.
 
 **Başarı ölçütü:** Uygulamanın başlatılıp kapatılması ve kanıtın hedef projeye yazılması.

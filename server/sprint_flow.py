@@ -758,6 +758,8 @@ async def start_design_now(hub, brief: str = "") -> Dict[str, Any]:
     if out is None:
         raise ValueError(tx("Tasarım görevi açılamadı: tasarım zaten tamamlanmış ya da DESIGNER ajanı/sprint kipi kapalı."))
     iid = out["issue_id"]
+    if out.get("existing") and str(out.get("status") or "") not in ("BACKLOG", "TODO", ""):
+        raise ValueError(tx("{key} tasarım turu hâlâ sürüyor (durum: {status}); bitmesini bekle, sonra yeni tur aç.", key=out.get("key") or iid, status=out.get("status")))
     out["expedite"] = await expedite_issue(hub, iid, "now")
     return out
 

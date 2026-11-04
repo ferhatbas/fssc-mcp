@@ -673,6 +673,12 @@ async def finish_step(hub, run: PipelineRun, envelope: Dict[str, Any], tokens_in
             await _record_delivery_secret(hub, run, record, handler, e.secret_findings)     # G4: secret finding at write time
         raise
     result.extra["files_written"] = written
+    if getattr(handler, "ui_design", False) and record.issue_id:
+        try:
+            from . import design_history as DH
+            DH.snapshot(hub, record.issue_id)                      # keeps this round openable after a newer round rewrites the live design files
+        except Exception:
+            pass
     if record.kind in ("task", "fix") and (envelope.get("payload") or {}).get("delete"):
         deleted = delete_files(ctx.project_dir, (envelope.get("payload") or {}).get("delete"))
         result.extra["files_deleted"] = deleted
@@ -1236,7 +1242,28 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
     launch_info: Dict[str, Any] = {"launched": False}
     app = None
     explicit_target = str(settings.get("e2e_target_url") or "").strip()
-    can_launch = bool(run_cmd and health and settings.get("auto_verify", True))
+    # FS-SC in a container: the app under test is the project's own Docker preview on the host (published ports), never a process started inside FS-SC.
+    from . import preview as PV
+    host_preview = await PV.host_e2e_target(hub) if PV.host_mode(project_dir_for(hub, run)) else None
+    if host_preview is not None and not host_preview["up"]:
+        from . import host_actions as HA
+        queued = HA.enqueue(hub, "preview_up") if PV.client_driver(hub) else None
+        cmds = PV.host_commands(project_dir_for(hub, run)) or {}
+        why = tx("Önizleme (projenin Docker ortamı) çalışmıyor: {down}. Başlatma komutu: {cmd}", down=", ".join(host_preview["down"]) or "-", cmd=cmds.get("up", "docker compose up -d --build"))
+        await hub.record_event(
+            trace_id=run.run_id, from_agent="E2E_TESTER", to_agent="DEVOPS", action="PREVIEW_NOT_RUNNING", status="FAILED",
+            payload={"order": record.order, "reason": why, "queued": queued["id"] if queued else None},
+            friendly_dialogue=tx("E2E koşamadım: {why}", why=why))
+        return {
+            "status": "FAILED", "scenario": scenario, "target_url": host_preview["url"], "executed_at": datetime.now(timezone.utc).isoformat(),
+            "total_steps": 3, "passed_steps": 0, "screenshots": [], "logs": [f"[!] {why}"], "verdict": "PREVIEW_NOT_RUNNING",
+            "engine_error": why, "simulated": True,
+            "notes_for_team_lead": tx("FS-SC konteynerde olduğundan uygulamayı kendi içinde başlatmaz; önizleme ortamı bilgisayarda çalışmalı (Önizleme sayfası: talimat ve komutlar)."),
+            "app_launch": launch_info,
+        }
+    if host_preview is not None:
+        explicit_target = host_preview["url"] or explicit_target
+    can_launch = bool(run_cmd and health and settings.get("auto_verify", True)) and host_preview is None
     if not can_launch and not explicit_target:
         # G1: if there is no target app, E2E does not test the dashboard (or anything else) and report "passed": FAILED (APP_NOT_CONFIGURED)
         why = (tx("auto_verify kapalı: uygulama sunucu tarafından başlatılamaz") if (run_cmd and health) else
@@ -1285,7 +1312,7 @@ async def run_e2e_step(hub, run: PipelineRun, record: StepRecord) -> Dict[str, A
             }
     client_app = None
     client_run, client_url = ver.get("client_run"), ver.get("client_url")
-    if client_run and client_url and settings.get("auto_verify", True):
+    if client_run and client_url and settings.get("auto_verify", True) and host_preview is None:
         # If the web UI is a separate process (e.g. Vite): the UI is started too while the backend is up, and screenshots are taken at the UI address
         await hub.record_event(
             trace_id=run.run_id, from_agent="DEVOPS", to_agent="E2E_TESTER", action="CLIENT_STARTING", status="IN_PROGRESS",

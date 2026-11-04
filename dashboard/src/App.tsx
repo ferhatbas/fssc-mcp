@@ -13,6 +13,7 @@ import { openDocs, openFiles } from './lib/viewer';
 import { TelemetryMetrics } from './components/TelemetryMetrics';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { FolderBrowser } from './components/FolderBrowser';
+import { DesignHistoryModal } from './components/DesignHistoryModal';
 import { JiraBoard } from './components/JiraBoard';
 import { SpecUploadModal } from './components/SpecUploadModal';
 import { PlaywrightReportDrawer } from './components/PlaywrightReportDrawer';
@@ -266,6 +267,7 @@ export function App() {
   // Dynamic project folder and task states
   const [projectDir, setProjectDir] = useState<string>('');
   const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState<boolean>(false);
+  const [isDesignOpen, setIsDesignOpen] = useState<boolean>(false);
   const [showProjectSettings, setShowProjectSettings] = useState<boolean>(false);
   useEffect(() => {
     const h = () => { setShowProjectSettings(false); setIsAgentModalOpen(true); };
@@ -658,6 +660,7 @@ export function App() {
             onPurgeProject={purgeProject}
           />
           <CurrentSprintPill />
+          <DesignHistoryModal isOpen={isDesignOpen} onClose={() => setIsDesignOpen(false)} />
           <FolderBrowser
             isOpen={isFolderBrowserOpen}
             initialPath={projectDir || currentProject?.path || ''}
@@ -750,7 +753,7 @@ export function App() {
             { key: 'claude', label: t('menu.claude'), icon: <Plug className="w-3.5 h-3.5 text-ac" />, title: t('menu.claudeTitle'), onClick: () => setIsClaudeModalOpen(true) },
             { key: 'telemetry', label: t('menu.telemetry'), icon: <Terminal className="w-3.5 h-3.5 text-ac" />, title: t('menu.telemetryTitle'), onClick: () => { window.dispatchEvent(new Event('fssc:open-telemetry')); } },
             { key: 'design-start', label: t('menu.designStart'), icon: <Palette className="w-3.5 h-3.5 text-ac" />, title: t('menu.designStartTitle'),
-              onClick: async () => { try { const brief = await promptDialog(t('banners.designBriefPrompt', undefined, 'Tasarımdan ne bekliyorsun? (örn. tüm ekranlar için profesyonel mockup ve ekran akışları). Boş bırakırsan genel yenileme istenir.'), '', { title: t('menu.designStart'), multiline: true }); if (brief === null) return; const r = await fetch('/api/design/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brief }) }); const j = await r.json(); notify(r.ok ? t('banners.designQueued', { key: j.key || j.issue_id }) : (j.error || 'Error')); } catch { notify(t('banners.serverUnreachable')); } } },
+              onClick: () => setIsDesignOpen(true) },
             { key: 'link-orphans', label: t('menu.linkOrphans'), icon: <FolderTree className="w-3.5 h-3.5 text-ac" />, title: t('menu.linkOrphansTitle'),
               onClick: async () => {
                 try {
