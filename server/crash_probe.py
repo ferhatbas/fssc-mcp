@@ -38,6 +38,10 @@ def crash_signature(verification: Any) -> Optional[Dict[str, Any]]:
     for r in verification.get("results") or []:
         if not isinstance(r, dict) or r.get("status") != "FAILED":
             continue
+        if r.get("stopped"):
+            return {"kind": "stopped_by_decision", "line": str(r.get("stopped"))[:200], "step": r.get("name")}        # the model decided the long run was stuck
+        if r.get("timed_out"):
+            return {"kind": "timeout", "line": tx("Zaman aşımı: test komutu süre sınırında bitmedi."), "step": r.get("name")}
         text = str(r.get("output") or "")
         for rx, kind in _SIGNS:
             m = rx.search(text)
@@ -103,8 +107,12 @@ def crash_md(verification: Any) -> str:
     if not crash:
         return ""
     nl = chr(10)
-    lines = [tx("Test koşusu ÇÖKTÜ ({kind}): `{line}`. Çöken işçinin yanında koşan diğer test dosyalarının «Test suite failed to run» hataları bir assert hatası değil, çökmenin yan etkisidir; "
-                "bunlar başka işin kırığı ya da bu testlerin hatası sayılmamalı.", kind=crash.get("kind"), line=crash.get("line"))]
+    if crash.get("kind") in ("stopped_by_decision", "timeout"):
+        lines = [tx("Test koşusu bitmedi ({kind}): `{line}`. Test komutu uzun sürdüğü için durduruldu ya da süre sınırına takıldı; bu bir assert hatası değil, büyük olasılıkla bir döngü, takılma ya da sızıntı.",
+                    kind=crash.get("kind"), line=crash.get("line"))]
+    else:
+        lines = [tx("Test koşusu ÇÖKTÜ ({kind}): `{line}`. Çöken işçinin yanında koşan diğer test dosyalarının «Test suite failed to run» hataları bir assert hatası değil, çökmenin yan etkisidir; "
+                    "bunlar başka işin kırığı ya da bu testlerin hatası sayılmamalı.", kind=crash.get("kind"), line=crash.get("line"))]
     probe_rows = crash.get("probe") or []
     if probe_rows:
         lines.append(tx("Sunucu seçili test dosyalarını tek tek koştu (küçük bellek, süre sınırı):") + nl
@@ -112,4 +120,8 @@ def crash_md(verification: Any) -> str:
         bad = culprit_files(crash)
         lines.append((tx("Çöken ya da takılan dosya(lar): {files}. Nedeni bu dosyada (ya da yüklediği kodda: sonsuz döngü, sızan zamanlayıcı/dinleyici, kontrolsüz büyüyen veri) ara.", files=", ".join(bad)))
                      if bad else tx("Tek tek koşuda hiçbir dosya çökmedi: bellek sorunu dosyaların birlikte koşmasından (paylaşılan durum, sızıntı) kaynaklanıyor olabilir."))
+    lines.append(tx("Bir testte döngü ya da sızıntı oluşuyorsa hata ya testin kendisindedir ya da test ettiği kodda. İkisini de oku ve hangisi olduğuna karar ver: "
+                    "test yanlış kurulmuşsa (hiç bitmeyen bekleme, temizlenmeyen sahte zamanlayıcı, sonuçsuz kalan söz, yanlış girdi) testi düzelt; test doğruysa ve kod bu girdiyle hiç bitmiyorsa "
+                    "(çıkış koşulu eksik yineleme, büyüyen veri, temizlenmeyen dinleyici) kodu düzelt. Nedeni satırıyla göster, sonra kök nedeni düzelt; testi yalnızca yanlışsa düzelt, "
+                    "geçmesi için silme ya da zayıflatma."))
     return nl.join(lines)

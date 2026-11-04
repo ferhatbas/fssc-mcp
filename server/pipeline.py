@@ -1388,6 +1388,18 @@ def use_incremental_verify(hub, run: PipelineRun, record: StepRecord, written: L
     return streak < every - 1
 
 
+def _slow_test_args(hub, run: PipelineRun, record: StepRecord) -> Dict[str, Any]:
+    """Decision point for a long-running test command: after `verify_soft_limit_s` seconds the model is asked wait/stop (see long_run.py). Off when the limit is 0."""
+    from . import long_run as LR
+    soft = LR.soft_limit_s(hub)
+    if soft <= 0:
+        return {}
+
+    async def audit(text: str) -> None:
+        await hub.record_task_audit(record.issue_id, "SYSTEM", "TEST_RUN_LONG", notes=text[:280])
+    return {"on_slow": LR.make_hook(hub, run, record, audit), "soft_s": soft}
+
+
 async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHandler, ctx: StepContext,
                       written: List[str]) -> Dict[str, Any]:
     """Runs the post-delivery verification, updates the record and the dashboard."""
@@ -1412,7 +1424,8 @@ async def verify_step(hub, run: PipelineRun, record: StepRecord, handler: StepHa
                                               sandbox=sb if sb["mode"] == "container" else None,
                                               command_filter=(lambda c: G.command_allowed(hub, c)) if sb["command_policy"] == "allowlist" else None,
                                               isolation=python_isolation(hub), log_dir=os.path.join(ctx.project_dir, VERIFY_DIR),
-                                              tag=f"{run.run_id[-6:]}-{record.order}-f{record.fix_round}", changed_only=changed_only, light=light)
+                                              tag=f"{run.run_id[-6:]}-{record.order}-f{record.fix_round}", changed_only=changed_only, light=light,
+                                              **_slow_test_args(hub, run, record))
     finally:
         hb.cancel()
     for r in verification.get("results", []):

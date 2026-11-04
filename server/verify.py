@@ -40,6 +40,10 @@ VERIFY_TIMEOUT_S = float(os.environ.get("VERIFY_TIMEOUT_S", "300"))
 INSTALL_TIMEOUT_S = float(os.environ.get("INSTALL_TIMEOUT_S", "600"))
 OUTPUT_LIMIT = int(os.environ.get("VERIFY_OUTPUT_LIMIT", "24000"))
 
+SLOW_MIN_WAIT_S = 15.0          # a "wait" decision gives the test at least this long before the next consultation
+SLOW_MAX_WAIT_S = 300.0         # ... and at most this long (the hard timeout still applies)
+SLOW_MAX_CONSULTS = 2           # at most this many model consultations per command (each one is a paid call)
+
 VERIFY_DIR = os.path.join(".fs-workspace", "verify")
 VENV_DIR = os.path.join(".fs-workspace", "venv")
 JUNIT_NAME = "junit.xml"
@@ -385,11 +389,15 @@ def _kill_tree(proc: asyncio.subprocess.Process) -> None:
 
 
 _COMMAND_ENV: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.ContextVar("fssc_verify_env", default=None)
+_SLOW_HOOK: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar("fssc_verify_slow_hook", default=None)   # (on_slow, soft_s) for the test command
 
 
-async def run_command(cmd: str, cwd: str, timeout_s: float, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+async def run_command(cmd: str, cwd: str, timeout_s: float, env: Optional[Dict[str, str]] = None, on_slow=None, soft_s: float = 0.0) -> Dict[str, Any]:
     """Runs a single shell command; truncates the output; on timeout kills the process tree.
-        Environment: the explicitly passed `env`, otherwise `run_verification`'s context variable (isolation), otherwise the host environment."""
+        Environment: the explicitly passed `env`, otherwise `run_verification`'s context variable (isolation), otherwise the host environment.
+        `on_slow(elapsed_s, consult, cmd)`: a decision point for long-running commands (the owner's rule: what to do with a slow test is not a static guess). Once the command has run
+        `soft_s` seconds the hook is asked: {"action": "wait", "wait_s": n} keeps it running n more seconds, {"action": "stop", "reason": ...} kills the process tree now.
+        At most SLOW_MAX_CONSULTS consultations; the hard timeout `timeout_s` always applies; a hook that fails means "wait"."""
     t0 = time.time()
     env = env or _COMMAND_ENV.get() or subprocess_env()
     kwargs: Dict[str, Any] = hidden()                  # Windows: do not open a window (the command's subprocesses inherit the hidden console)
@@ -403,24 +411,52 @@ async def run_command(cmd: str, cwd: str, timeout_s: float, env: Optional[Dict[s
         )
     except Exception as e:  # noqa: BLE001
         return {"cmd": cmd, "exit_code": 127, "duration_ms": 0, "output": tx("Komut başlatılamadı: {err}", err=e), "timed_out": False}
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-        timed_out = False
-    except asyncio.TimeoutError:
-        timed_out = True
-        _kill_tree(proc)
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
-        except Exception:
-            out = b""
+    timed_out = False
+    stopped: Optional[str] = None
+    comm = asyncio.ensure_future(proc.communicate())
+    checkpoint: Optional[float] = soft_s if (on_slow is not None and 0 < soft_s < timeout_s) else None
+    consults = 0
+    while True:
+        elapsed = time.time() - t0
+        horizon = timeout_s if checkpoint is None else min(timeout_s, checkpoint)
+        done, _pending = await asyncio.wait({comm}, timeout=max(0.05, horizon - elapsed))
+        if done:
+            out = comm.result()[0]
+            break
+        elapsed = time.time() - t0
+        if elapsed >= timeout_s - 0.05:
+            timed_out = True
+        elif checkpoint is not None and elapsed >= checkpoint - 0.05:
+            consults += 1
+            try:
+                decision = await on_slow(elapsed, consults, cmd) or {}
+            except Exception:  # noqa: BLE001 - a failing hook means "wait", never a lost command
+                decision = {}
+            if decision.get("action") == "stop":
+                stopped = str(decision.get("reason") or tx("model kararı"))[:300]
+            else:
+                wait_s = min(max(float(decision.get("wait_s") or SLOW_MIN_WAIT_S), SLOW_MIN_WAIT_S), SLOW_MAX_WAIT_S)
+                checkpoint = (elapsed + wait_s) if consults < SLOW_MAX_CONSULTS else None
+        if timed_out or stopped is not None:
+            _kill_tree(proc)
+            try:
+                out = (await asyncio.wait_for(comm, timeout=10.0))[0]
+            except Exception:
+                out = b""
+            break
     text = (out or b"").decode("utf-8", errors="replace")
     full_len = len(text)
     if full_len > OUTPUT_LIMIT:
         text = text[:OUTPUT_LIMIT // 3] + tx("\n... (kırpıldı) ...\n") + text[-(OUTPUT_LIMIT - OUTPUT_LIMIT // 3):]
-    code = -1 if timed_out else (proc.returncode if proc.returncode is not None else -1)
+    code = -1 if (timed_out or stopped is not None) else (proc.returncode if proc.returncode is not None else -1)
     res = {"cmd": cmd, "exit_code": code, "duration_ms": int((time.time() - t0) * 1000), "output": text.strip(), "timed_out": timed_out}
     if timed_out:
         res["output"] = (res["output"] + tx("\n[FS-SC] Zaman aşımı ({sec} sn): süreç ağacı öldürüldü.", sec=int(timeout_s))).strip()
+    if stopped is not None:
+        res["stopped"] = stopped
+        res["output"] = (res["output"] + tx("\n[FS-SC] {sec} sn sonra karar gereği durduruldu: {reason}", sec=int(time.time() - t0), reason=stopped)).strip()
+    if consults:
+        res["slow_consults"] = consults
     return res
 
 
@@ -493,17 +529,22 @@ async def run_verification(
     tag: str = "",
     changed_only: bool = False,
     light: bool = False,
+    on_slow=None,
+    soft_s: float = 0.0,
 ) -> Dict[str, Any]:
     """Runs the verification suite (the command environment is carried via a context variable; the `run_command` signature is unchanged for old callers).
+        `on_slow` / `soft_s`: decision point for a long-running TEST command (see `run_command`).
         `changed_only`: incremental mode — jest runs only tests related to the changed files, the build is skipped only if tests were added.
         `light`: light mode (in incremental mode) — the build is skipped too; the build runs in the full verification every 5th step and at sprint closing."""
     token = _COMMAND_ENV.set(None)
+    slow_token = _SLOW_HOOK.set((on_slow, float(soft_s or 0.0)) if on_slow is not None else None)
     try:
         out = await _run_verification_impl(project_dir, commands, files_written, do_install, sandbox, command_filter, isolation, log_dir, tag, changed_only, light)
         out.setdefault("scope", "full")
         return out
     finally:
         _COMMAND_ENV.reset(token)
+        _SLOW_HOOK.reset(slow_token)
 
 
 async def _run_verification_impl(
@@ -826,7 +867,9 @@ async def _run_commands(project_dir: str, commands: Dict[str, str], do_install: 
                 os.remove(junit_file)      # stale result should not mix into the new run
             except OSError:
                 pass
-        res = await run_command(cmd, project_dir, INSTALL_TIMEOUT_S if name == "install" else VERIFY_TIMEOUT_S)
+        slow = _SLOW_HOOK.get() if name == "test" else None
+        slow_kw = {"on_slow": slow[0], "soft_s": slow[1]} if slow else {}
+        res = await run_command(cmd, project_dir, INSTALL_TIMEOUT_S if name == "install" else VERIFY_TIMEOUT_S, **slow_kw)
         if name == "test" and scope == "incremental" and res.get("exit_code") not in (0, None) and "No tests found" in str(res.get("output") or ""):
             # the narrowed paths matched no test: a delivery without a test is not "passed", but the whole (possibly red) suite is not this item's business either
             res = {**res, "exit_code": 1, "output": NO_TEST_FOR_CHANGE + ": " + ", ".join(sorted(incremental_files or []))[:300] + ". Add a test for this change (strict DoD)."}
@@ -918,7 +961,8 @@ def public_summary(verification: Optional[Dict[str, Any]]) -> Optional[Dict[str,
         "crash": verification.get("crash"),
         "results": [
             {"name": r.get("name"), "status": r.get("status"), "exit_code": r.get("exit_code"), "duration_ms": r.get("duration_ms"),
-             "cmd": r.get("cmd"), "output": (str(r.get("output") or "")[:1500]), "log_file": r.get("log_file"), "tests": r.get("tests"), "noop": bool(r.get("noop"))}
+             "cmd": r.get("cmd"), "output": (str(r.get("output") or "")[:1500]), "log_file": r.get("log_file"), "tests": r.get("tests"), "noop": bool(r.get("noop")),
+             "timed_out": bool(r.get("timed_out")), "stopped": r.get("stopped"), "slow_consults": r.get("slow_consults")}
             for r in verification.get("results", [])
         ],
     }

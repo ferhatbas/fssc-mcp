@@ -90,6 +90,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "claude_design_url": "",         # link to the Claude Design (claude.ai Artifact "Design") canvas: the Designer reads from / writes to it
     "design_first": True,            # if there is UI work and no design: a DESIGNER task (design system + first screens, manager-approved) is opened before the frontend
     "skip_satisfied_tasks": True,    # if the task's files are committed and verification passes (TEST/DEVOPS/DOCS), the server closes it without giving the agent any work
+    "verify_soft_limit_s": 90,        # a test command running this long is a decision point: the model is asked wait/stop (server/long_run.py); 0 = off
+    "crash_probe": True,              # after a crashed/stopped test run the selected files run one by one to find the culprit (server/crash_probe.py)
     "verify_light": True,            # in incremental steps the build is skipped too (lint + changed tests); the build runs in the full verification every 5th step
     "preview": {},                     # preview environment definition (see server/preview.py): DevOps writes it, the manager starts/stops/rebuilds it from the dashboard
     "stuck_diagnosis": True,           # on a stuck job a model diagnosis comes first instead of a question: it finds the cause, applies the fix itself the first time, and on a repeat asks with 3-4 options
@@ -2792,8 +2794,13 @@ class TelemetryHub:
                 v = value.strip()
                 if v == "" or re.match(r"^https://claude\.ai/[A-Za-z0-9_./?=&%#-]{4,300}$", v):
                     merged[key] = v                           # only the claude.ai link (or empty: remove)
-            elif key in ("auto_backlog", "auto_verify", "auto_commit", "llm_fallback", "verify_light", "design_first", "skip_satisfied_tasks", "stuck_diagnosis"):
+            elif key in ("auto_backlog", "auto_verify", "auto_commit", "llm_fallback", "verify_light", "design_first", "skip_satisfied_tasks", "stuck_diagnosis", "crash_probe"):
                 merged[key] = bool(value)
+            elif key == "verify_soft_limit_s":
+                try:
+                    merged[key] = max(0, min(int(value), 3600))
+                except (TypeError, ValueError):
+                    pass
             elif key in ("product_first", "fidelity_gate"):
                 merged[key] = bool(value)
             elif key == "backlog_cap":

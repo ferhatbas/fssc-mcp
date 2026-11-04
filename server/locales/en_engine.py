@@ -1,5 +1,19 @@
 """İngilizce katalog: motor/sürücü katmanı (pipeline çekirdeği, MCP istemci motoru, koşu API'si, sürücü, runner, MCP etkinliği)."""
 EN = {
+    'Bir testte döngü ya da sızıntı oluşuyorsa hata ya testin kendisindedir ya da test ettiği kodda. İkisini de oku ve hangisi olduğuna karar ver: test yanlış kurulmuşsa (hiç bitmeyen bekleme, temizlenmeyen sahte zamanlayıcı, sonuçsuz kalan söz, yanlış girdi) testi düzelt; test doğruysa ve kod bu girdiyle hiç bitmiyorsa (çıkış koşulu eksik yineleme, büyüyen veri, temizlenmeyen dinleyici) kodu düzelt. Nedeni satırıyla göster, sonra kök nedeni düzelt; testi yalnızca yanlışsa düzelt, geçmesi için silme ya da zayıflatma.':
+        'If a loop or a leak occurs in a test, the fault is either in the test itself or in the code it tests. Read both and decide which: if the test is set up wrongly (a wait that never ends, a fake timer that is never cleared, a promise that never settles, a wrong input) fix the test; if the test is right and the code never finishes with this input (a recursion without an exit condition, growing data, a listener that is never removed) fix the code. Show the cause with the line, then fix the root cause; fix the test only when it is wrong, never delete or weaken it to make it pass.',
+    'Test koşusu bitmedi ({kind}): `{line}`. Test komutu uzun sürdüğü için durduruldu ya da süre sınırına takıldı; bu bir assert hatası değil, büyük olasılıkla bir döngü, takılma ya da sızıntı.':
+        'The test run did not finish ({kind}): `{line}`. The test command was stopped because it ran too long, or hit the time limit; this is not an assertion failure, most likely a loop, a hang or a leak.',
+    'Önce kodu yeniden değerlendir: çağrı zinciri hangi koşulda hiç bitmiyor ya da bellek büyümeye devam ediyor (sonsuz döngü, yinelemeli çağrının çıkış koşulu eksik, temizlenmeyen zamanlayıcı/dinleyici, sonuçsuz kalan söz)? Nedeni koddan göster, sonra kök nedeni düzelt; testi silme ya da zayıflatma.':
+        'First re-evaluate the code: under which condition does the call chain never end or the memory keep growing (an endless loop, a recursive call without an exit condition, a timer/listener that is never cleared, a promise that never settles)? Show the cause from the code, then fix the root cause; do not delete or weaken the test.',
+    'Zaman aşımı: test komutu süre sınırında bitmedi.':
+        'Timeout: the test command did not finish within the time limit.',
+    "Test {sec} sn'dir sürüyor; model kararı: {decision} ({reason}) bellek: {mem} MB":
+        'The test has been running for {sec} s; model decision: {decision} ({reason}); memory: {mem} MB',
+    'model kararı':
+        'model decision',
+    '\n[FS-SC] {sec} sn sonra karar gereği durduruldu: {reason}':
+        '\n[FS-SC] Stopped after {sec} s by decision: {reason}',
     'Test koşusu ÇÖKTÜ ({kind}): `{line}`. Çöken işçinin yanında koşan diğer test dosyalarının «Test suite failed to run» hataları bir assert hatası değil, çökmenin yan etkisidir; bunlar başka işin kırığı ya da bu testlerin hatası sayılmamalı.':
         "The test run CRASHED ({kind}): `{line}`. The «Test suite failed to run» errors of the other test files that ran next to the dying worker are a side effect of the crash, not assertion failures; do not treat them as another item's breakage or as faults of those tests.",
     'Sunucu seçili test dosyalarını tek tek koştu (küçük bellek, süre sınırı):':

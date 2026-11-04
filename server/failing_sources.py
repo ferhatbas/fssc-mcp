@@ -33,7 +33,8 @@ def failing_test_files(verification: Optional[Dict[str, Any]], project_dir: str,
         m = _CD_RX.search(str(r.get("cmd") or ""))
         if m:
             base = m.group(1).replace("\\", "/").strip("/")
-        for name in _FAIL_RX.findall(str(r.get("output") or "")):
+        culprits = [p.get("file") for p in ((verification.get("crash") or {}).get("probe") or []) if p.get("status") in ("CRASHED", "TIMEOUT") and p.get("file")]
+        for name in [*culprits, *_FAIL_RX.findall(str(r.get("output") or ""))]:        # the test that crashes the run first: it is the one to read
             name = name.replace("\\", "/")
             cand = f"{base}/{name}".strip("/") if base and not name.startswith(base + "/") else name
             rel = cand if _exists(project_dir, cand) else (name if _exists(project_dir, name) else None)
